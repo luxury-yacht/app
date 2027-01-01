@@ -841,6 +841,92 @@ describe('permission store notifications', () => {
 });
 
 describe('setActivePermissionCluster', () => {
+  it('reuses the selected cluster’s answers across tab switches only until their original expiry', async () => {
+    vi.useFakeTimers();
+    let granted = true;
+    app.permissions((query) => granted && query.clusterId === 'red');
+    setActivePermissionCluster('red');
+    await settle();
+    setActivePermissionCluster('blue');
+    await settle();
+    const snapshot = getUserPermissionMap();
+    await vi.advanceTimersByTimeAsync(119_000);
+    setActivePermissionCluster('red');
+    eventBus.emit('kubeconfig:selection-changed');
+    await settle();
+    expect(checks().map((batch) => batch[0]?.clusterId)).toEqual(['red', 'blue']);
+    expect(getUserPermissionMap()).toBe(snapshot);
+    expect(permission('Node', 'patch', null, 'blue')?.allowed).toBe(false);
+    expect(permission('Node', 'patch', null, 'red')?.allowed).toBe(true);
+
+    granted = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settle();
+    expect(permission('Node', 'patch', null, 'red')?.allowed).toBe(false);
+  });
+
+  it.each(['cluster:permissions-changed', 'refresh:cluster-pruned'] as const)(
+    'drops recent grants for a background cluster on %s, even when reopened immediately',
+    async (event) => {
+      let granted = true;
+      app.permissions(() => granted);
+      setActivePermissionCluster('red');
+      await settle();
+      setActivePermissionCluster('blue');
+      await settle();
+      granted = false;
+      eventBus.emit(event, { clusterId: 'red' });
+      expect(permission('Node', 'patch', null, 'red')?.allowed).not.toBe(true);
+      expect(permission('Node', 'patch', null, 'blue')?.allowed).toBe(true);
+      setActivePermissionCluster('red');
+      await settle();
+      expect(permission('Node', 'patch', null, 'red')?.allowed).toBe(false);
+    }
+  );
+
+  it('never replays a late grant or a periodic refresh for a closed cluster', async () => {
+    vi.useFakeTimers();
+    const late: Array<() => void> = [];
+    app.backend.answer('QueryPermissions', (queries) => {
+      const response = respond(queries, () => ({ allowed: true, source: 'ssar' }));
+      return new Promise((resolve) => late.push(() => resolve(response)));
+    });
+    setActivePermissionCluster('red');
+    void queryNamespacesPermissions([{ clusterId: 'red', namespace: 'team' }], {
+      specLists: [POD_PERMISSIONS],
+    });
+    await settle();
+    expect(late).toHaveLength(2);
+    answerEach(() => ({ allowed: true, source: 'ssar' }));
+    setActivePermissionCluster('blue');
+    eventBus.emit('refresh:cluster-pruned', { clusterId: 'red' });
+    for (const answer of late) {
+      answer();
+    }
+    await settle();
+    await vi.advanceTimersByTimeAsync(120_000);
+    await settle();
+    expect(checks().filter((batch) => batch[0]?.clusterId === 'red')).toHaveLength(2);
+    expect(permission('Node', 'patch', null, 'red')).toBeUndefined();
+    expect(permission('Pod', 'delete', 'team', 'red')).toBeUndefined();
+    expect(permission('Node', 'patch', null, 'blue')?.allowed).toBe(true);
+  });
+
+  it('retries an unanswered cluster review on reselect even within the refresh interval', async () => {
+    answerEach((query) =>
+      query.resourceKind === 'Node'
+        ? { allowed: false, source: 'error', error: 'review failed' }
+        : { allowed: true, source: 'ssar' }
+    );
+    setActivePermissionCluster('red');
+    await settle();
+    expect(permission('Node', 'patch', null, 'red')?.error).toBeTruthy();
+    answerEach(() => ({ allowed: true, source: 'ssar' }));
+    setActivePermissionCluster('red');
+    await settle();
+    expect(permission('Node', 'patch', null, 'red')?.allowed).toBe(true);
+  });
+
   it('initializes and checks cluster permissions when the cluster is operational', async () => {
     setActivePermissionCluster('cluster-a');
     await settle();

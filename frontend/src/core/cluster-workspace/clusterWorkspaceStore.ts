@@ -522,7 +522,15 @@ export class ClusterWorkspaceStore {
     if (!payload?.clusterId || !lifecycle) {
       return;
     }
+    // Foreground activation replays the current state to every window. Keep the
+    // identity and hydration fence, but only wake consumers that missed the edge.
+    const knownReplay =
+      payload.previousState === lifecycle &&
+      this.getCluster(payload.clusterId)?.lifecycle === lifecycle;
     this.applyLifecycleState(payload.clusterId, lifecycle, payload);
+    if (knownReplay) {
+      return;
+    }
     eventBus.emit('cluster:lifecycle', { clusterId: payload.clusterId, state: lifecycle });
   }
 

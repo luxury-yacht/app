@@ -1,4 +1,4 @@
-import { act, type ComponentType } from 'react';
+import { act, type ComponentType, startTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -86,6 +86,18 @@ describe('withLazyBoundary', () => {
     });
     expect(container.childElementCount).toBe(0);
     expect(portal.childElementCount).toBe(0);
+  });
+
+  it('removes the previous cluster’s rows while navigating to an unloaded view', async () => {
+    const module = pendingModule();
+    const Route = withLazyBoundary(module.load);
+    await act(async () => root.render(<section>Red cluster</section>));
+    await act(async () => startTransition(() => root.render(<Route label="Blue cluster" />)));
+    expect(container.textContent).not.toContain('Red cluster');
+
+    await act(async () => root.render(<Route label="Green cluster" />));
+    await act(async () => module.resolve({ default: ({ label }) => <section>{label}</section> }));
+    expect(container.textContent).toBe('Green cluster');
   });
 
   it('still reports an import failure when loading feedback is suppressed', async () => {

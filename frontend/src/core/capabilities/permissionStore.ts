@@ -104,11 +104,12 @@ export const getPermissionKey = (
 
 type Listener = () => void;
 
-interface PendingSpecItem {
-  spec: PermissionSpec;
-  feature: PermissionFeatureKey;
+// The pending object owns its response. Closing and reopening a cluster can
+// issue the same key again before an earlier response arrives.
+interface PendingQuery {
   clusterId: string;
-  namespace: string | null;
+  statuses: PermissionStatus[];
+  outdated?: boolean;
 }
 
 export interface NamespacePermissionTarget {
@@ -117,11 +118,9 @@ export interface NamespacePermissionTarget {
 }
 
 let currentClusterId = '';
-// Reset transfers ownership: earlier asynchronous work cannot publish or clear new state.
-let permissionStoreGeneration = 0;
-const namespaceRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
+const namespaceRefreshTimers = new Map<ReturnType<typeof setTimeout>, string>();
 
-const permissionResults = new Map<string, PermissionEntry>();
+const permissionResults: PermissionMap = new Map();
 let permissionMap: PermissionMap = new Map();
 const permissionListeners = new Set<Listener>();
 let permissionNotifyScheduled = false;
@@ -134,20 +133,10 @@ const diagnosticsListeners = new Set<Listener>();
 let diagnosticsNotifyScheduled = false;
 let diagnosticsNotifyHandle: number | null = null;
 
-// Tracks which (clusterId|namespace) pairs have in-flight queries to
-// avoid duplicate Wails RPC round-trips.
-const inFlightQueries = new Set<string>();
+const inFlightQueries = new Map<string, PendingQuery>();
 
-// Queries in flight whose answer can be about the account before the cluster's
-// permissions changed. They are asked again once it is in.
-const outdatedQueries = new Set<string>();
-
-// Pending specs for queries that haven't returned yet.
-// Used to build "pending" PermissionStatus entries before results arrive.
-const pendingSpecs = new Map<string, PendingSpecItem[]>();
-
-// Timestamps for periodic refresh.
-const lastQueryTimestamps = new Map<string, number>();
+// A failed review remains eligible for periodic refresh but has no fresh answer.
+const lastQueryTimestamps = new Map<string, number | null>();
 const namespaceQueryMetadata = new Map<
   string,
   {
@@ -220,46 +209,14 @@ const makePendingStatus = (
  * Rebuilds the public PermissionMap from materialized results and pending specs.
  */
 const rebuildPermissionMap = (): void => {
-  const newMap: PermissionMap = new Map();
-
-  // Materialized results first.
-  for (const [key, entry] of permissionResults) {
-    newMap.set(key, makePermissionStatus(key, entry));
-  }
-
-  // Pending specs (not yet returned from backend) — only if not already in results.
-  for (const [, items] of pendingSpecs) {
-    for (const { spec, feature, clusterId, namespace } of items) {
-      const key = getPermissionKey(
-        spec.kind,
-        spec.verb,
-        namespace,
-        spec.subresource,
-        clusterId,
-        spec.group,
-        spec.version
-      );
-      if (!newMap.has(key)) {
-        newMap.set(
-          key,
-          makePendingStatus(
-            key,
-            {
-              clusterId,
-              group: spec.group ?? null,
-              version: spec.version ?? null,
-              resourceKind: spec.kind,
-              verb: spec.verb,
-              namespace,
-              subresource: spec.subresource ?? null,
-            },
-            feature
-          )
-        );
+  const newMap = new Map(permissionResults);
+  for (const { statuses } of inFlightQueries.values()) {
+    for (const status of statuses) {
+      if (!newMap.has(status.id)) {
+        newMap.set(status.id, status);
       }
     }
   }
-
   permissionMap = newMap;
 };
 
@@ -309,7 +266,7 @@ interface NamespaceQueryTarget {
   namespace: string;
   specLists: PermissionSpecList[];
   batch: QueryBatchItem[];
-  batchSpecs: PermissionSpec[];
+  pending: PendingQuery;
   startedAt: number;
 }
 
@@ -423,13 +380,16 @@ const recordPermissionResult = (
   result: QueryResponseResult,
   feature: PermissionFeatureKey | undefined
 ): void => {
-  permissionResults.set(result.id, {
-    allowed: result.allowed,
-    source: result.source || 'error',
-    reason: result.reason || result.error || null,
-    descriptor: permissionDescriptor(result),
-    feature,
-  });
+  permissionResults.set(
+    result.id,
+    makePermissionStatus(result.id, {
+      allowed: result.allowed,
+      source: result.source || 'error',
+      reason: result.reason || result.error || null,
+      descriptor: permissionDescriptor(result),
+      feature,
+    })
+  );
 };
 
 const applyResults = (results: QueryResponseResult[], batchItems: QueryBatchItem[]): void => {
@@ -447,9 +407,16 @@ const toPermissionSpec = (item: QueryBatchItem): PermissionSpec => ({
   version: item.version || undefined,
 });
 
-const isRecentNamespaceQuery = (requestKey: string): boolean => {
+const pendingBatch = (clusterId: string, batch: QueryBatchItem[]): PendingQuery => ({
+  clusterId,
+  statuses: batch.map((item) =>
+    makePendingStatus(item.id, permissionDescriptor(item), item.feature)
+  ),
+});
+
+const isRecentQuery = (requestKey: string): boolean => {
   const lastQuery = lastQueryTimestamps.get(requestKey);
-  return Boolean(lastQuery && Date.now() - lastQuery < PERMISSION_REFRESH_INTERVAL_MS);
+  return typeof lastQuery === 'number' && Date.now() - lastQuery < PERMISSION_REFRESH_INTERVAL_MS;
 };
 
 const buildNamespaceQueryTarget = (
@@ -469,7 +436,7 @@ const buildNamespaceQueryTarget = (
     return null;
   }
   seen.add(requestKey);
-  if (!force && isRecentNamespaceQuery(requestKey)) {
+  if (!force && isRecentQuery(requestKey)) {
     return null;
   }
 
@@ -485,7 +452,7 @@ const buildNamespaceQueryTarget = (
     namespace,
     specLists,
     batch,
-    batchSpecs: batch.map(toPermissionSpec),
+    pending: pendingBatch(clusterId, batch),
     startedAt: Date.now(),
   };
 };
@@ -507,22 +474,13 @@ const prepareNamespaceQueryTargets = (
 };
 
 const beginNamespaceQuery = (target: NamespaceQueryTarget): void => {
-  pendingSpecs.set(
-    target.requestKey,
-    target.batch.map((item) => ({
-      spec: toPermissionSpec(item),
-      feature: item.feature,
-      clusterId: target.clusterId,
-      namespace: target.namespace,
-    }))
-  );
-  inFlightQueries.add(target.requestKey);
+  inFlightQueries.set(target.requestKey, target.pending);
   beginQueryDiagnostics(
     target.diagnosticsKey,
     target.clusterId,
     target.namespace,
     'ssrr',
-    target.batchSpecs,
+    target.batch.map(toPermissionSpec),
     target.batch.length
   );
 };
@@ -588,7 +546,7 @@ const applyNamespaceQueryResponse = (
       completeTransientNamespaceQuery(target, transientError);
       continue;
     }
-    if (!outdatedQueries.has(target.requestKey)) {
+    if (!target.pending.outdated) {
       applyResults(targetResults, target.batch);
     }
     completeSuccessfulQuery(target.diagnosticsKey, target.startedAt, response, target.batch.length);
@@ -596,19 +554,22 @@ const applyNamespaceQueryResponse = (
 };
 
 const recordQueryError = (item: QueryBatchItem, reason: string): void => {
-  permissionResults.set(item.id, {
-    allowed: false,
-    source: 'error',
-    reason,
-    descriptor: permissionDescriptor(item),
-    feature: item.feature,
-  });
+  permissionResults.set(
+    item.id,
+    makePermissionStatus(item.id, {
+      allowed: false,
+      source: 'error',
+      reason,
+      descriptor: permissionDescriptor(item),
+      feature: item.feature,
+    })
+  );
 };
 
 const applyNamespaceQueryFailure = (chunk: NamespaceQueryTarget[], error: unknown): void => {
   const reason = String(error);
   for (const target of chunk) {
-    if (!outdatedQueries.has(target.requestKey)) {
+    if (!target.pending.outdated) {
       target.batch.forEach((item) => {
         recordQueryError(item, reason);
       });
@@ -628,11 +589,10 @@ const finalizeNamespaceQuery = (
   transientTargets: Set<NamespaceQueryTarget>
 ): void => {
   inFlightQueries.delete(target.requestKey);
-  pendingSpecs.delete(target.requestKey);
   // The metadata records the interest so cluster-ready can replay it. The
   // timestamp represents freshness and is valid only for definitive answers.
   recordNamespaceQueryMetadata(target);
-  if (outdatedQueries.delete(target.requestKey)) {
+  if (target.pending.outdated) {
     void queryNamespacesPermissions([target], { force: true, specLists: target.specLists });
   } else if (!transientTargets.has(target)) {
     recordQueryTimestamp(target.requestKey);
@@ -640,23 +600,18 @@ const finalizeNamespaceQuery = (
 };
 
 const queryNamespaceChunk = async (chunk: NamespaceQueryTarget[]): Promise<void> => {
-  const generation = permissionStoreGeneration;
   const payload = chunk.flatMap((target) => target.batch).map(toQueryPayloadItem);
   const transientTargets = new Set<NamespaceQueryTarget>();
+  const currentTargets = () =>
+    chunk.filter((target) => inFlightQueries.get(target.requestKey) === target.pending);
   try {
     const response = await queryPermissions(payload);
-    if (generation === permissionStoreGeneration) {
-      applyNamespaceQueryResponse(chunk, response, transientTargets);
-    }
+    applyNamespaceQueryResponse(currentTargets(), response, transientTargets);
   } catch (error) {
-    if (generation === permissionStoreGeneration) {
-      applyNamespaceQueryFailure(chunk, error);
-    }
+    applyNamespaceQueryFailure(currentTargets(), error);
   } finally {
-    if (generation === permissionStoreGeneration) {
-      chunk.forEach((target) => {
-        finalizeNamespaceQuery(target, transientTargets);
-      });
+    for (const target of currentTargets()) {
+      finalizeNamespaceQuery(target, transientTargets);
     }
   }
 };
@@ -691,15 +646,12 @@ export const queryNamespacesPermissions = async (
     return;
   }
 
-  const generation = permissionStoreGeneration;
   queryTargets.forEach(beginNamespaceQuery);
   notify();
 
   await Promise.all(splitNamespaceTargets(queryTargets).map(queryNamespaceChunk));
 
-  if (generation === permissionStoreGeneration) {
-    notify();
-  }
+  notify();
 };
 
 /**
@@ -728,8 +680,8 @@ export const queryClusterPermissions = (clusterId: string): void => {
     return;
   }
 
-  const queryKey = `${clusterId}|__cluster__`;
-  if (inFlightQueries.has(queryKey)) {
+  const queryKey = clusterQueryKey(clusterId);
+  if (askedRecently(queryKey)) {
     return;
   }
 
@@ -738,36 +690,32 @@ export const queryClusterPermissions = (clusterId: string): void => {
     return;
   }
 
-  const batchSpecs = batch.map(toPermissionSpec);
-  pendingSpecs.set(
-    queryKey,
-    batch.map((item) => ({
-      spec: toPermissionSpec(item),
-      feature: item.feature,
-      clusterId,
-      namespace: null,
-    }))
-  );
+  const pending = pendingBatch(clusterId, batch);
+  inFlightQueries.set(queryKey, pending);
   notify();
 
-  inFlightQueries.add(queryKey);
   const startTime = Date.now();
   // Cluster-scoped always routes to SSAR.
-  beginQueryDiagnostics(queryKey, clusterId, null, 'ssar', batchSpecs, batch.length);
+  beginQueryDiagnostics(
+    queryKey,
+    clusterId,
+    null,
+    'ssar',
+    batch.map(toPermissionSpec),
+    batch.length
+  );
 
   const payload = batch.map(toQueryPayloadItem);
 
-  let shouldRecordTimestamp = true;
-
-  const generation = permissionStoreGeneration;
+  let complete = false;
+  const current = () => inFlightQueries.get(queryKey) === pending;
   queryPermissions(payload)
     .then((response) => {
-      if (generation !== permissionStoreGeneration) {
+      if (!current()) {
         return;
       }
       const transientError = response.results.find(isTransientPermissionResultError);
       if (transientError) {
-        shouldRecordTimestamp = false;
         completeQueryDiagnostics({
           queryKey,
           success: false,
@@ -777,33 +725,30 @@ export const queryClusterPermissions = (clusterId: string): void => {
         return;
       }
 
-      if (!outdatedQueries.has(queryKey)) {
+      if (!pending.outdated) {
+        complete = hasCompleteAnswers(batch, response.results);
         applyResults(response.results, batch);
       }
       completeSuccessfulQuery(queryKey, startTime, response);
     })
     .catch((err) => {
-      if (generation !== permissionStoreGeneration) {
+      if (!current()) {
         return;
       }
       const queryError = String(err);
-      for (const item of outdatedQueries.has(queryKey) ? [] : batch) {
+      for (const item of pending.outdated ? [] : batch) {
         recordQueryError(item, queryError);
       }
       completeQueryDiagnostics({ queryKey, success: false, errorMessage: queryError, startTime });
     })
     .finally(() => {
-      if (generation !== permissionStoreGeneration) {
+      if (!current()) {
         return;
       }
       inFlightQueries.delete(queryKey);
-      pendingSpecs.delete(queryKey);
-      const outdated = outdatedQueries.delete(queryKey);
-      if (shouldRecordTimestamp && !outdated) {
-        recordQueryTimestamp(queryKey);
-      }
+      lastQueryTimestamps.set(queryKey, complete && !pending.outdated ? Date.now() : null);
       notify();
-      if (outdated) {
+      if (pending.outdated) {
         queryClusterPermissions(clusterId);
       }
     });
@@ -824,7 +769,7 @@ export interface PermissionCheck {
 interface PendingCheck {
   queryKey: string;
   payload: QueryPayloadItem;
-  pending: PendingSpecItem;
+  pending: PendingQuery;
 }
 
 // A check with its cluster, API group/version, and key resolved; null when it
@@ -865,13 +810,19 @@ const forgetPermissionCheck = (queryKey: string): void => {
   permissionResults.delete(queryKey.slice(CHECK_QUERY_PREFIX.length));
 };
 
-const askedRecently = (queryKey: string): boolean => {
-  const lastQuery = lastQueryTimestamps.get(queryKey);
-  return (
-    inFlightQueries.has(queryKey) ||
-    (lastQuery !== undefined && Date.now() - lastQuery < PERMISSION_REFRESH_INTERVAL_MS)
+const clusterQueryKey = (clusterId: string) => `${clusterId}|__cluster__`;
+
+const hasCompleteAnswers = (batch: QueryBatchItem[], results: QueryResponseResult[]): boolean => {
+  const answered = new Set(
+    results
+      .filter((result) => result.source && result.source !== 'error' && !result.error)
+      .map((result) => result.id)
   );
+  return batch.every((item) => answered.has(item.id));
 };
+
+const askedRecently = (queryKey: string): boolean =>
+  inFlightQueries.has(queryKey) || isRecentQuery(queryKey);
 
 // A check the map should learn, unless it is already in flight or was asked
 // within the refresh interval.
@@ -883,24 +834,25 @@ const pendingCheckFor = (check: PermissionCheck): PendingCheck | null => {
   }
   const { id, clusterId, resourceKind, verb, group, namespace, subresource } = normalized;
   const version = normalized.version || undefined;
+  const payload = {
+    id,
+    clusterId,
+    group,
+    version,
+    resourceKind,
+    verb,
+    namespace: namespace ?? '',
+    subresource: subresource ?? '',
+    name: '',
+  };
   return {
     queryKey,
-    payload: {
-      id,
-      clusterId,
-      group,
-      version,
-      resourceKind,
-      verb,
-      namespace: namespace ?? '',
-      subresource: subresource ?? '',
-      name: '',
-    },
+    payload,
     pending: {
-      spec: { kind: resourceKind, verb, subresource: subresource ?? undefined, group, version },
-      feature: PERMISSION_FEATURES.objectActions,
       clusterId,
-      namespace,
+      statuses: [
+        makePendingStatus(id, permissionDescriptor(payload), PERMISSION_FEATURES.objectActions),
+      ],
     },
   };
 };
@@ -925,25 +877,24 @@ export const queryPermissionChecks = (checks: readonly PermissionCheck[]): void 
     return;
   }
   for (const { queryKey, pending } of batch) {
-    pendingSpecs.set(queryKey, [pending]);
-    inFlightQueries.add(queryKey);
+    inFlightQueries.set(queryKey, pending);
   }
   notify();
 
-  const generation = permissionStoreGeneration;
   queryPermissions(
     batch.map(({ payload }) => payload),
     'foreground'
   )
     .then((response) => {
-      if (generation !== permissionStoreGeneration) {
-        return;
-      }
       for (const result of response.results) {
-        // An outdated answer is about the account before, and a cluster that is still
-        // connecting has denied nothing. Both are asked again.
-        const outdated = outdatedQueries.has(`${CHECK_QUERY_PREFIX}${result.id}`);
-        if (!outdated && !isTransientPermissionResultError(result)) {
+        const queryKey = `${CHECK_QUERY_PREFIX}${result.id}`;
+        const pending = byKey.get(queryKey)?.pending;
+        if (
+          pending &&
+          inFlightQueries.get(queryKey) === pending &&
+          !pending.outdated &&
+          !isTransientPermissionResultError(result)
+        ) {
           recordPermissionResult(result, PERMISSION_FEATURES.objectActions);
         }
       }
@@ -953,15 +904,13 @@ export const queryPermissionChecks = (checks: readonly PermissionCheck[]): void 
       // their actions until the next attempt after the refresh interval.
     })
     .finally(() => {
-      if (generation !== permissionStoreGeneration) {
-        return;
-      }
-      for (const { queryKey } of batch) {
+      for (const { queryKey, pending } of batch) {
+        if (inFlightQueries.get(queryKey) !== pending) {
+          continue;
+        }
         inFlightQueries.delete(queryKey);
-        pendingSpecs.delete(queryKey);
-        recordQueryTimestamp(queryKey);
-        if (outdatedQueries.delete(queryKey)) {
-          lastQueryTimestamps.delete(queryKey);
+        if (!pending.outdated) {
+          recordQueryTimestamp(queryKey);
         }
       }
       notify();
@@ -1162,7 +1111,7 @@ const scheduleNamespaceRefreshes = (
       namespaceRefreshTimers.delete(timer);
       refresh();
     }, index * STAGGER_INTERVAL_MS);
-    namespaceRefreshTimers.add(timer);
+    namespaceRefreshTimers.set(timer, clusterId);
   });
 };
 
@@ -1183,7 +1132,7 @@ const refreshExpiredQueries = (): void => {
   const expiredClusters: string[] = [];
 
   for (const [queryKey, timestamp] of lastQueryTimestamps) {
-    if (now - timestamp < PERMISSION_REFRESH_INTERVAL_MS) {
+    if (timestamp !== null && now - timestamp < PERMISSION_REFRESH_INTERVAL_MS) {
       continue;
     }
 
@@ -1236,10 +1185,14 @@ const stopRefreshTimer = (): void => {
  * single actions are only forgotten: the menu or toolbar that needs one asks again.
  */
 const recheckClusterPermissions = (clusterId: string): void => {
-  for (const [queryKey, items] of pendingSpecs) {
-    if (items[0]?.clusterId === clusterId) {
-      outdatedQueries.add(queryKey);
+  for (const pending of inFlightQueries.values()) {
+    if (pending.clusterId === clusterId) {
+      pending.outdated = true;
     }
+  }
+  const key = clusterQueryKey(clusterId);
+  if (lastQueryTimestamps.has(key)) {
+    lastQueryTimestamps.set(key, null);
   }
   for (const queryKey of lastQueryTimestamps.keys()) {
     if (queryKey.startsWith(`${CHECK_QUERY_PREFIX}${clusterId}|`)) {
@@ -1272,9 +1225,54 @@ export const initializePermissionStore = (clusterId: string): void => {
   subscribeToClusterEvents();
 };
 
+const forgetAnswers = (clusterId: string): void => {
+  for (const [key, result] of permissionResults) {
+    if (result.descriptor.clusterId === clusterId) {
+      permissionResults.delete(key);
+    }
+  }
+  for (const key of lastQueryTimestamps.keys()) {
+    if (
+      key === clusterQueryKey(clusterId) ||
+      namespaceQueryMetadata.get(key)?.clusterId === clusterId ||
+      key.startsWith(`${CHECK_QUERY_PREFIX}${clusterId}|`)
+    ) {
+      lastQueryTimestamps.delete(key);
+    }
+  }
+};
+
+const pruneCluster = (clusterId: string): void => {
+  deferredClusters.delete(clusterId);
+  forgetAnswers(clusterId);
+  for (const [key, query] of inFlightQueries) {
+    if (query.clusterId === clusterId) {
+      inFlightQueries.delete(key);
+    }
+  }
+  for (const [key, metadata] of namespaceQueryMetadata) {
+    if (metadata.clusterId === clusterId) {
+      namespaceQueryMetadata.delete(key);
+    }
+  }
+  for (const [timer, owner] of namespaceRefreshTimers) {
+    if (owner === clusterId) {
+      clearTimeout(timer);
+      namespaceRefreshTimers.delete(timer);
+    }
+  }
+  for (const [key, diagnostic] of diagnosticsMap) {
+    if (diagnostic.clusterId === clusterId) {
+      diagnosticsMap.delete(key);
+    }
+  }
+  notifyDiagnostics();
+  notify();
+};
+
 const subscribeToClusterEvents = (): void => {
   unsubClusterPruned ??= eventBus.on('refresh:cluster-pruned', ({ clusterId }) => {
-    deferredClusters.delete(clusterId);
+    pruneCluster(clusterId);
   });
   unsubAutoRefresh ??= subscribePreference('autoRefreshEnabled', (enabled) => {
     if (enabled) {
@@ -1305,11 +1303,7 @@ const subscribeToClusterEvents = (): void => {
   // The cluster may be used with another account now, and what is recorded is about
   // the one before.
   unsubPermissionsChanged ??= eventBus.on('cluster:permissions-changed', (payload) => {
-    for (const [key, result] of permissionResults) {
-      if (result.descriptor.clusterId === payload.clusterId) {
-        permissionResults.delete(key);
-      }
-    }
+    forgetAnswers(payload.clusterId);
     recheckClusterPermissions(payload.clusterId);
   });
 };
@@ -1352,8 +1346,7 @@ export const setActivePermissionCluster = (
  * Clears all permission state, stops the refresh timer, and notifies listeners.
  */
 export const resetPermissionStore = (): void => {
-  permissionStoreGeneration += 1;
-  for (const timer of namespaceRefreshTimers) {
+  for (const timer of namespaceRefreshTimers.keys()) {
     clearTimeout(timer);
   }
   namespaceRefreshTimers.clear();
@@ -1368,9 +1361,7 @@ export const resetPermissionStore = (): void => {
     diagnosticsNotifyScheduled = false;
   }
   permissionResults.clear();
-  pendingSpecs.clear();
   inFlightQueries.clear();
-  outdatedQueries.clear();
   lastQueryTimestamps.clear();
   namespaceQueryMetadata.clear();
   deferredClusters.clear();

@@ -815,3 +815,26 @@ retest, with the final build also covering shutdown and restoration.
 - The app exited and both clusters were deleted. After removing the two
   scratch app caches, the preflight directory listings and Docker image
   inventory matched. The temporary profile and test credentials were removed.
+
+## Native performance checks from `e1d85d70`
+
+Three trials per build used the same macOS production build flags with
+Wails MCP, isolated profiles, two windows and two single-node Kind clusters.
+Each cluster had 500 seeded ConfigMaps and 12 application Pods. Each restored
+session covered 30 seconds idle, 66 interactions and 16 writes per cluster.
+The figures below are medians unless marked p95.
+
+| Check | Status | Before and after |
+| --- | --- | --- |
+| Restore | Passed | Both clusters showed Ready in 759 then 642 ms. The first populated Config page took 1,141 then 751 ms from launch. |
+| Work and responsiveness | Passed | The same actions took 6.14 then 5.63 seconds and consumed 7.17 then 6.21 CPU seconds. Cluster switch p95 fell from 79 to 71 ms. |
+| Memory | Passed | Combined host and WebKit idle footprint fell from 399 to 358 MiB. Sampled peaks ranged from 620–790 MiB before and 609–614 MiB after. |
+| Kubernetes traffic | Passed | The first restored minute used 2,154 then 684 requests. Both had 153 LISTs and 64 WATCHes. The interaction sequence went from 1,260 permission reviews to zero. |
+| Update delivery | Passed | All 192 changes reached the intended windows. Median time from API receipt to cell update was about 167 ms on both builds. |
+| Access and lifecycle | Passed | With a read-only account on red, Edit YAML, Delete, Cordon and Drain disappeared. Blue kept its Config actions. Red recovered after account restoration, including close and reopen. Controlled RPCs covered expiry, failures and late answers after closure. |
+| Rendering and checks | Passed | Controlled module imports covered loading, closure and failure. Rendered table tests covered focus, cell reuse and menu targets after row recycling. Coverage was 882 of 909 statements in the five changed frontend files. All five passed the local complexity check. |
+
+Memory samples were about 100 ms apart. Display timing used the next animation
+frame and message turn after the correct DOM result. Fresh launches included
+variable first-run overhead. These short local trials do not establish
+long-term memory use or performance on remote clusters.

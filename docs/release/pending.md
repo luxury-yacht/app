@@ -8,6 +8,7 @@
   - Deployment figures now use Kubernetes ownership records. Restart counts, CPU usage and memory usage can be lower if the app previously matched Pods by ReplicaSet name alone.
   - The table explains when missing ReplicaSet access prevents it from matching Pods to Deployments.
 - Windows
+  - Switching cluster tabs reuses recent permission checks. Changing accounts or reconnecting still refreshes access.
   - Reloading a window restores its open tabs, views, table layouts and docked panels.
   - Moving a cluster tab brings its panels with it. The destination keeps its own view and table layouts if the cluster is already open there.
 

@@ -228,6 +228,31 @@ describe('ClusterWorkspaceStore', () => {
     }
   });
 
+  it('heals missed transitions on activation without restarting permission checks in every ready window', async () => {
+    const runtime = createWailsRuntimeHarness();
+    const store = new ClusterWorkspaceStore({
+      read: async () => emptyState(),
+      onEvent: runtime.onEvent,
+    });
+    const release = store.acquire();
+    const states: string[] = [];
+    const unsubscribe = eventBus.on('cluster:lifecycle', ({ state }) => states.push(state));
+    try {
+      await store.hydrate();
+      const ready = { clusterId: 'red', state: 'ready', previousState: 'ready' };
+      runtime.emit('cluster:lifecycle', ready);
+      runtime.emit('cluster:lifecycle', { ...ready, clusterName: 'Red' });
+      expect(store.getCluster('red')?.clusterName).toBe('Red');
+      expect(states).toEqual(['ready']);
+      runtime.emit('cluster:lifecycle', { clusterId: 'red', state: 'loading' });
+      runtime.emit('cluster:lifecycle', ready);
+      expect(states).toEqual(['ready', 'loading', 'ready']);
+    } finally {
+      unsubscribe();
+      release();
+    }
+  });
+
   it('emits lifecycle only when an authoritative read changes the state', async () => {
     const workspaceState = (lifecycle: 'ready' | 'loading'): ClusterWorkspaceWireState => ({
       ...emptyState(),

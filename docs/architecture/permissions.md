@@ -73,6 +73,13 @@ handling of a denial:
 
 - `QueryPermissions` is the only backend query. Components use capability descriptors,
   never their own permission calls.
+- A window can reuse a complete cluster permission batch for two minutes from
+  its answer. Selecting a tab never extends that interval. An activation replay
+  wakes permission consumers only if the window missed a lifecycle transition.
+  A real recovery or account change requires new answers. Closing a cluster
+  retires its scheduled checks and pending responses, even across an immediate
+  reopen. These answers govern UI visibility only. The backend still checks
+  each action.
 - While auto-refresh is off, defer background permission checks until resume.
   Menus and object panels can still request the checks needed to show actions.
   A deferred check supplies no permission decision and cannot extend a grant.
