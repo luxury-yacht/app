@@ -38,9 +38,10 @@ Kubernetes API work. Mechanics and transport:
 | `stream-signal` | Engine delivery or a quiet page transition | No |
 | `user` | Explicit user action | Yes |
 
-- Foreground is not manual. Activation reads come from the lease, never from
-  navigation. `NamespaceContext` is the exception: every open cluster keeps its
-  `namespaces` lease, so a cluster switch asks for the foreground read itself.
+- Activation reads come from the lease. `NamespaceContext` keeps a passive
+  startup lease for each open, ready cluster. It also holds the visible
+  cluster's lease and requests a foreground read on a switch. The switch
+  survives the time the new cluster spends connecting, even while paused.
 - The backend receives committed change notifications and publishes replacement
   results. The renderer requests a different page only when its address changes.
 

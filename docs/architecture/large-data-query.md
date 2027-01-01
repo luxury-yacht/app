@@ -111,6 +111,14 @@ treats each published result as immutable.
 - A failed page change, including a numbered jump, restores the previous
   page's controls and subscription. An anchor landing on page one resumes
   at the start of the query so later inserts cannot move the view with the object.
+- When no matches remain beyond a cursor in its direction, the engine
+  signals `cursorInvalid` so the table returns to page one. The shared page
+  session also resets when a settled exact total rules out the page number
+  despite a surviving cursor. An empty first page is a valid result.
+- A live cursor can survive an insert or removal ahead of it. When a settled,
+  exact total proves the visible page has the wrong row count or Next state,
+  seek its numbered position once and adopt the new cursor. Ordinary updates
+  keep their keyset address. Approximate totals cannot trigger a seek.
 - Browse and custom resource queries send namespace filters only for explicit
   selections or pinned namespaces. In All Namespaces a change in the list of
   available namespaces updates the choices without changing the page address.

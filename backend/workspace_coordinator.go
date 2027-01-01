@@ -48,7 +48,6 @@ type workspaceClusterRuntime interface {
 	setClusterLifecycleState(string, ClusterLifecycleState)
 	snapshotClusterIDs() []string
 	startHeartbeatLoop(context.Context)
-	validateKubeconfigSelection(kubeconfigSelection) error
 }
 
 type workspaceClusterProjection interface {
@@ -77,6 +76,7 @@ type workspaceRefresh interface {
 
 type workspacePreferences interface {
 	EnsureLoadedForStartup() (PreferencesSnapshot, error)
+	KubeconfigSearchPaths() ([]string, error)
 	SaveKubeconfigSearchPaths([]string) error
 	SaveSelectedKubeconfigs([]string) error
 	SelectedKubeconfigs() []string

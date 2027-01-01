@@ -115,14 +115,6 @@ func (p *PreferencesService) KubeconfigSearchPaths() ([]string, error) {
 	return normalizeKubeconfigSearchPaths(settings.Kubeconfig.SearchPaths), nil
 }
 
-func (p *PreferencesService) GetKubeconfigSearchPaths() ([]string, error) {
-	paths, err := p.KubeconfigSearchPaths()
-	if err != nil {
-		return nil, err
-	}
-	return append([]string(nil), paths...), nil
-}
-
 func (p *PreferencesService) SaveKubeconfigSearchPaths(paths []string) error {
 	p.settingsMu.Lock()
 	defer p.settingsMu.Unlock()

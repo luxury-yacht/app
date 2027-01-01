@@ -76,7 +76,7 @@ users:
     token: fixture-token
 `, server.URL, server.URL)
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPaths([]string{path}))
+	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPath(path, true))
 	window := registry.Create(true).Name()
 	discovered, err := runtime.ClusterRuntime.GetKubeconfigs()
 	require.NoError(t, err)

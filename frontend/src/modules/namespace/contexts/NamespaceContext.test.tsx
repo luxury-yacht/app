@@ -275,6 +275,24 @@ describe('the namespace list', () => {
 });
 
 describe('refresh demand', () => {
+  it('loads only the selected cluster when a paused switch waits for its connection', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start(backend.ClusterLifecycleState.ClusterStateConnected);
+    expect(readsOf(alpha)).toEqual([]);
+    await view.selectCluster(beta);
+    expect(readsOf(beta)).toEqual([]);
+    expect(readsOf(beta, 'namespace-metrics')).toEqual([]);
+
+    await setLifecycle(beta, 'ready');
+    await app.settle();
+    expect(listed()).toEqual([ALL, 'team-c', 'team-d']);
+    expect(readsOf(beta)).toHaveLength(1);
+    expect(readsOf(beta, 'namespace-metrics')).toHaveLength(1);
+    expect(readsOf(alpha)).toEqual([]);
+    expect(refreshJobs()).toEqual([]);
+    expect(app.streams.active()).not.toContain(streamOf(beta));
+  });
+
   it('reads every open cluster’s namespaces at startup without a refresh job', async () => {
     await start();
 

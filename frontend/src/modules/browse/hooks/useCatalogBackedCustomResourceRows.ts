@@ -10,6 +10,7 @@ import {
 } from './useHydratedCustomCatalogRows';
 
 export interface UseCatalogBackedCustomResourceRowsOptions {
+  focusViewId: string;
   resourceFamily?: string;
   clusterId?: string | null;
   namespace?: string;
@@ -20,6 +21,7 @@ export interface UseCatalogBackedCustomResourceRowsOptions {
 }
 
 export function useCatalogBackedCustomResourceRows({
+  focusViewId,
   clusterId,
   namespace,
   allNamespaces = false,
@@ -31,6 +33,7 @@ export function useCatalogBackedCustomResourceRows({
   const pinnedNamespaces = !clusterScopedOnly && namespace && !allNamespaces ? [namespace] : [];
   const {
     items: catalogItems,
+    foregroundPage,
     manualPageRefresh,
     loading,
     hasLoadedOnce,
@@ -43,6 +46,7 @@ export function useCatalogBackedCustomResourceRows({
     pageStale,
     fetchAllRows: fetchAllCatalogItems,
   } = useBrowseCatalog({
+    focusViewId,
     enabled: persistence.hydrated,
     clusterId,
     pinnedNamespaces,
@@ -61,7 +65,10 @@ export function useCatalogBackedCustomResourceRows({
     diagnosticLabel,
   });
 
-  const rows = useHydratedCustomCatalogRows(clusterId, catalogItems, manualPageRefresh);
+  const rows = useHydratedCustomCatalogRows(clusterId, catalogItems, {
+    foregroundPage,
+    manualPageRefresh,
+  });
 
   // Download source: every matching catalog item (all pages) hydrated into rows, so the
   // CSV matches the columns shown on screen.

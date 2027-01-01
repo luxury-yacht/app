@@ -34,6 +34,7 @@ import { useNavigateToView } from '@/shared/hooks/useNavigateToView';
 import {
   installAppStateHarness,
   type MountedApp,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { snapshotResponse } from '@/test-utils/appState/transport';
@@ -190,11 +191,17 @@ const lastPageQuery = () =>
   requireValue(pageQueries().slice(-1)[0], 'expected a Browse catalog query');
 
 /** Seeds the table state the app hydrates from GetGridTablePersistence. */
-const persistTables = async (entries: Record<string, Omit<GridTablePersistedState, 'version'>>) => {
+const persistTables = async (
+  entries: Record<string, Omit<GridTablePersistedState, 'version'>>,
+  namespace?: string
+) => {
   const clusterHash = await computeClusterHash(dev.clusterId);
   const persisted = Object.fromEntries(
     Object.entries(entries).map(([viewId, state]) => [
-      requireValue(buildGridTableStorageKey({ clusterHash, viewId }), 'expected a storage key'),
+      requireValue(
+        buildGridTableStorageKey({ clusterHash, viewId, namespace }),
+        'expected a storage key'
+      ),
       { version: 3, ...state },
     ])
   );
@@ -289,6 +296,76 @@ describe('BrowseView', () => {
     expect(lastPageQuery().getAll('scopeNamespace')).toEqual(['team-a']);
     expect(columnKeys()).not.toContain('namespace');
   });
+
+  it.each([
+    {
+      family: 'argocd',
+      kind: 'Application',
+      group: 'argoproj.io',
+      namespace: 'team-a',
+      paused: true,
+    },
+    {
+      family: 'karpenter',
+      kind: 'NodePool',
+      group: 'karpenter.sh',
+      namespace: undefined,
+      paused: false,
+    },
+  ])(
+    'opens the exact off-page object in $family on Alt+click with auto-refresh paused=$paused',
+    async ({ family, kind, group, namespace, paused }) => {
+      const item = (name: string) => catalogItem({ kind, group, namespace, name });
+      const target = item('target');
+      const items = [...Array.from({ length: 50 }, (_, index) => item(`before-${index}`)), target];
+      // Only the source table is filtered. The destination needs the exact
+      // object anchor to reach the target on its second page.
+      await persistTables(
+        {
+          [namespace ? 'namespace-browse' : 'browse']: {
+            filters: { ...DEFAULT_GRID_TABLE_FILTER_STATE, search: target.ref.name },
+          },
+        },
+        namespace
+      );
+      serveCatalog(items);
+      app.snapshots.serve(
+        'catalog',
+        `${dev.clusterId}|limit=1`,
+        makeCatalogSnapshotPayload({
+          clusterId: dev.clusterId,
+          resourceFamilies: { namespaced: ['argocd'], cluster: ['karpenter'] },
+        })
+      );
+      app.backend.answer('HydrateCatalogCustomRows', () => []);
+      app.preferences({
+        gridTablePersistenceMode: 'namespaced',
+        sidebarNamespaceExtensionsExpanded: true,
+        sidebarClusterExtensionsExpanded: true,
+      });
+      view = await app.mountApp();
+      await view.goTo(namespace ? { namespace, view: 'browse' } : { clusterView: 'browse' });
+      expect(rowNames()).toEqual([target.ref.name]);
+      if (paused) {
+        await act(async () => setAutoRefresh(false));
+      }
+      const link = requireValue(
+        rowOf('target').querySelector('[data-column="name"] button'),
+        'expected name link'
+      );
+      await act(async () => {
+        link.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true }));
+      });
+      await app.settle();
+      expect(lastPageQuery().get('resourceFamily')).toBe(family);
+      expect(rowOf('target').getAttribute('data-row-focused')).toBe('true');
+      expect(lastPageQuery().has('continue')).toBe(true);
+      expect(app.backend.calls('HydrateCatalogCustomRows')).toContainEqual([
+        dev.clusterId,
+        [expect.objectContaining(target.ref)],
+      ]);
+    }
+  );
 
   it('stays on page one after a focused Browse object moves to a later page', async () => {
     await persistTables({ browse: { sort: { key: 'name', direction: 'asc' }, pageSize: 25 } });

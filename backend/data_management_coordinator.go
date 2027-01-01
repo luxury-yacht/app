@@ -50,42 +50,42 @@ type dataManagementDesktopShell interface {
 }
 
 type DataManagementDependencies struct {
-	Preferences        dataManagementPreferences
-	Favorites          dataManagementFavorites
-	UIState            dataManagementResetter
-	Updates            contextResetter
-	StaticState        dataManagementResetter
-	Attention          projectionResetter
-	ErrorReporting     installationTelemetryQuiescer
-	AppLogs            appLogsClearer
-	DesktopShell       dataManagementDesktopShell
-	RuntimeAvailable   func() bool
-	Context            func() context.Context
-	WorkspaceMutation  func(string, func() error) error
-	ResetRuntime       func() error
-	SearchPathsChanged func()
-	MigrateFavorites   func([]Favorite) error
+	Preferences       dataManagementPreferences
+	Favorites         dataManagementFavorites
+	UIState           dataManagementResetter
+	Updates           contextResetter
+	StaticState       dataManagementResetter
+	Attention         projectionResetter
+	ErrorReporting    installationTelemetryQuiescer
+	AppLogs           appLogsClearer
+	DesktopShell      dataManagementDesktopShell
+	RuntimeAvailable  func() bool
+	Context           func() context.Context
+	WorkspaceMutation func(string, func() error) error
+	ResetRuntime      func() error
+	ChangeSearchPaths func([]string, func() error) error
+	MigrateFavorites  func([]Favorite) error
 }
 
 // DataManagementCoordinator owns portable-state import/export and total live
 // reset orchestration. Collaborators are concrete leaf owners or narrow
 // functions; it never retains the application composition root.
 type DataManagementCoordinator struct {
-	preferences        dataManagementPreferences
-	favorites          dataManagementFavorites
-	uiState            dataManagementResetter
-	updates            contextResetter
-	staticState        dataManagementResetter
-	attention          projectionResetter
-	errorReporting     installationTelemetryQuiescer
-	appLogs            appLogsClearer
-	desktopShell       dataManagementDesktopShell
-	runtimeAvailable   func() bool
-	context            func() context.Context
-	workspaceMutation  func(string, func() error) error
-	resetRuntime       func() error
-	searchPathsChanged func()
-	migrateFavorites   func([]Favorite) error
+	preferences       dataManagementPreferences
+	favorites         dataManagementFavorites
+	uiState           dataManagementResetter
+	updates           contextResetter
+	staticState       dataManagementResetter
+	attention         projectionResetter
+	errorReporting    installationTelemetryQuiescer
+	appLogs           appLogsClearer
+	desktopShell      dataManagementDesktopShell
+	runtimeAvailable  func() bool
+	context           func() context.Context
+	workspaceMutation func(string, func() error) error
+	resetRuntime      func() error
+	changeSearchPaths func([]string, func() error) error
+	migrateFavorites  func([]Favorite) error
 }
 
 func NewDataManagementCoordinator(dependencies DataManagementDependencies) *DataManagementCoordinator {
@@ -97,8 +97,8 @@ func NewDataManagementCoordinator(dependencies DataManagementDependencies) *Data
 		appLogs: dependencies.AppLogs, desktopShell: dependencies.DesktopShell,
 		runtimeAvailable: dependencies.RuntimeAvailable, context: dependencies.Context,
 		workspaceMutation: dependencies.WorkspaceMutation, resetRuntime: dependencies.ResetRuntime,
-		searchPathsChanged: dependencies.SearchPathsChanged,
-		migrateFavorites:   dependencies.MigrateFavorites,
+		changeSearchPaths: dependencies.ChangeSearchPaths,
+		migrateFavorites:  dependencies.MigrateFavorites,
 	}
 }
 
@@ -158,12 +158,11 @@ func (c *DataManagementCoordinator) resetClusterRuntime() error {
 }
 
 func (c *DataManagementCoordinator) resetKubeconfigSearchPaths() error {
-	if c.searchPathsChanged == nil {
+	if c.changeSearchPaths == nil {
 		return nil
 	}
 	return c.runWorkspaceMutation("reset-kubeconfig-search-paths", func() error {
-		c.searchPathsChanged()
-		return nil
+		return c.changeSearchPaths(defaultKubeconfigSearchPaths(), func() error { return nil })
 	})
 }
 

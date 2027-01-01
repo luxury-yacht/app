@@ -19,7 +19,7 @@ func TestDesktopServiceCommandsDelegateToTheirDeclaredOwners(t *testing.T) {
 		"FavoritesCommands":      {field: "favorites", count: 7},
 		"UIStateCommands":        {field: "uiState", count: 7},
 		"NamedWorkspaceCommands": {field: "namedWorkspaces", count: 7},
-		"PreferencesCommands":    {field: "preferences", count: 16},
+		"PreferencesCommands":    {field: "preferences", count: 15},
 		"DataManagementCommands": {field: "dataManagement", count: 5},
 		"ClusterAttentionCommands": {
 			field: "attention", count: 7,
@@ -65,8 +65,8 @@ func TestDesktopServiceCommandsDelegateToTheirDeclaredOwners(t *testing.T) {
 			require.Equal(t, owner.field+"."+method, delegations[method], method)
 		}
 	}
-	require.Len(t, seen, 142)
-	require.Len(t, delegations, 142)
+	require.Len(t, seen, 141)
+	require.Len(t, delegations, 141)
 }
 
 func desktopCommandInterfaces(

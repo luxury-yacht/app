@@ -281,7 +281,7 @@ func newSettingsEffectsTestFixture(t testing.TB, reporters ...sentryreporting.Re
 			}
 			return fixture.Refresh.ResetRuntimeState()
 		},
-		SearchPathsChanged: fixture.Workspace.refreshKubeconfigDiscoveryAfterSearchPathChange,
+		ChangeSearchPaths: fixture.Workspace.changeKubeconfigSearchPaths,
 	})
 	fixture.Lifecycle = newApplicationLifecycle(fixture.signals, ApplicationLifecycleDependencies{
 		DesktopShell: fixture.DesktopShell, Logger: fixture.AppLogs.Logger(), StartupState: staticState, Preferences: fixture.Preferences,

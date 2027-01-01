@@ -308,10 +308,6 @@ export function GetGridTablePersistence(): $CancellablePromise<{ [_ in string]?:
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetGridTablePersistence");
 }
 
-export function GetKubeconfigSearchPaths(): $CancellablePromise<string[] | null> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetKubeconfigSearchPaths");
-}
-
 export function GetKubeconfigs(): $CancellablePromise<$models.KubeconfigDiscoveryResult> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetKubeconfigs");
 }
@@ -575,8 +571,8 @@ export function SetGridTablePersistence(key: string, payload: json$0.RawMessage)
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetGridTablePersistence", key, payload);
 }
 
-export function SetKubeconfigSearchPaths(paths: string[] | null): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetKubeconfigSearchPaths", paths);
+export function SetKubeconfigSearchPath(path: string, included: boolean): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetKubeconfigSearchPath", path, included);
 }
 
 export function SetSidebarVisible(visible: boolean): $CancellablePromise<void> {

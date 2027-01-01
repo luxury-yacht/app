@@ -185,7 +185,6 @@ const resolveAppliedRows = <TRow>(
 interface TypedQueryRequestCallbacks<TPayload> {
   onWarmup: () => void;
   onFailure: (failure: RefreshFailure) => void;
-  onCursorInvalid: () => void;
   onPayload: (payload: TPayload) => void;
 }
 
@@ -205,10 +204,6 @@ const dispatchTypedQueryResult = <TPayload extends TypedQueryPayload>(
   const payload = result.data?.data as TPayload | null | undefined;
   if (!payload) {
     callbacks.onWarmup();
-    return;
-  }
-  if (payload.cursorInvalid) {
-    callbacks.onCursorInvalid();
     return;
   }
   callbacks.onPayload(payload);
@@ -297,7 +292,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<RefreshFailure | null>(null);
-  const { continueToken, previousToken, pageIndex, resetPage, publishPage } =
+  const { continueToken, previousToken, pageIndex, resetPage, publishPage, recoveryRank } =
     useCursorPageSession();
   const [requestToken, setRequestToken] = useState<string | null>(null);
   // The anchor jump intent: `anchorIntent` persists across soft resets so a
@@ -464,9 +459,47 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const pageLimitRef = useRef(pageLimit);
   pageLimitRef.current = pageLimit;
 
+  const recoverPage = useCallback(
+    (rank: number) => {
+      setRequestToken(null);
+      pendingNavigationRef.current = null;
+      setStartRankIntent(rank || null);
+      if (rank === 0) {
+        resetPage(Boolean(anchorIntentRef.current));
+        setAnchorArmed(Boolean(anchorIntentRef.current));
+      }
+    },
+    [resetPage]
+  );
+
+  const applyLanding = useCallback((page: TPayload, target: ResourceQueryAnchor | null) => {
+    pendingNavigationRef.current = null;
+    if (typeof page.pageStartRank === 'number' && !page.anchor) {
+      setStartRankIntent(null);
+      setRequestToken(page.self || null);
+    }
+    applyAnchorLanding(page.anchor, target, {
+      setAnchorResult,
+      disarmAnchor: () => setAnchorArmed(false),
+      adoptSelfCursor: () => setRequestToken(page.self || null),
+      clearAnchorIntent: () => setAnchorIntent(null),
+    });
+  }, []);
+
   const applyPayload = useCallback(
     (incomingPayload: TPayload, pageIdentity: string, target: ResourceQueryAnchor | null) => {
       const incomingRows = selectRowsRef.current(incomingPayload);
+      const direction = pendingNavigationRef.current?.direction ?? 'current';
+      const rank = recoveryRank(
+        incomingPayload,
+        direction,
+        pageLimitRef.current,
+        incomingRows.length
+      );
+      if (rank !== null) {
+        recoverPage(rank);
+        return;
+      }
       const nextRows = resolveAppliedRows(
         incomingRows,
         sharedPageRef.current,
@@ -491,25 +524,15 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
           previousToken: incomingPayload.previous || null,
         },
         {
-          direction: pendingNavigationRef.current?.direction ?? 'current',
+          direction,
           pageSize: pageLimitRef.current,
           startRank: incomingPayload.pageStartRank,
         }
       );
-      pendingNavigationRef.current = null;
-      if (typeof incomingPayload.pageStartRank === 'number' && !incomingPayload.anchor) {
-        setStartRankIntent(null);
-        setRequestToken(incomingPayload.self || null);
-      }
-      applyAnchorLanding(incomingPayload.anchor, target, {
-        setAnchorResult,
-        disarmAnchor: () => setAnchorArmed(false),
-        adoptSelfCursor: () => setRequestToken(incomingPayload.self || null),
-        clearAnchorIntent: () => setAnchorIntent(null),
-      });
+      applyLanding(incomingPayload, target);
       setLoaded(true);
     },
-    [domain, publishPage]
+    [domain, publishPage, recoverPage, recoveryRank, applyLanding]
   );
 
   // A failed navigation fetch must restore the pre-navigation cursor. Leaving
@@ -561,15 +584,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
           dispatchTypedQueryResult<TPayload>(result, {
             onWarmup: revertFailedNavigation,
             onFailure: handleFailure,
-            onCursorInvalid: () => {
-              setRequestToken(null);
-              resetPage(Boolean(anchorIntentRef.current));
-              setStartRankIntent(null);
-              pendingNavigationRef.current = null;
-              if (anchorIntentRef.current) {
-                setAnchorArmed(true);
-              }
-            },
             onPayload: (responsePayload) => {
               setError(null);
               applyPayload(responsePayload, scope, anchorForScope);
@@ -597,7 +611,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     enabled,
     label,
     revertFailedNavigation,
-    resetPage,
     scope,
     queryIdentity,
     hasCurrentAccess,

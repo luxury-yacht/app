@@ -6,13 +6,10 @@ import { focusWindow, minimiseWindow, onEvent, openDevTools } from '@/core/deskt
 import type { PanelWindowDescriptor } from '@/core/panel-windows';
 import {
   acceptPanelTabTransfer,
-  acknowledgeClusterPanelClose,
   acknowledgePanelTransfer,
   acknowledgePanelWindowClose,
   beginPanelWindowOpen,
   failPanelTabTransfer,
-  onClusterPanelCloseRequested,
-  onClusterPanelCloseSettled,
   onPanelTabCloseAuthorized,
   onPanelTabTransferCommitted,
   onPanelTabTransferFailed,
@@ -36,6 +33,7 @@ import {
 } from '@/core/panel-windows/tabTransfer';
 import { useApplicationQuitPreflight } from '@/core/panel-windows/useApplicationQuitPreflight';
 import { useClosedPanelIntents } from '@/core/panel-windows/useClosedPanelIntents';
+import { useClusterPanelClose } from '@/core/panel-windows/useClusterPanelClose';
 import {
   type CapturedView,
   useNamedWorkspaceCapture,
@@ -119,41 +117,7 @@ export function PanelWindowShortcuts({
   useNamedWorkspaceNotice(descriptor.windowName);
   useRendererReadiness(descriptor.windowName, ready);
 
-  useEffect(() => {
-    const stopRequest = onClusterPanelCloseRequested((event) => {
-      if (event.windowName !== descriptor.windowName || event.clusterId !== descriptor.clusterId) {
-        return;
-      }
-      void prepareClose(event.transactionId, 'Closing cluster…', descriptor.clusterId)
-        .catch((error) => {
-          reportOperationalError(error, {
-            source: 'PanelWindowShortcuts',
-            action: 'cluster-close-preflight',
-            clusterId: descriptor.clusterId,
-          });
-          return false;
-        })
-        .then((approved) =>
-          acknowledgeClusterPanelClose(descriptor.windowName, event.transactionId, approved)
-        )
-        .catch((error) =>
-          reportOperationalError(error, {
-            source: 'PanelWindowShortcuts',
-            action: 'acknowledge-cluster-close',
-            clusterId: descriptor.clusterId,
-          })
-        );
-    });
-    const stopSettled = onClusterPanelCloseSettled((event) => {
-      if (event.windowName === descriptor.windowName && event.clusterId === descriptor.clusterId) {
-        guards.releaseTransfer(event.transactionId);
-      }
-    });
-    return () => {
-      stopRequest();
-      stopSettled();
-    };
-  }, [descriptor.windowName, descriptor.clusterId, guards, prepareClose]);
+  useClusterPanelClose(descriptor.windowName, prepareClose, descriptor.clusterId);
 
   const getPanelSnapshot = useCallback(
     (panelId: string) => {

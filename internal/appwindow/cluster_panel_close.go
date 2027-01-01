@@ -22,6 +22,9 @@ type clusterPanelClose struct {
 // CloseClusterView runs after the app renderer guards and flushes its
 // docked panels. A duplicate app view retains the shared panel workspace.
 func (r *Registry) CloseClusterView(ctx context.Context, caller, clusterID string) (bool, error) {
+	if caller == "" {
+		return false, fmt.Errorf("cluster close source is missing")
+	}
 	pending, err := r.beginClusterPanelClose(caller, clusterID)
 	if err != nil {
 		return false, err
@@ -34,6 +37,25 @@ func (r *Registry) CloseClusterView(ctx context.Context, caller, clusterID strin
 	return r.commitClusterPanelClose(pending)
 }
 
+// A search path edit removes every view. No caller has preflighted its own
+// dock, so include all app windows alongside the floating panels.
+func (r *Registry) guardClusterRemoval(ctx context.Context, clusterID string) (func(), error) {
+	pending, err := r.beginClusterPanelClose("", clusterID)
+	if err != nil {
+		return nil, err
+	}
+	release := func() { r.finishClusterPanelClose(pending) }
+	allowed, err := r.awaitClusterPanelClose(ctx, pending)
+	if err != nil || !allowed {
+		release()
+		if err == nil {
+			err = fmt.Errorf("save or discard pending edits and finish active panel operations before removing the kubeconfig path")
+		}
+		return nil, err
+	}
+	return release, nil
+}
+
 func (r *Registry) hasOtherClusterAppView(caller, clusterID string) bool {
 	for _, name := range r.lifecycle.Names() {
 		if name != caller && r.windowHasCluster(name, clusterID) {
@@ -44,7 +66,7 @@ func (r *Registry) hasOtherClusterAppView(caller, clusterID string) bool {
 }
 
 func (r *Registry) validateClusterPanelClose(caller, clusterID string) error {
-	if !r.lifecycle.Contains(caller) || !r.windowHasCluster(caller, clusterID) {
+	if caller != "" && (!r.lifecycle.Contains(caller) || !r.windowHasCluster(caller, clusterID)) {
 		return fmt.Errorf("cluster close source is not live")
 	}
 	for _, transfer := range r.clusterTransfers.all() {
@@ -58,6 +80,22 @@ func (r *Registry) validateClusterPanelClose(caller, clusterID string) error {
 		}
 	}
 	return nil
+}
+
+func (r *Registry) clusterCloseWindows(caller, clusterID string) []string {
+	if caller != "" {
+		if r.hasOtherClusterAppView(caller, clusterID) {
+			return nil
+		}
+		return r.panels.Names(clusterID)
+	}
+	windows := r.panels.Names(clusterID)
+	for _, name := range r.lifecycle.Names() {
+		if r.windowHasCluster(name, clusterID) {
+			windows = append(windows, name)
+		}
+	}
+	return windows
 }
 
 func (r *Registry) beginClusterPanelClose(caller, clusterID string) (*clusterPanelClose, error) {
@@ -83,9 +121,7 @@ func (r *Registry) beginClusterPanelClose(caller, clusterID string) (*clusterPan
 		id: fmt.Sprintf("cluster-close-%d", r.nextClusterClose), caller: caller, clusterID: clusterID,
 		waiting: make(map[string]struct{}), answer: make(chan bool, 1),
 	}
-	if !r.hasOtherClusterAppView(caller, clusterID) {
-		pending.windows = r.panels.Names(clusterID)
-	}
+	pending.windows = r.clusterCloseWindows(caller, clusterID)
 	for _, name := range pending.windows {
 		if r.rendererReady(name) {
 			pending.asked = append(pending.asked, name)

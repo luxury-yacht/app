@@ -14,10 +14,26 @@ interface PageLanding {
   startRank?: number;
 }
 
+interface PageBounds {
+  cursorInvalid?: boolean;
+  continue?: string;
+  total?: number;
+  totalIsExact?: boolean;
+  loading?: boolean;
+  pageStartRank?: number;
+}
+
 const initialPage: CursorPageState = {
   continueToken: null,
   previousToken: null,
   pageIndex: 1,
+};
+
+// An insert before a live last page can leave a valid cursor with too
+// few rows. Previous would then skip a row on the way to page one.
+const pageMatchesTotal = (remaining: number, size: number, count: number, hasNext: boolean) => {
+  const expectedNext = remaining > size;
+  return count === Math.min(size, remaining) && hasNext === expectedNext;
 };
 
 const landingPageIndex = (current: number, landing?: PageLanding): number => {
@@ -56,6 +72,50 @@ export function useCursorPageSession() {
   const [page, setPage] = useState(initialPage);
   const currentPageRef = useRef(initialPage);
 
+  // Zero restarts a lost page. A positive rank repairs a surviving page
+  // whose keyset boundary moved. Never count ranks on ordinary live updates.
+  const recoveryRank = useCallback(
+    (
+      bounds: PageBounds,
+      direction: CursorPageDirection | 'first',
+      pageSize: number,
+      count: number
+    ) => {
+      if (bounds.cursorInvalid) {
+        return 0;
+      }
+      if (
+        direction === 'first' ||
+        bounds.pageStartRank !== undefined ||
+        bounds.loading ||
+        !bounds.totalIsExact ||
+        typeof bounds.total !== 'number'
+      ) {
+        return null;
+      }
+      const index = landingPageIndex(currentPageRef.current.pageIndex, {
+        direction,
+        pageSize,
+      });
+      if (index <= 1) {
+        return null;
+      }
+      const start = queryPageStartRank(index, pageSize);
+      const remaining = bounds.total - start;
+      if (remaining <= 0) {
+        return 0;
+      }
+      if (
+        direction !== 'current' ||
+        pageMatchesTotal(remaining, pageSize, count, Boolean(bounds.continue))
+      ) {
+        return null;
+      }
+      return start;
+    },
+    []
+  );
+
   const resetPage = useCallback((keepPosition = false) => {
     const next = { ...initialPage, pageIndex: keepPosition ? currentPageRef.current.pageIndex : 1 };
     currentPageRef.current = next;
@@ -80,7 +140,7 @@ export function useCursorPageSession() {
     []
   );
 
-  return { ...page, resetPage, publishPage };
+  return { ...page, resetPage, publishPage, recoveryRank };
 }
 
 // Only typing into an enabled query is delayed. A search set while the query

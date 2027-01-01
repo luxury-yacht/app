@@ -14,10 +14,10 @@ import {
   NAMESPACE_VIEW_DESCRIPTORS,
 } from '@core/navigation/viewRegistry';
 import { lookupKindMetadata } from '@shared/kinds/kindFacets';
-import type { ClusterViewType, NamespaceViewType, ViewType } from '@/types/navigation/views';
+import type { ClusterViewType, NamespaceViewType } from '@/types/navigation/views';
 
 export interface ViewDestination {
-  viewType: ViewType;
+  viewType: 'namespace' | 'cluster';
   tab: NamespaceViewType | ClusterViewType;
   destinationViewId?: string;
 }

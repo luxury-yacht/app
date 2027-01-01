@@ -82,6 +82,15 @@ type kubeconfigRecoveryFixture struct {
 	runtime *gatedClusterRuntime
 }
 
+func TestAddingSearchPathKeepsTemporarilyUnreadableCluster(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "broken")
+	require.Nil(t, f.open("broken"))
+	f.settle()
+	require.NoError(t, os.WriteFile(f.path("broken"), []byte("invalid"), 0o600))
+	require.NoError(t, f.Workspace.SetKubeconfigSearchPath(t.TempDir(), true))
+	require.Equal(t, []string{f.tab("broken")}, f.Workspace.GetSelectedKubeconfigs())
+}
+
 func newKubeconfigRecoveryFixture(t *testing.T, contexts ...string) *kubeconfigRecoveryFixture {
 	t.Helper()
 	setTestConfigEnv(t)

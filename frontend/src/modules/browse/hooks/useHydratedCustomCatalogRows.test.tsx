@@ -4,7 +4,7 @@
  * Verifies custom-resource row hydration: catalog membership always wins, a
  * row keeps its details only while the same object (cluster, identity, UID)
  * re-hydrates, late or failed reads never publish stale details, a paused
- * auto-refresh skips the page read, and the export path joins hydrated rows by
+ * auto-refresh skips passive reads, and the export path joins hydrated rows by
  * complete identity. The hook runs inside the production shell over a faked
  * backend (test-utils/appState): the batch read is the HydrateCatalogCustomRows
  * RPC.
@@ -73,7 +73,7 @@ const hydrated = (row: CatalogItem, project = 'default'): HydratedRow => ({
 });
 
 function Rows({ items, clusterId }: Readonly<{ items: CatalogItem[]; clusterId: string }>) {
-  rows = useHydratedCustomCatalogRows(clusterId, items);
+  rows = useHydratedCustomCatalogRows(clusterId, items, { foregroundPage: false });
   const committedRows = rows;
   useLayoutEffect(() => {
     commits.push(committedRows);

@@ -407,11 +407,8 @@ func (s *Service) queryViaEngineWithStore(
 
 	filters := catalogEngineFilters(store, opts)
 
-	// Cursor decode/validate and the backward dead-end rule are owned by the engine
-	// (querypage.Store.Query): an invalid token restarts at page 1 (NextCursor/
-	// PrevCursor recomputed from the first page), a backward cursor whose
-	// predecessors were all deleted returns the empty dead-end page, and both
-	// surface on page.CursorInvalid — that flag only tells the frontend to reset.
+	// The engine flags invalid tokens and emptied cursor pages for the client
+	// to restart at page one.
 	engineQuery := querypage.Query{
 		ClusterID: s.clusterID,
 		Signature: signature,

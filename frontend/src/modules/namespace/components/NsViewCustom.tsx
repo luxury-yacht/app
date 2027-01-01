@@ -123,6 +123,7 @@ const CustomViewGrid: React.FC<CustomViewProps> = React.memo(
     const persistence = persistenceState.persistence;
 
     const catalog = useCatalogBackedCustomResourceRows({
+      focusViewId: config.viewId,
       clusterId: selectedClusterId,
       resourceFamily,
       namespace,

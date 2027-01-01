@@ -473,3 +473,56 @@ to check for remote Sonar results.
 The final `mise exec -- wails3 task qc:prerelease` passed. It included
 the Go race suite, TypeScript, 6,276 frontend tests in 582 files, Knip
 and Trivy. The optional Logs benchmark was skipped. Biome made no edits.
+
+## Native regression review from `c1c49f87`
+
+Three fresh reviewers traced page boundaries, custom resources and window
+lifecycle. Wails MCP drove native macOS builds against a disposable Kind
+cluster with an isolated home. Three contexts on that cluster provided an
+administrator, a restricted reader and a second kubeconfig location.
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Editing while another window removes a folder | Passed | Before the fix, removal lost a YAML draft. Afterward, Settings explained the block, both windows kept the cluster and the editor still contained the unsaved value. Repeated with the editor undocked. Canceling the edit let removal close the panel and remove the affected tabs while retaining the unrelated cluster. |
+| Concurrent Settings edits | Passed | A change through the peer's native binding updated the open Settings list. Removal used the actual Settings control. The macOS folder picker was bypassed. [Go tests](../../backend/kubeconfigs_test.go) cover interleaved folder edits. [Import tests](../../backend/data_management_import_export_test.go) simulate the dialog and a veto on the second cluster. [Renderer tests](../../frontend/src/core/panel-windows/WorkspacePanelLifecycle.test.tsx) simulate late acknowledgments. |
+| Last page disappears | Passed | With 51 matching ConfigMaps, deleting the sole row on page two left Config and Browse stuck. Deleting the first row instead left a stale range. Both cases now return to a populated first page and new rows enable Next again. [Engine tests](../../backend/refresh/querypage/store_cursor_test.go) cover both cursor directions. |
+| Last page moves | Passed | Inserting a new first row while viewing page three left a row out of the backward walk. In both Config and Browse the last page then showed rows 101–102 of 102. Walking backward and forward gave continuous boundaries. Deleting the insert restored the single-row last page. Another deletion restored page one. [Typed](../../frontend/src/modules/resource-grid/useTypedResourceQuery.test.tsx) and [Browse](../../frontend/src/modules/browse/hooks/useBrowseCatalog.test.tsx) tests replay keyset responses. |
+| Paused custom resources | Passed | Installed an Argo CD Application CRD and 52 sample objects. Paging and returning from Pods retained project and health. Alt-clicking the last application in filtered Browse opened its second Argo CD page. A project change appeared on resume. The [hydration tests](../../frontend/src/modules/browse/hooks/useHydratedCustomCatalogRows.test.tsx) control the detail RPC and permission timing. |
+| Paused cluster activation | Passed | Opening the restricted context loaded its allowed namespace without switching away and back. The [renderer harness](../../frontend/src/modules/namespace/contexts/NamespaceContext.test.tsx) delays readiness and checks that only the selected cluster reads once, with no passive stream. |
+| Cleanup | Passed | The app exited. Removed the cluster, profile, binary and two new macOS cache directories. The directory and Docker image inventory matched the pre-launch snapshot. |
+
+### Table inventory
+
+The [view registry](../../frontend/src/shared/components/tables/persistence/gridTableViewRegistry.ts),
+[producer inventory](../architecture/large-data-producers.md) and
+[source adapters](../frontend/gridtable-resource-tables.md#source-adapters)
+retain their existing bounds and completeness rules.
+
+- Query Backed Static covers typed inventory and Events, catalog Browse,
+  custom resources and family views. Query Backed Dynamic covers Pods,
+  including related Pods, Workloads and Nodes. Both consume one page of
+  25–1,000 rows per cluster and selector. The backend owns search, sort,
+  filters, totals and replacements. Only a settled exact total can trigger
+  position repair. The two single-object detail readers never page.
+- Local Complete and Local Partial sources keep their existing owner or
+  report scope. Fleet, namespace summaries, Cost, related objects and panel
+  Events do not use this cursor. Local files, permissions, logs and
+  diagnostics have no resource page address. Their limits and local sorting
+  are unchanged.
+- Selection and actions keep their existing scope and concrete object
+  references. Download still walks all matching query pages independently
+  of the live page, or the available local rows for bounded tables.
+
+### Verification
+
+Both coverage tasks passed. Across changed instrumented production files,
+Go covered 2,467 of 2,847 statements (86.65%) and the frontend covered
+1,218 of 1,294 (94.13%). Since `bcffc024` the figures were 17,522 of
+20,321 (86.23%) and 7,094 of 7,510 (94.46%). Local checks found no changed
+production function above 12. GitHub reported no pull request for
+`rewrite` to check for Sonar results.
+
+The final `mise exec -- wails3 task qc:prerelease` passed, including the
+Go race suite, bindings, static analysis, TypeScript, Knip and Trivy. Biome
+made no edits. Both frontend runs passed 6,287 tests in 582 files. The
+opt-in Logs benchmark was skipped.

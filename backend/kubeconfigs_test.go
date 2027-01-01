@@ -15,6 +15,13 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+// Fixtures install an entire list at once. Windows can edit only a single path.
+func (a *WorkspaceCoordinator) SetKubeconfigSearchPaths(paths []string) error {
+	return a.runPreemptingSelectionMutation("set-kubeconfig-search-paths", func(*selectionMutation) error {
+		return a.saveKubeconfigSearchPaths(paths)
+	})
+}
+
 func TestOpenKubeconfigSearchPathDialogUsesWailsDirectoryOptions(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
@@ -442,9 +449,29 @@ func TestApp_GetKubeconfigSearchPathsDefaults(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 
-	paths, err := app.Preferences.GetKubeconfigSearchPaths()
+	paths, err := app.Preferences.KubeconfigSearchPaths()
 	require.NoError(t, err)
 	require.Equal(t, defaultKubeconfigSearchPaths(), paths)
+}
+
+func TestKubeconfigFolderEditsKeepChangesMadeWhilePickingAnotherFolder(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	first, peer, mine := t.TempDir(), t.TempDir(), t.TempDir()
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{first}))
+	// Both windows started with just the first directory.
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(peer, true))
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(mine, true))
+	paths, err := app.Preferences.KubeconfigSearchPaths()
+	require.NoError(t, err)
+	require.Equal(t, []string{first, peer, mine}, paths)
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(first, false))
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(first, false))
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(mine, false))
+	require.Error(t, app.Workspace.SetKubeconfigSearchPath(peer, false))
+	discovery, err := app.ClusterRuntime.GetKubeconfigs()
+	require.NoError(t, err)
+	require.Equal(t, []string{peer}, discovery.SearchPaths)
 }
 
 func TestApp_SetKubeconfigSearchPathsPersistsAndDiscovers(t *testing.T) {

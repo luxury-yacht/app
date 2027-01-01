@@ -6,7 +6,7 @@
 interface SettingsMockOptions {
   /** Light/dark/system mode returned by GetAppSettings(). */
   appearanceMode?: 'light' | 'dark' | 'system';
-  /** Value returned by GetKubeconfigSearchPaths(). */
+  /** Search paths returned by GetKubeconfigs(). */
   kubeconfigSearchPaths?: string[];
 }
 
@@ -33,13 +33,16 @@ export function setMockSettingsBackend(options: SettingsMockOptions = {}): void 
       gridTablePersistenceMode: 'shared',
       defaultObjectPanelPosition: 'right',
     });
-  overrides.GetKubeconfigSearchPaths = () => Promise.resolve(merged.kubeconfigSearchPaths);
   // Stub mutating calls so they resolve without errors.
-  overrides.SetKubeconfigSearchPaths = () => Promise.resolve();
+  overrides.SetKubeconfigSearchPath = () => Promise.resolve();
   overrides.OpenKubeconfigSearchPathDialog = () => Promise.resolve('');
   // Stub kubeconfig list calls used by KubeconfigProvider.
   overrides.GetKubeconfigs = () =>
-    Promise.resolve({ kubeconfigs: [], state: 'no_kubeconfigs', searchPaths: ['~/.kube'] });
+    Promise.resolve({
+      kubeconfigs: [],
+      state: 'no_kubeconfigs',
+      searchPaths: merged.kubeconfigSearchPaths,
+    });
   overrides.GetSelectedKubeconfigs = () => Promise.resolve([]);
   overrides.SetSelectedKubeconfigs = () => Promise.resolve();
 }

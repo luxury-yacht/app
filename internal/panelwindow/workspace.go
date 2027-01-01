@@ -1,6 +1,7 @@
 package panelwindow
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -132,12 +133,13 @@ type WorkspaceDirectory struct {
 	// setAside holds the panels a workspace switch took out until it either
 	// closes them or puts them back. They still follow their windows and
 	// clusters: a window or cluster that goes takes its set-aside panels too.
-	setAside         map[workspacePanelKey]WorkspacePanel
-	onClusterRemoved func(string)
-	onPanelsRemoved  func([]PanelKey)
-	reservations     map[uint64]string
-	nextReservation  uint64
-	transfers        map[string][]workspacePanelKey
+	setAside            map[workspacePanelKey]WorkspacePanel
+	onClusterRemoved    func(string)
+	guardClusterRemoval func(context.Context, string) (func(), error)
+	onPanelsRemoved     func([]PanelKey)
+	reservations        map[uint64]string
+	nextReservation     uint64
+	transfers           map[string][]workspacePanelKey
 }
 
 func NewWorkspaceDirectory() *WorkspaceDirectory {
@@ -422,12 +424,25 @@ func addWorkspaceGroupPanels(group WorkspaceGroup, location PanelLocation, panel
 	return nil
 }
 
-// SetClusterRemovalHandler installs the process registry's non-blocking removal
-// notification. The handler must enqueue native cleanup, not wait on selection.
-func (d *WorkspaceDirectory) SetClusterRemovalHandler(handler func(string)) {
+// SetClusterRemovalHandlers installs the preflight for user-initiated removals
+// and the non-blocking cleanup notification for all removals.
+func (d *WorkspaceDirectory) SetClusterRemovalHandlers(guard func(context.Context, string) (func(), error), handler func(string)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.guardClusterRemoval = guard
 	d.onClusterRemoved = handler
+}
+
+// GuardClusterRemoval keeps panels frozen until the caller commits or aborts
+// the settings change. Renderer callbacks must run outside the directory lock.
+func (d *WorkspaceDirectory) GuardClusterRemoval(ctx context.Context, clusterID string) (func(), error) {
+	d.mu.Lock()
+	guard := d.guardClusterRemoval
+	d.mu.Unlock()
+	if guard == nil {
+		return func() {}, nil
+	}
+	return guard(ctx, clusterID)
 }
 
 // RemoveCluster discards panels for both explicit closure and runtime removal.

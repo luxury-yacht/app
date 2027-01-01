@@ -11,6 +11,7 @@ import {
 } from './index';
 import { preparePanelClose, usePanelLifecycleGuardRegistry } from './panelLifecycleGuards';
 import { useApplicationQuitPreflight } from './useApplicationQuitPreflight';
+import { useClusterPanelClose } from './useClusterPanelClose';
 import { useFocusPanelBlocker } from './useFocusPanelBlocker';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
 
@@ -51,6 +52,15 @@ export function WorkspacePanelLifecycle() {
     },
     [panelIdsForCluster, guards, focusPanelBlocker, windowName, flush]
   );
+
+  // Search path removal owns the selection queue and discards this layout.
+  // A workspace checkpoint here could wait on the very command asking us.
+  const prepareRemoval = useCallback(
+    (transactionId: string, status: string, clusterId: string) =>
+      preflight([clusterId], transactionId, status, clusterId, () => Promise.resolve()),
+    [preflight]
+  );
+  useClusterPanelClose(windowName, prepareRemoval);
 
   const closeCluster = useCallback(
     async (clusterId: string, admitted: Promise<void>) => {

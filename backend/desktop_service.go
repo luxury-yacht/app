@@ -59,7 +59,6 @@ type PreferencesCommands interface {
 	DeleteTheme(string) error
 	GetAppSettings() (*AppSettings, error)
 	GetCostProviders() (CostProviderSettings, error)
-	GetKubeconfigSearchPaths() ([]string, error)
 	GetThemes() ([]Theme, error)
 	GetZoomLevel() int
 	MatchThemeForCluster(string) (*Theme, error)
@@ -99,7 +98,7 @@ type WorkspaceCommands interface {
 	GetClusterWorkspaceStateForWindow(string) ClusterWorkspaceState
 	GetSelectionDiagnostics() (*SelectionDiagnostics, error)
 	SetClusterAllowedNamespaces(string, []string) ([]string, error)
-	SetKubeconfigSearchPaths([]string) error
+	SetKubeconfigSearchPath(string, bool) error
 }
 
 // ClusterRuntimeCommands is the frontend command surface owned by ClusterRuntimeManager.
@@ -395,10 +394,6 @@ func (s *DesktopService) GetClusterCostReport(ctx context.Context, clusterID str
 	return s.nodeCosts.GetClusterCostReport(ctx, clusterID)
 }
 
-func (s *DesktopService) GetKubeconfigSearchPaths() ([]string, error) {
-	return s.preferences.GetKubeconfigSearchPaths()
-}
-
 func (s *DesktopService) GetThemes() ([]Theme, error) {
 	return s.preferences.GetThemes()
 }
@@ -505,8 +500,8 @@ func (s *DesktopService) SetClusterAllowedNamespaces(clusterID string, namespace
 	return s.workspace.SetClusterAllowedNamespaces(clusterID, namespaces)
 }
 
-func (s *DesktopService) SetKubeconfigSearchPaths(paths []string) error {
-	return s.workspace.SetKubeconfigSearchPaths(paths)
+func (s *DesktopService) SetKubeconfigSearchPath(path string, included bool) error {
+	return s.workspace.SetKubeconfigSearchPath(path, included)
 }
 
 func (s *DesktopService) GetKubeconfigs() (KubeconfigDiscoveryResult, error) {

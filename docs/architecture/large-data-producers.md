@@ -61,13 +61,19 @@ own query-backed table with its own filter, sort, cursor, page size, and diagnos
 - Cluster and namespace custom tables take their row universe from the catalog
   query with `customOnly=true`; the catalog contract owns search, kind filters,
   sort, paging, counts, and facets.
+- Resource family tables use the same catalog query with a family filter. Go to
+  Table uses the exact object anchor and cursor handoff used by Browse.
 - The frontend hydrates only the current page through `HydrateCatalogCustomRows`
   (status, readiness, conditions, labels, annotations). CSV export hydrates all
   matching rows through the same live API path; catalog membership is not a rich
   detail payload.
+- Opening a page reads its details even while auto-refresh is paused. If the
+  catalog delivers a partial page, that read also covers the rows that arrive
+  as it finishes. Passive replacements follow the auto-refresh preference.
 - Access changes discard cached details and fence off outstanding reads for the
-  affected cluster. Refresh Now rereads details for the accepted page even when
-  its membership is unchanged. Resuming auto-refresh also resumes detail reads.
+  affected cluster. The table waits for fresh catalog membership before reading
+  details again. Refresh Now and resuming auto-refresh reread details even when
+  membership is unchanged.
 - `cluster-custom` and `namespace-custom` are
   [not refresh domains](refresh-system.md#custom-resource-delivery).
 - What a CRD change recollects: [catalog](catalog.md#watch-to-query-ordering).

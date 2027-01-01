@@ -200,16 +200,50 @@ beforeEach(() => {
 });
 
 describe('NsViewCustom', () => {
+  it('reads details for the namespace the user opens while auto-refresh is paused', async () => {
+    const instance = { ...rdsInstance };
+    serveCustomResources([
+      instance,
+      { ...rdsInstance, namespace: 'team-b', name: 'db-2', hydrated: { status: 'Rebuilding' } },
+    ]);
+    await start({ namespace: 'team-a', view: 'custom' });
+    expect(rowTexts()).toEqual([expect.stringMatching(/db-1.*Available/)]);
+    await activate(() => setAutoRefresh(false));
+    await view.goTo({ namespace: 'team-b', view: 'custom' });
+    expect(rowTexts()).toEqual([expect.stringMatching(/db-2.*Rebuilding/)]);
+    await view.goTo({ namespace: 'team-a', view: 'custom' });
+    expect(rowTexts()).toEqual([expect.stringMatching(/db-1.*Available/)]);
+    instance.hydrated = { status: 'Failed' };
+    await activate(() => setAutoRefresh(true));
+    expect(rowTexts()).toEqual([expect.stringMatching(/db-1.*Failed/)]);
+  });
+
   it('refreshes details for unchanged catalog rows after access changes while paused', async () => {
     const instance = { ...rdsInstance };
     serveCustomResources([instance]);
     await start({ namespace: 'team-a', view: 'custom' });
     expect(rowTexts()).toEqual([expect.stringMatching(/Available/)]);
     await activate(() => setAutoRefresh(false));
+    const reads = app.backend.calls('HydrateCatalogCustomRows').length;
+    let finishRead!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finishRead = resolve;
+    });
+    app.snapshots.respond(async ({ domain }) => {
+      if (domain === 'catalog') {
+        await held;
+      }
+      return undefined;
+    });
     await activate(() =>
       eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId })
     );
     expect(rowTexts().join('')).not.toContain('Available');
+    expect(app.backend.calls('HydrateCatalogCustomRows')).toHaveLength(reads);
+    instance.hydrated = { status: 'Checking' };
+    await activate(finishRead);
+    expect(rowTexts().join('')).toContain('Checking');
+    expect(app.backend.calls('HydrateCatalogCustomRows')).toHaveLength(reads + 1);
 
     for (const status of ['Rebuilding', 'Recovered']) {
       instance.hydrated = { status };

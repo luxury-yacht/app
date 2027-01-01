@@ -81,13 +81,16 @@ func (c *DataManagementCoordinator) ImportSettings() (DataManagementResult, erro
 		return DataManagementResult{}, err
 	}
 	if err := c.runWorkspaceMutation("import-settings", func() error {
-		if err := c.preferences.importSettingsDocument(document, effects); err != nil {
-			return fmt.Errorf("save imported settings: %w", err)
+		persist := func() error {
+			if err := c.preferences.importSettingsDocument(document, effects); err != nil {
+				return fmt.Errorf("save imported settings: %w", err)
+			}
+			return nil
 		}
-		if c.searchPathsChanged != nil {
-			c.searchPathsChanged()
+		if c.changeSearchPaths != nil {
+			return c.changeSearchPaths(document.KubeconfigSearchPaths, persist)
 		}
-		return nil
+		return persist()
 	}); err != nil {
 		return DataManagementResult{}, err
 	}

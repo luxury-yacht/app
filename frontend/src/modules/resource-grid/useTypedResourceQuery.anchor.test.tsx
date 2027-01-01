@@ -64,9 +64,14 @@ const page = (names: string[], overrides: Partial<PodSnapshotPayload> = {}) =>
     ...overrides,
   });
 
+// The landing and its live cursor both serve the full third page.
+const thirdPage = Array.from({ length: 20 }, (_, index) =>
+  index === 7 ? 'web-47' : `row-${40 + index}`
+);
+
 /** The page the backend lands an anchor on: rank 47 at 20 rows a page is page 3. */
 const landing = (overrides: Partial<PodSnapshotPayload> = {}) =>
-  page(['row-40', 'web-47'], {
+  page(thirdPage, {
     continue: 'c-next',
     previous: 'c-prev',
     self: 'c-self',
@@ -124,7 +129,7 @@ describe('useTypedResourceQuery anchor lifecycle', () => {
       }
       // The adopted self cursor reproduces the landing page without re-anchoring.
       return read.get('continue') === 'c-self'
-        ? page(['row-40', 'web-47'], { continue: 'c-next', previous: 'c-prev' })
+        ? page(thirdPage, { continue: 'c-next', previous: 'c-prev' })
         : page(['pod-1'], { continue: 'c1' });
     };
     await show();
@@ -148,7 +153,7 @@ describe('useTypedResourceQuery anchor lifecycle', () => {
       target: { name: 'web-47' },
     });
     expect(current().hasPrevious).toBe(true);
-    expect(current().rows.map((row) => row.ref.name)).toEqual(['row-40', 'web-47']);
+    expect(current().rows.map((row) => row.ref.name)).toEqual(thirdPage);
   });
 
   it('re-anchors on a sort change (the intent survives soft resets)', async () => {
@@ -166,7 +171,7 @@ describe('useTypedResourceQuery anchor lifecycle', () => {
 
   it('drops the intent on manual pagination', async () => {
     answer = (read) =>
-      anchored(read) ? landing() : page(['plain'], { continue: 'c-next-2', previous: 'c-prev-2' });
+      anchored(read) ? landing() : page(thirdPage, { continue: 'c-next-2', previous: 'c-prev-2' });
     await show();
     await anchorToWeb47();
 

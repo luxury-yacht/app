@@ -7,7 +7,7 @@
 // live only as the byte-identity test oracle
 // (backend/refresh/snapshot/typed_table_query_oracle_test.go); the per-domain
 // parity gates compare this engine against that brute recompute. Cursor
-// degrade semantics (undecodable/mismatched tokens, backward dead ends) are
+// recovery rules (undecodable or mismatched tokens and empty cursor pages) are
 // owned by Store.Query and surface on Page.CursorInvalid so executors cannot
 // diverge; anchored jumps and offset pages are served by Store.QueryAround /
 // Store.QueryAt on the same contract.

@@ -106,6 +106,9 @@ Backend side:
 - **Cluster tab:** guard its docked panels. If another window shows the cluster, release
   only this view. Otherwise every ready panel window of the cluster must approve before
   any closes.
+- **Search path removal** guards every ready dock and floating window of the affected
+  clusters before saving. Approval freezes only those clusters. Docks skip the layout
+  checkpoint because it needs the selection queue that owns the settings edit.
 - **App window:** guard, keep the shared panels, release the view. Floating panels stay
   open, and every move addressed to the window is declined at once.
 - **Quit:** every ready window must approve first, and approved ones stay frozen. Any

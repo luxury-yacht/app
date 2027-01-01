@@ -28,7 +28,6 @@ func TestApplicationQuitPreservesSelectionsFromEveryWindow(t *testing.T) {
 	registry := NewRegistry(application.New(application.Options{}), runtime.Lifecycle)
 	var selections []string
 	var windows []string
-	var paths []string
 	for _, name := range []string{"first", "second"} {
 		path := filepath.Join(home, name)
 		config := fmt.Sprintf(`apiVersion: v1
@@ -50,8 +49,7 @@ users:
     token: fixture-token
 `, name, name, server.URL, name, name)
 		require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-		paths = append(paths, path)
-		require.NoError(t, runtime.Workspace.SetKubeconfigSearchPaths(paths))
+		require.NoError(t, runtime.Workspace.SetKubeconfigSearchPath(path, true))
 		window := registry.Create(len(windows) == 0)
 		windows = append(windows, window.Name())
 		selection := path + ":" + name

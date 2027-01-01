@@ -8,18 +8,67 @@
 
 import { act } from 'react';
 import { expect, it } from 'vitest';
+import { backend } from '@/core/backend-api/models';
 import { installAppStateHarness } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
 import KubeconfigsSection from './KubeconfigsSection';
 
 const app = installAppStateHarness();
 
-it('adds a folder whose name ends in a space, next to one that differs only in that', async () => {
-  let saved: string[] = ['/kube/shared'];
-  app.backend.answer('GetKubeconfigSearchPaths', () => saved);
-  app.backend.answer('SetKubeconfigSearchPaths', (paths) => {
-    saved = paths ?? [];
+it('keeps folder edits made by another window while the directory picker is open', async () => {
+  let paths = ['/kube'];
+  app.backend.answer('GetKubeconfigs', () => ({
+    kubeconfigs: [],
+    state: backend.KubeconfigDiscoveryState.KubeconfigDiscoveryStateNoKubeconfigs,
+    searchPaths: paths,
+  }));
+  app.backend.answer('SetKubeconfigSearchPath', (path, included) => {
+    paths = included ? [...paths, path] : paths.filter((entry) => entry !== path);
   });
+  let select!: (path: string) => void;
+  app.backend.answer(
+    'OpenKubeconfigSearchPathDialog',
+    () =>
+      new Promise<string>((resolve) => {
+        select = resolve;
+      })
+  );
+  const view = await app.render(<KubeconfigsSection />);
+  const list = () =>
+    Array.from(
+      view.container.querySelectorAll('.kubeconfig-path-value'),
+      (item) => item.textContent
+    );
+  expect(list()).toEqual(['/kube']);
+  const add = requireValue(
+    view.container.querySelector<HTMLButtonElement>('.kubeconfig-path-add'),
+    'add folder'
+  );
+  await act(async () => add.click());
+  paths = [...paths, '/peer'];
+  await act(async () => app.events.emit('kubeconfig:available-changed'));
+  await app.settle();
+  expect(list()).toEqual(['/kube', '/peer']);
+  await act(async () => select('/mine'));
+  await app.settle();
+  expect(paths).toEqual(['/kube', '/peer', '/mine']);
+  expect(list()).toEqual(paths);
+  const removePeer = requireValue(
+    view.container.querySelector<HTMLButtonElement>('[aria-label="Remove kubeconfig path 2"]'),
+    'remove folder'
+  );
+  await act(async () => removePeer.click());
+  await app.settle();
+  expect(list()).toEqual(['/kube', '/mine']);
+});
+
+it('adds a folder whose name ends in a space, next to one that differs only in that', async () => {
+  app.backend.answer('GetKubeconfigs', () => ({
+    kubeconfigs: [],
+    state: backend.KubeconfigDiscoveryState.KubeconfigDiscoveryStateNoKubeconfigs,
+    searchPaths: ['/kube/shared'],
+  }));
+  app.backend.answer('SetKubeconfigSearchPath', () => undefined);
   app.backend.answer('OpenKubeconfigSearchPathDialog', () => '/kube/shared ');
   const view = await app.render(null);
   await view.show(<KubeconfigsSection />);
@@ -33,7 +82,7 @@ it('adds a folder whose name ends in a space, next to one that differs only in t
   await act(async () => add.click());
   await app.settle();
 
-  expect(saved).toEqual(['/kube/shared', '/kube/shared ']);
+  expect(app.backend.calls('SetKubeconfigSearchPath')).toEqual([['/kube/shared ', true]]);
 });
 
 it('keeps a closed tab out of the workspace when Settings adds a search path', async () => {
@@ -43,8 +92,7 @@ it('keeps a closed tab out of the workspace when Settings adds a search path', a
     app.namespaces(cluster, ['default']);
     app.startScreen(cluster);
   }
-  app.backend.answer('GetKubeconfigSearchPaths', () => ['/kube']);
-  app.backend.answer('SetKubeconfigSearchPaths', () => undefined);
+  app.backend.answer('SetKubeconfigSearchPath', () => undefined);
   app.backend.answer('OpenKubeconfigSearchPathDialog', () => '/second');
   const view = await app.mountApp(<KubeconfigsSection />);
   await act(async () => view.owners().kubeconfig.closeKubeconfig(a.selection));

@@ -76,13 +76,9 @@ type Page[R any] struct {
 	Facets     map[string]map[string]int
 	Total      int
 
-	// CursorInvalid reports that the request's cursor was rejected — undecodable,
-	// pinned to a different query shape, or an un-navigable backward dead end (a
-	// valid prev-page cursor whose predecessors were all deleted). The served page
-	// is a first-page restart for the first two, and the empty dead-end page for
-	// the last; callers forward the flag so the client resets its pagination
-	// state. Owning this in the engine keeps every executor's degrade behavior
-	// identical — callers need no cursor pre-validation of their own.
+	// CursorInvalid asks the client to restart at page one. A malformed or
+	// mismatched token serves the first page. A cursor with no matches left
+	// in its direction serves an empty page with no way to navigate back.
 	CursorInvalid bool
 
 	// PageStartRank is the 0-based rank of the served page's first row among the
@@ -688,7 +684,7 @@ func walkQueryEntries(
 	if overflow {
 		entries = entries[:limit]
 	}
-	if cursor.backward && len(entries) == 0 {
+	if cursor.hasPivot && len(entries) == 0 {
 		cursor.invalid = true
 	}
 	if cursor.backward {

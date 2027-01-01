@@ -575,8 +575,8 @@ describe('useTypedResourceQuery', () => {
 
   it('lets Refresh Now retry the exact denied page without retaining its rows or paging controls', async () => {
     await start();
-    answerPage = () => page(['private'], { continue: 'next', total: 200 });
-    await view.show(<QueryProbe pageLimit={100} />);
+    answerPage = () => page(['private'], { continue: 'next', total: 2 });
+    await view.show(<QueryProbe pageLimit={1} />);
     app.snapshots.respond(({ domain }) =>
       domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
     );
@@ -589,7 +589,7 @@ describe('useTypedResourceQuery', () => {
     expect(current().hasPrevious).toBe(false);
     const before = readsOf().length;
     app.snapshots.respond(null);
-    answerPage = () => page(['allowed'], { total: 200, previous: 'first' });
+    answerPage = () => page(['allowed'], { total: 2, previous: 'first' });
     await act(async () => {
       await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
     });
@@ -653,8 +653,10 @@ describe('useTypedResourceQuery', () => {
     await start();
     await run(() => setAutoRefresh(false));
     answerPage = ({ params }) =>
-      params.has('continue') ? page(['private']) : page(['first'], { continue: 'cursor-2' });
-    await view.show(<QueryProbe />);
+      params.has('continue')
+        ? page(['private'], { total: 2, previous: 'first' })
+        : page(['first'], { total: 2, continue: 'cursor-2' });
+    await view.show(<QueryProbe pageLimit={1} />);
     const first = lastRead();
     await run(() => current().loadMore());
     expect(rowNames()).toEqual(['private']);
@@ -958,6 +960,67 @@ describe('useTypedResourceQuery', () => {
     expect(paramsOf('pods', lastRead()).get('continue')).toBe('cursor-page-2');
     expect(current().pageIndex).toBe(2);
     expect(rowNames()).toEqual(['pod-c-fresh', 'pod-d-fresh']);
+  });
+
+  it('realigns the last page when a leading insert would skip a row on the way back', async () => {
+    await start();
+    let inserted = false;
+    answerPage = ({ params }) => {
+      const total = inserted ? 6 : 5;
+      const cursor = params.get('continue');
+      if (params.has('startRank')) {
+        const self = inserted ? 'after-c' : 'after-d';
+        return page(inserted ? ['d', 'e'] : ['e'], { total, pageStartRank: 4, self });
+      }
+      if (cursor === 'after-c') {
+        return page(['d', 'e'], { total, previous: 'before-d' });
+      }
+      if (cursor === 'after-d') {
+        return page(['e'], { total, previous: 'before-e', totalIsExact: true });
+      }
+      if (cursor === 'before-d') {
+        return page(['b', 'c'], { total, previous: 'before-b', continue: 'after-c' });
+      }
+      return page(inserted ? ['0', 'a'] : ['a', 'b'], { total, continue: 'next' });
+    };
+    await view.show(<QueryProbe pageLimit={2} />);
+    await run(() => current().jumpToPage(3));
+    expect(rowNames()).toEqual(['e']);
+    inserted = true;
+    await replacePage();
+    expect(rowNames()).toEqual(['d', 'e']);
+    expect(current().pageIndex).toBe(3);
+    await run(() => current().loadPrevious());
+    expect(rowNames()).toEqual(['b', 'c']);
+    await run(() => current().loadPrevious());
+    expect(rowNames()).toEqual(['0', 'a']);
+  });
+
+  it('leaves a surviving last-page cursor when removals ahead of it eliminate that page number', async () => {
+    await start();
+    let first = ['a', 'b'];
+    let exact = true;
+    answerPage = ({ params }) => {
+      const total = first.length + 1;
+      return params.has('continue')
+        ? page(['c'], { total, totalIsExact: exact, previous: 'back' })
+        : page([...first, 'c'].slice(0, 2), { total, continue: total > 2 ? 'after-b' : '' });
+    };
+    await view.show(<QueryProbe pageLimit={2} />);
+    await run(() => current().loadMore());
+    expect(current().pageIndex).toBe(2);
+    first = ['b'];
+    exact = false;
+    await replacePage();
+    expect(rowNames()).toEqual(['c']);
+    expect(current().pageIndex).toBe(2);
+
+    exact = true;
+    await replacePage();
+    expect(rowNames()).toEqual(['b', 'c']);
+    expect(current().pageIndex).toBe(1);
+    expect(current().hasPrevious).toBe(false);
+    expect(paramsOf('pods', lastRead()).has('continue')).toBe(false);
   });
 
   it('drops the current cursor before reading a changed sort', async () => {

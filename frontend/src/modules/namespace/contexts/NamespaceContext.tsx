@@ -233,14 +233,14 @@ const projectNamespaceListItem = (
 // Every open, refresh-available cluster keeps its namespaces lease, so a
 // background tab's list stays subscribed (data-freshness rule 3) and repaints
 // on return; a closed cluster's rows are cleared when the orchestrator prunes
-// it. One owner per scope keeps unchanged scopes leased while the set changes,
-// so another cluster's tab or lifecycle change never restarts their streams.
+// it. These subscriptions stay mounted when the visible tab changes.
 const NamespacesScopeLease = ({ scope }: { scope: string }) => {
   useScopedRefreshDomainLifecycle({
     domain: 'namespaces',
     scope,
     enabled: true,
     preserveState: true,
+    fetchOnEnable: 'startup',
   });
   return null;
 };
@@ -288,9 +288,7 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   }, [selectedNamespace]);
 
   const lastEvaluatedNamespaceRef = useRef<string | null>(null);
-  const requestedNamespaceScopesRef = useRef<Set<string>>(new Set());
-  const previousForegroundNamespacesScopeRef = useRef(namespacesRefreshScope);
-  const namespaceMetricsScopeRef = useRef('');
+  const previousForegroundNamespacesScopeRef = useRef('');
 
   const [namespaceList, setNamespaceList] = useState<{
     clusterId: string;
@@ -406,55 +404,22 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   );
 
   useEffect(() => {
-    const enabled = Boolean(selectedKubeconfig);
-
-    // A scope that leaves the refresh-available set loses its lease with its
-    // owner (NamespacesScopeLease); forget its one-time startup read.
-    const activeScopeSet = new Set(namespaceScopes);
-    requestedNamespaceScopesRef.current.forEach((scope) => {
-      if (!activeScopeSet.has(scope)) {
-        requestedNamespaceScopesRef.current.delete(scope);
-      }
-    });
-
-    if (!enabled) {
+    if (!selectedKubeconfig) {
       clearSelection();
       updateNamespaces([]);
       lastEvaluatedNamespaceRef.current = null;
-      requestedNamespaceScopesRef.current.clear();
-      return;
+      previousForegroundNamespacesScopeRef.current = '';
     }
+  }, [clearSelection, selectedKubeconfig, updateNamespaces]);
 
-    namespaceScopes.forEach((scope) => {
-      if (requestedNamespaceScopesRef.current.has(scope)) {
-        return;
-      }
-      requestedNamespaceScopesRef.current.add(scope);
-      void requestRefreshDomain({
-        domain: 'namespaces',
-        scope,
-        reason: 'startup',
-      });
-    });
-  }, [clearSelection, namespaceScopes, selectedKubeconfig, updateNamespaces]);
-
-  useEffect(() => {
-    const previousScope = previousForegroundNamespacesScopeRef.current;
-    previousForegroundNamespacesScopeRef.current = namespacesRefreshScope;
-    if (!previousScope || !namespacesRefreshScope || previousScope === namespacesRefreshScope) {
-      return;
-    }
-
-    // Every open cluster keeps its namespace lease and retained snapshot. A
-    // foreground switch repaints that snapshot first, then refreshes only the
-    // newly visible cluster instead of fanning out across every open tab.
-    void requestRefreshDomain({
-      domain: 'namespaces',
-      scope: namespacesRefreshScope,
-      reason: 'foreground',
-    });
-  }, [namespacesRefreshScope]);
-
+  // Keep the visible read leased by its caller, independently of the
+  // all-cluster list mounting or remounting its subscription.
+  useScopedRefreshDomainLifecycle({
+    domain: 'namespaces',
+    scope: namespacesRefreshScope,
+    enabled: Boolean(namespacesRefreshScope),
+    preserveState: true,
+  });
   useScopedRefreshDomainLifecycle({
     domain: 'namespace-metrics',
     scope: namespacesRefreshScope,
@@ -462,16 +427,25 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     preserveState: true,
   });
   useEffect(() => {
-    const previousScope = namespaceMetricsScopeRef.current;
-    namespaceMetricsScopeRef.current = namespacesRefreshScope;
+    // A connecting tab has no lease yet. Remember where the switch started
+    // so its first eligible read still runs while auto-refresh is paused.
     if (!namespacesRefreshScope) {
       return;
     }
-
+    const previousScope = previousForegroundNamespacesScopeRef.current;
+    previousForegroundNamespacesScopeRef.current = namespacesRefreshScope;
+    const switched = previousScope && previousScope !== namespacesRefreshScope;
+    if (switched) {
+      void requestRefreshDomain({
+        domain: 'namespaces',
+        scope: namespacesRefreshScope,
+        reason: 'foreground',
+      });
+    }
     void requestRefreshDomain({
       domain: 'namespace-metrics',
       scope: namespacesRefreshScope,
-      reason: previousScope ? 'foreground' : 'startup',
+      reason: switched ? 'foreground' : 'startup',
     });
   }, [namespacesRefreshScope]);
 
@@ -529,14 +503,12 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     };
 
     const handleKubeconfigChanging = () => {
-      requestedNamespaceScopesRef.current.clear();
       clearSelection();
       updateNamespaces([]);
     };
 
     const handleKubeconfigChanged = () => {
       namespaceScopes.forEach((scope) => {
-        requestedNamespaceScopesRef.current.add(scope);
         void requestRefreshDomain({
           domain: 'namespaces',
           scope,
@@ -556,7 +528,6 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       if (!scope) {
         return;
       }
-      requestedNamespaceScopesRef.current.add(scope);
       void requestRefreshDomain({ domain: 'namespaces', scope, reason: 'foreground' });
     };
 

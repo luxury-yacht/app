@@ -154,8 +154,8 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 			}
 			return engine.Refresh.ResetRuntimeState()
 		},
-		SearchPathsChanged: workspace.refreshKubeconfigDiscoveryAfterSearchPathChange,
-		MigrateFavorites:   savedData.convertImportedFavorites,
+		ChangeSearchPaths: workspace.changeKubeconfigSearchPaths,
+		MigrateFavorites:  savedData.convertImportedFavorites,
 	})
 	lifecycle := newApplicationLifecycle(signals, ApplicationLifecycleDependencies{
 		DesktopShell: desktopShell, Logger: appLogs.Logger(), StartupState: staticState, Preferences: preferences,

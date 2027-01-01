@@ -189,6 +189,50 @@ func TestImportSettingsReplacesPortableSettingsAndPreservesSessionState(t *testi
 	require.Equal(t, persistenceBefore, persistenceAfter)
 }
 
+func TestImportSettingsReleasesEarlierClustersIfAnotherHasAnUnsavedPanel(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	current := defaultSettingsFile()
+	current.Kubeconfig.SearchPaths = []string{t.TempDir()}
+	current.Preferences.AppearanceMode = "dark"
+	require.NoError(t, app.Preferences.saveSettingsFile(current))
+	selections := []string{
+		filepath.Join(current.Kubeconfig.SearchPaths[0], "config") + ":dev",
+		filepath.Join(current.Kubeconfig.SearchPaths[0], "config") + ":prod",
+	}
+	app.Workspace.kubeconfigsMu.Lock()
+	app.Workspace.setSelectedKubeconfigsLocked(selections)
+	app.Workspace.kubeconfigsMu.Unlock()
+
+	var released []string
+	blocked := errors.New("pending edit")
+	app.Workspace.PanelWorkspaceDirectory().SetClusterRemovalHandlers(func(_ context.Context, clusterID string) (func(), error) {
+		if clusterID == clusterIDOf(selections[1]) {
+			return nil, blocked
+		}
+		return func() { released = append(released, clusterID) }, nil
+	}, nil)
+	document := settingsDataFile{
+		Format: settingsDataFormat, SchemaVersion: settingsDataSchemaVersion,
+		Preferences: settingsPreferences{AppearanceMode: "light"}, KubeconfigSearchPaths: []string{t.TempDir()},
+	}
+	data, err := json.Marshal(document)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "settings.json")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	installDataManagementDialogs(t, app, "", path)
+
+	_, err = app.DataManagement.ImportSettings()
+	require.ErrorIs(t, err, blocked)
+	require.Equal(t, []string{clusterIDOf(selections[0])}, released)
+	require.Equal(t, selections, app.Workspace.GetSelectedKubeconfigs())
+	saved, err := app.Preferences.loadSettingsFile()
+	require.NoError(t, err)
+	require.Equal(t, current.Kubeconfig.SearchPaths, saved.Kubeconfig.SearchPaths)
+	require.Equal(t, current.Preferences.AppearanceMode, saved.Preferences.AppearanceMode)
+}
+
 func TestImportSettingsRejectsWrongFormatWithoutChangingSettings(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
@@ -375,7 +419,7 @@ func TestFactoryResetClearsEveryAppOwnedArtifactAndRestoresRuntimePolicyDefaults
 	app.PermissionFetchPolicy.SetPermissionFetchConcurrency(1)
 	app.ContainerLogsPolicy.SetContainerLogsPerScopeLimit(1)
 	searchPathResets := 0
-	app.DataManagement.searchPathsChanged = func() { searchPathResets++ }
+	app.DataManagement.changeSearchPaths = func(_ []string, save func() error) error { searchPathResets++; return save() }
 
 	require.NoError(t, app.DataManagement.ClearAppState())
 	require.NoError(t, app.DataManagement.ClearAppState(), "Factory Reset must be repeatable")

@@ -616,6 +616,8 @@ describe('useBrowseCatalog loading and scope switches', () => {
     await app.settle();
     expect(names()).toEqual(['three', 'four']);
     expect(catalogNow().pageIndex).toBe(2);
+    // Detail reads must finish the same foreground navigation while paused.
+    expect(catalogNow().foregroundPage).toBe(true);
   });
 
   it('keeps Cluster Browse loading while the catalog is still building', async () => {
@@ -945,6 +947,51 @@ describe('useBrowseCatalog paging', () => {
     expect(catalogNow().pageIndex).toBe(1);
     expect(names()).toEqual(['a', 'b']);
     expect(pageReads().slice(-1)[0]?.get('continue')).toBeNull();
+  });
+
+  it('realigns the last page when a leading insert would skip a row on the way back', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().pagination.onJumpToPage(3));
+    expect(names()).toEqual(['e']);
+    catalog.items.unshift(item('0'));
+    // The old cursor still starts after d. A new counted read aligns after c.
+    let stale = true;
+    catalog.override = (query) => {
+      if (query.get('startRank') === '4') {
+        stale = false;
+      }
+      return stale && query.get('continue') === '4'
+        ? { items: [item('e')], total: 6, totalIsExact: true, previous: 'before-e' }
+        : undefined;
+    };
+    await ringCatalog();
+    expect(names()).toEqual(['d', 'e']);
+    expect(catalogNow().pageIndex).toBe(3);
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(names()).toEqual(['b', 'c']);
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(names()).toEqual(['0', 'a']);
+  });
+
+  it('restores the first page when the last row still matches but the page no longer exists', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().pagination.onJumpToPage(3));
+    expect(names()).toEqual(['e']);
+
+    catalog.items.shift();
+    // A keyset seek after d still serves e, even though only two pages remain.
+    catalog.override = (query) =>
+      query.get('continue') === '4'
+        ? { items: [item('e')], total: 4, totalIsExact: true, previous: 'back' }
+        : undefined;
+    await ringCatalog();
+    expect(names()).toEqual(['b', 'c']);
+    expect(catalogNow().pageIndex).toBe(1);
+    expect(pageAddresses().slice(-1)).toEqual([null]);
   });
 
   // The refresh orchestrator settles a failed read into the scope's state

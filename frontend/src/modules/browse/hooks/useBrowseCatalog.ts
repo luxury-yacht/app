@@ -103,12 +103,13 @@ type PageReadOutcome =
   | { kind: 'failed'; failure: RefreshFailure }
   | { kind: 'warmup' }
   | { kind: 'rebuilding' }
-  | { kind: 'cursor-invalid' }
+  | { kind: 'recover'; rank: number }
   | { kind: 'page'; payload: CatalogSnapshotPayload; manualPageRefresh?: number };
 
 const classifyPageResult = (
   result: QueryPageRequestResult,
-  address: BrowsePageAddress
+  address: BrowsePageAddress,
+  recoveryRank: (payload: CatalogSnapshotPayload) => number | null
 ): PageReadOutcome => {
   const failure = result.status === 'executed' ? failureOfState(result.data) : null;
   if (failure) {
@@ -123,8 +124,9 @@ const classifyPageResult = (
   if (!isRenderableCatalogPayload(payload) || (address.focus && !payload.anchor)) {
     return { kind: 'rebuilding' };
   }
-  if (payload.cursorInvalid) {
-    return { kind: 'cursor-invalid' };
+  const rank = recoveryRank(payload);
+  if (rank !== null) {
+    return { kind: 'recover', rank };
   }
   const manualPageRefresh =
     result.status === 'executed' && result.data?.isManual
@@ -135,7 +137,7 @@ const classifyPageResult = (
 
 // Page one of the current query, or a cursor page of it.
 type BrowsePageDirection = 'first' | CursorPageDirection;
-type PageFollowUp = 'handoff' | 'rollback';
+type PageFollowUp = 'handoff' | 'rollback' | { startRank: number };
 
 interface BrowsePageAddress {
   token?: string | null;
@@ -255,6 +257,8 @@ export interface BrowseCatalogPagination {
 export interface UseBrowseCatalogResult {
   /** The filtered and deduplicated catalog items */
   items: CatalogItem[];
+  /** A newly opened page reads its details even when passive updates are paused. */
+  foregroundPage: boolean;
   /** A successful manual read can refresh row details without changing membership. */
   manualPageRefresh?: number;
   /** Fetch EVERY matching catalog item (all pages) for the current query — used by export. */
@@ -331,7 +335,7 @@ export function useBrowseCatalog({
 }: UseBrowseCatalogOptions): UseBrowseCatalogResult {
   const search = filters.search ?? '';
   const [items, setItems] = useState<CatalogItem[]>([]);
-  const { continueToken, previousToken, pageIndex, resetPage, publishPage } =
+  const { continueToken, previousToken, pageIndex, resetPage, publishPage, recoveryRank } =
     useCursorPageSession();
   const [isRequestingMore, setIsRequestingMore] = useState(false);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
@@ -346,6 +350,7 @@ export function useBrowseCatalog({
     scopeIdentity: string;
     query: string;
     payload: CatalogSnapshotPayload;
+    foregroundPage: boolean;
     manualPageRefresh?: number;
   } | null>(null);
   // Last derived filter options, held across transient no-payload gaps so the
@@ -471,7 +476,15 @@ export function useBrowseCatalog({
       const next = applyCatalogBaseline(itemsRef.current, payload);
       itemsRef.current = next.items;
       // A page only lands while its query is current (requestPage isCurrent).
-      setActivePage({ scopeIdentity, query: catalogScopeRef.current, payload, manualPageRefresh });
+      const query = catalogScopeRef.current;
+      setActivePage((previous) => ({
+        scopeIdentity,
+        query,
+        payload,
+        // The final answer to a partial landing still belongs to that navigation.
+        foregroundPage: direction !== 'current' || previous?.payload.loading === true,
+        manualPageRefresh,
+      }));
       setItems(next.items);
       setTotalCount(next.totalCount);
       setUnfilteredTotal(next.unfilteredTotal);
@@ -515,10 +528,12 @@ export function useBrowseCatalog({
       direction: BrowsePageDirection,
       address: BrowsePageAddress,
       scopeIdentity: string,
-      readFirstPage: () => void,
+      recoverPage: (rank: number) => void,
       onFailure: (failure: RefreshFailure) => void
     ): boolean => {
-      const outcome = classifyPageResult(result, address);
+      const outcome = classifyPageResult(result, address, (page) =>
+        recoveryRank(page, direction, pageLimit, page.items?.length ?? 0)
+      );
       switch (outcome.kind) {
         case 'failed':
           onFailure(outcome.failure);
@@ -526,12 +541,8 @@ export function useBrowseCatalog({
         case 'warmup':
         case 'rebuilding':
           return false;
-        case 'cursor-invalid':
-          itemsRef.current = [];
-          setItems([]);
-          resetPage();
-          currentPageTokenRef.current = null;
-          readFirstPage();
+        case 'recover':
+          recoverPage(outcome.rank);
           return false;
         case 'page':
           if (address.focus && outcome.payload.anchor) {
@@ -546,7 +557,7 @@ export function useBrowseCatalog({
           return true;
       }
     },
-    [applyPage, resetPage]
+    [applyPage, recoveryRank, pageLimit]
   );
 
   const settlePageRequest = useCallback((seq: number) => {
@@ -630,6 +641,7 @@ export function useBrowseCatalog({
         // A failed navigation leaves the previous page on screen. Watch
         // that page again so a later retry cannot move the user.
         if (
+          !followUp &&
           position.direction !== 'first' &&
           position.direction !== 'current' &&
           !isPermissionDenied(failure)
@@ -649,7 +661,15 @@ export function useBrowseCatalog({
               position.direction,
               position.address,
               plan.scopeIdentityKey,
-              () => followPage(seq),
+              (rank) => {
+                if (rank === 0) {
+                  itemsRef.current = [];
+                  setItems([]);
+                  resetPage();
+                  currentPageTokenRef.current = null;
+                }
+                followPage(seq, rank ? { startRank: rank } : undefined);
+              },
               onFailure
             );
             if (!landed) {
@@ -692,11 +712,16 @@ export function useBrowseCatalog({
       settlePageRequest,
       cancelPage,
       followPage,
+      resetPage,
     ]
   );
 
   const reReadCurrentPage = useCallback(
     (followUp?: PageFollowUp) => {
+      if (typeof followUp === 'object') {
+        requestPage(followUp, 'jump', followUp);
+        return;
+      }
       const focus = pendingAnchorRequest(clusterId, focusViewId, focusNamespace);
       if (focus?.requiresAnchor && !queryPending) {
         requestPage({ focus }, 'first', followUp);
@@ -1000,6 +1025,7 @@ export function useBrowseCatalog({
 
   return {
     items: stableFilteredItems,
+    foregroundPage: Boolean(activePage?.foregroundPage),
     manualPageRefresh: activePage?.manualPageRefresh,
     fetchAllRows,
     loading: passiveLoadingState.loading,

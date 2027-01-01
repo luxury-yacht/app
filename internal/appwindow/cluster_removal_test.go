@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend"
+	"github.com/luxury-yacht/app/internal/panelwindow"
 	"github.com/stretchr/testify/require"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -27,7 +28,10 @@ func TestKubeconfigPruneDisposesItsNativePanelWorkspace(t *testing.T) {
 	path := filepath.Join(home, "config")
 	config := fmt.Sprintf("apiVersion: v1\nkind: Config\ncurrent-context: prod\nclusters:\n- name: prod\n  cluster:\n    server: %s\n    insecure-skip-tls-verify: true\ncontexts:\n- name: prod\n  context:\n    cluster: prod\n    user: test\nusers:\n- name: test\n  user:\n    token: fixture-token\n", server.URL)
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPaths([]string{path}))
+	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPath(path, true))
+	originalPaths, err := runtime.Preferences.KubeconfigSearchPaths()
+	require.NoError(t, err)
+	require.Contains(t, originalPaths, path)
 	app := registry.Create(true)
 	result := runtime.Workspace.ApplyClusterWorkspace(backend.ClusterWorkspaceCommand{WindowID: app.Name(), UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: []string{path + ":prod"}})
 	require.Equal(t, []string{path + ":prod"}, result.State.SelectedKubeconfigs)
@@ -43,7 +47,35 @@ func TestKubeconfigPruneDisposesItsNativePanelWorkspace(t *testing.T) {
 	require.NoError(t, registry.PublishPanelWindowGroup(native.WindowName, nativeGroup(snapshot)))
 	closed := make(chan string, 1)
 	registry.closeWindow = func(name string) bool { closed <- name; return true }
-	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPaths([]string{t.TempDir()}))
+	for _, name := range []string{app.Name(), native.WindowName} {
+		require.NoError(t, registry.AcknowledgePanelWorkspaceReady(name, 0))
+	}
+	var denied string
+	var released []string
+	registry.emitWindowEvent = func(name, event string, payload any) bool {
+		switch event {
+		case panelwindow.ClusterPanelCloseRequestedEventName:
+			request := payload.(panelwindow.ClusterPanelCloseEvent)
+			if err := registry.AcknowledgeClusterPanelClose(name, request.TransactionID, name != denied); err != nil {
+				t.Error(err)
+			}
+		case panelwindow.ClusterPanelCloseSettledEventName:
+			released = append(released, name)
+		}
+		return true
+	}
+	for _, blocker := range []string{app.Name(), native.WindowName} {
+		denied, released = blocker, nil
+		require.Error(t, runtime.Workspace.SetKubeconfigSearchPath(path, false))
+		require.ElementsMatch(t, []string{app.Name(), native.WindowName}, released)
+		paths, err := runtime.Preferences.KubeconfigSearchPaths()
+		require.NoError(t, err)
+		require.Equal(t, originalPaths, paths)
+		require.Equal(t, []string{path + ":prod"}, runtime.Workspace.GetSelectedKubeconfigs())
+		require.NotEmpty(t, registry.workspace.Snapshot(clusterID).Panels)
+	}
+	denied = ""
+	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPath(path, false))
 	require.Empty(t, runtime.Workspace.GetSelectedKubeconfigs())
 	require.Empty(t, registry.workspace.Snapshot(clusterID).Panels)
 	select {

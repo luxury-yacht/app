@@ -397,11 +397,10 @@ func TestClearSelectionRemovesTabsFromEveryWorkspaceWindow(t *testing.T) {
 // whichever way it closes.
 func TestClosingATabThatNeverConnectedDropsItsPanels(t *testing.T) {
 	for name, closeTab := range map[string]func(app *workspaceCoordinatorTestFixture, other string){
-		"kubeconfig is gone": func(app *workspaceCoordinatorTestFixture, _ string) {
-			app.ClusterRuntime.availableKubeconfigs = app.ClusterRuntime.availableKubeconfigs[1:]
-			app.Workspace.selectionMutationMu.Lock()
-			defer app.Workspace.selectionMutationMu.Unlock()
-			app.Workspace.pruneSelectionsAgainstDiscoveredKubeconfigs()
+		"kubeconfig is gone": func(app *workspaceCoordinatorTestFixture, other string) {
+			selection, err := parseKubeconfigSelection(other)
+			require.NoError(t, err)
+			require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{selection.Path}))
 		},
 		"another tab stays": func(app *workspaceCoordinatorTestFixture, other string) {
 			_ = app.Workspace.SetSelectedKubeconfigs([]string{other}) // the other cluster does not answer

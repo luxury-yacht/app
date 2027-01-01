@@ -146,6 +146,59 @@ beforeEach(async () => {
   await app.settle();
 });
 
+it('guards the affected dock when a search path is removed from another window', async () => {
+  app.backend.answer('AcknowledgeClusterPanelClose', () => undefined);
+  const event = {
+    windowName: app.windowName,
+    transactionId: 'path-removal',
+    clusterId: production.clusterId,
+  };
+  await emitToThisWindow('cluster-panel-close:requested', event);
+  await click(editButton());
+  expect(editButton().textContent).toBe('0');
+  await emitToThisWindow('cluster-panel-close:settled', event);
+  await click(editButton());
+  expect(editButton().textContent).toBe('1');
+  await emitToThisWindow('cluster-panel-close:requested', { ...event, transactionId: 'blocked' });
+  await emitToThisWindow('cluster-panel-close:requested', {
+    ...event,
+    transactionId: 'other',
+    clusterId: staging.clusterId,
+  });
+  expect(app.backend.calls('AcknowledgeClusterPanelClose')).toEqual([
+    [app.windowName, 'path-removal', true],
+    [app.windowName, 'blocked', false],
+    [app.windowName, 'other', true],
+  ]);
+  await emitToThisWindow('cluster-panel-close:settled', {
+    ...event,
+    transactionId: 'other',
+    clusterId: staging.clusterId,
+  });
+  expect(app.errors.take((record) => record.kinds.includes('warning'))).toHaveLength(1);
+});
+
+it('releases the dock without reporting a late approval when a peer already blocked removal', async () => {
+  app.backend.answer('AcknowledgeClusterPanelClose', () => {
+    throw new Error('close has already settled');
+  });
+  const finishApproval = app.backend.hold('AcknowledgeClusterPanelClose');
+  const event = {
+    windowName: app.windowName,
+    transactionId: 'peer-denied',
+    clusterId: production.clusterId,
+  };
+  await emitToThisWindow('cluster-panel-close:requested', event);
+  expect(app.backend.calls('AcknowledgeClusterPanelClose')).toEqual([
+    [app.windowName, 'peer-denied', true],
+  ]);
+  await emitToThisWindow('cluster-panel-close:settled', event);
+  await act(async () => finishApproval());
+  await app.settle();
+  await click(editButton());
+  expect(editButton().textContent).toBe('1');
+});
+
 it('guards panels immediately but waits for tab admission before native close', async () => {
   const later = app.cluster({ name: 'dev', context: 'later', open: false });
   app.namespaces(later, ['default']);

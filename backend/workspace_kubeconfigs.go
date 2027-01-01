@@ -13,30 +13,59 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/logsources"
 )
 
-// SetKubeconfigSearchPaths persists the search paths and refreshes kubeconfig discovery.
-func (a *WorkspaceCoordinator) SetKubeconfigSearchPaths(paths []string) error {
-	return a.runPreemptingSelectionMutation("set-kubeconfig-search-paths", func(mutation *selectionMutation) error {
-		normalized := normalizeKubeconfigSearchPaths(paths)
-		if len(normalized) == 0 {
-			return fmt.Errorf("at least one kubeconfig search path is required")
-		}
-
-		if err := a.preferences.SaveKubeconfigSearchPaths(normalized); err != nil {
+// A directory picker may stay open across another window's edit. Apply the
+// requested folder change to the list current when this command runs.
+func (a *WorkspaceCoordinator) SetKubeconfigSearchPath(path string, included bool) error {
+	return a.runPreemptingSelectionMutation("set-kubeconfig-search-paths", func(*selectionMutation) error {
+		paths, err := a.preferences.KubeconfigSearchPaths()
+		if err != nil {
 			return err
 		}
-
-		a.refreshKubeconfigDiscoveryAfterSearchPathChange()
-		return nil
+		if slices.Contains(paths, path) == included {
+			return nil
+		}
+		if included {
+			paths = append(paths, path)
+		} else {
+			paths = slices.DeleteFunc(paths, func(existing string) bool { return existing == path })
+		}
+		return a.saveKubeconfigSearchPaths(paths)
 	})
 }
 
-func (a *WorkspaceCoordinator) refreshKubeconfigDiscoveryAfterSearchPathChange() {
+func (a *WorkspaceCoordinator) saveKubeconfigSearchPaths(paths []string) error {
+	normalized := normalizeKubeconfigSearchPaths(paths)
+	if len(normalized) == 0 {
+		return fmt.Errorf("at least one kubeconfig search path is required")
+	}
+	return a.changeKubeconfigSearchPaths(normalized, func() error {
+		return a.preferences.SaveKubeconfigSearchPaths(normalized)
+	})
+}
+
+// The caller serializes selection changes. Hold every affected panel guard
+// through persistence and removal so a veto cannot leave a partial edit.
+func (a *WorkspaceCoordinator) changeKubeconfigSearchPaths(paths []string, persist func() error) error {
+	prune := planSearchPathPrune(a.GetSelectedKubeconfigs(), paths)
+	for _, clusterID := range prune.removedClusterIDs {
+		release, err := a.PanelWorkspaceDirectory().GuardClusterRemoval(a.CtxOrBackground(), clusterID)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	if err := persist(); err != nil {
+		return err
+	}
 	if err := a.clusterRuntime.refreshKubeconfigDiscoveryAndWatch(); err != nil {
 		a.logger.Warn(fmt.Sprintf("Failed to refresh kubeconfig discovery: %v", err), logsources.KubeconfigManager)
 	}
 	a.migrateFoundClusters() // MIGRATION: delete with saved_data_migration.go.
-	a.pruneSelectionsAgainstDiscoveredKubeconfigs()
+	if len(prune.removedClusterIDs) > 0 {
+		a.applySelectionPrune(prune.remainingSelections, prune.remainingParsed, logsources.KubeconfigManager)
+	}
 	a.emitEvent(kubeconfigAvailableChangedEventName)
+	return nil
 }
 
 // GetSelectedKubeconfigs returns the active kubeconfig selections for multi-cluster support.
@@ -697,40 +726,33 @@ func (a *WorkspaceCoordinator) deselectClusters(clusterIDs []string) {
 	a.applySelectionPrune(remainingSelections, remaining, logsources.KubeconfigWatcher)
 }
 
-// pruneSelectionsAgainstDiscoveredKubeconfigs drops active selections that are no longer discoverable.
-// Caller must already hold the coordinated selection mutation boundary.
-func (a *WorkspaceCoordinator) pruneSelectionsAgainstDiscoveredKubeconfigs() {
-	currentSelections := a.GetSelectedKubeconfigs()
-	if len(currentSelections) == 0 {
-		return
-	}
-
-	prune := a.classifyDiscoveredSelections(currentSelections)
-	if len(prune.remainingSelections) == len(currentSelections) {
-		return
-	}
-
-	a.applySelectionPrune(prune.remainingSelections, prune.remainingParsed, logsources.KubeconfigManager)
-}
-
-func (a *WorkspaceCoordinator) classifyDiscoveredSelections(currentSelections []string) discoveredSelectionPrune {
-	result := discoveredSelectionPrune{
-		remainingSelections: make([]string, 0, len(currentSelections)),
-		remainingParsed:     make([]kubeconfigSelection, 0, len(currentSelections)),
-	}
-
+// Match the discovery roots, not the contents of the last scan. A temporarily
+// unreadable file still belongs to its directory and keeps its open panels.
+func planSearchPathPrune(currentSelections, paths []string) searchPathPrune {
+	var result searchPathPrune
 	for _, raw := range currentSelections {
 		parsed, err := parseKubeconfigSelection(raw)
 		if err != nil {
 			continue
 		}
-		if a.clusterRuntime.validateKubeconfigSelection(parsed) == nil {
-			result.remainingSelections = append(result.remainingSelections, parsed.String())
-			result.remainingParsed = append(result.remainingParsed, parsed)
+		if !searchPathsInclude(paths, parsed.Path) {
+			result.removedClusterIDs = append(result.removedClusterIDs, clusterMetaForSelection(parsed).ID)
 			continue
 		}
+		result.remainingSelections = append(result.remainingSelections, parsed.String())
+		result.remainingParsed = append(result.remainingParsed, parsed)
 	}
 	return result
+}
+
+func searchPathsInclude(paths []string, file string) bool {
+	for _, path := range paths {
+		root := resolveKubeconfigSearchPath(path)
+		if pathsEqual(root, file) || (pathsEqual(root, filepath.Dir(file)) && !shouldSkipKubeconfigName(filepath.Base(file))) {
+			return true
+		}
+	}
+	return false
 }
 
 // applySelectionPrune commits an already-computed selection prune and tears down removed cluster state.

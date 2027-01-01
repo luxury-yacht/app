@@ -86,6 +86,42 @@ func TestQueryValidCursorNotFlagged(t *testing.T) {
 	}
 }
 
+func TestQueryRestartsAfterDeletingTheOnlyRowOnTheLastPage(t *testing.T) {
+	s, q := storeWith30(t)
+	q.Limit = 29
+	first, err := s.Query(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Cursor = first.NextCursor
+	last, err := s.Query(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(last.Rows) != 1 || last.PrevCursor == "" || last.CursorInvalid {
+		t.Fatalf("expected a navigable last page, got %+v", last)
+	}
+	s.Delete(last.Rows[0].uid)
+	updated, err := s.Query(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Total != 29 || !updated.CursorInvalid {
+		t.Fatalf("an empty last page must release its cursor so the client can reach the %d remaining rows", updated.Total)
+	}
+
+	// An empty first page is a final answer. Resetting it would restart forever.
+	q.Cursor = ""
+	q.Search = "pod-029"
+	empty, err := s.Query(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.CursorInvalid || empty.Total != 0 {
+		t.Fatalf("expected an empty first page, got %+v", empty)
+	}
+}
+
 // A valid BACKWARD cursor whose predecessors were all deleted is an
 // un-navigable dead end: the engine returns the empty page and signals
 // CursorInvalid so the client restarts at page 1. This rule moves from the

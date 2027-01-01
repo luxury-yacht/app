@@ -498,10 +498,11 @@ describe('useQueryBackedResourceGridTable', () => {
   });
 
   it('shows a page request in progress only while the next page is being read', async () => {
+    const firstPage = Array.from({ length: 50 }, (_, index) => pod(`pod-${index}`));
     answerPods = (params) =>
       params.get('continue') === 'page-2'
-        ? podsPage([pod('pod-c')], { total: 3, previous: 'page-1' })
-        : podsPage([pod('pod-a'), pod('pod-b')], { total: 3, continue: 'page-2' });
+        ? podsPage([pod('pod-c')], { total: 51, previous: 'page-1' })
+        : podsPage(firstPage, { total: 51, continue: 'page-2' });
     await start();
     await view.show(<NamespaceTable />);
     const next = requireValue(

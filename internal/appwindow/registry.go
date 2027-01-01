@@ -335,7 +335,7 @@ func NewRegistry(
 	}
 	if backend != nil {
 		registry.workspace = backend.PanelWorkspaceDirectory()
-		registry.workspace.SetClusterRemovalHandler(registry.clusterRemoved)
+		registry.workspace.SetClusterRemovalHandlers(registry.guardClusterRemoval, registry.clusterRemoved)
 	}
 	bindApplicationWindowOperations(registry, app)
 	registry.screenWorkAreas = func() []application.Rect {

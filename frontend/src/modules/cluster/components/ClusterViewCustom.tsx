@@ -107,6 +107,7 @@ const ClusterViewCustom: React.FC<ClusterCustomViewProps> = React.memo(
     );
 
     const catalog = useCatalogBackedCustomResourceRows({
+      focusViewId: config.viewId,
       clusterId: selectedClusterId,
       clusterScopedOnly: true,
       resourceFamily,
