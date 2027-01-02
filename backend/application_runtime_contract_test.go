@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -31,84 +32,115 @@ func TestApplicationRuntimeIsReferenceOnly(t *testing.T) {
 	}
 }
 
-func TestBackendOwnersDoNotRetainTheCompositionRoot(t *testing.T) {
+// Include every production source file, including platform-specific wiring.
+func backendProductionDeclarations(t *testing.T) (*token.FileSet, []ast.Decl) {
+	t.Helper()
 	paths, err := filepath.Glob("*.go")
 	require.NoError(t, err)
-	var violations []string
+	files := token.NewFileSet()
+	var declarations []ast.Decl
 	for _, path := range paths {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
 		}
-		parsed, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		parsed, parseErr := parser.ParseFile(files, path, nil, parser.SkipObjectResolution)
 		require.NoError(t, parseErr)
-		for _, declaration := range parsed.Decls {
-			general, ok := declaration.(*ast.GenDecl)
-			if !ok || general.Tok != token.TYPE {
-				continue
-			}
-			for _, specification := range general.Specs {
-				typeSpec, ok := specification.(*ast.TypeSpec)
-				if !ok {
-					continue
-				}
-				structure, ok := typeSpec.Type.(*ast.StructType)
-				if !ok {
-					continue
-				}
-				for _, field := range structure.Fields.List {
-					if !isPointerToIdentifier(field.Type, "ApplicationRuntime") && !isPointerToIdentifier(field.Type, "engineComponents") && !isPointerToIdentifier(field.Type, "HeadlessEngine") {
-						continue
-					}
-					if typeSpec.Name.Name == "HeadlessEngine" && len(field.Names) == 1 && field.Names[0].Name == "core" && isPointerToIdentifier(field.Type, "engineComponents") {
-						continue
-					}
-					if len(field.Names) == 0 {
-						if typeSpec.Name.Name != "ApplicationRuntime" {
-							violations = append(violations, filepath.Base(path)+":"+typeSpec.Name.Name)
-						}
-						continue
-					}
-					for _, name := range field.Names {
-						violations = append(violations, filepath.Base(path)+":"+typeSpec.Name.Name+"."+name.Name)
-					}
-				}
+		declarations = append(declarations, parsed.Decls...)
+	}
+	return files, declarations
+}
+
+func TestBackendOwnersDoNotRetainTheCompositionRoot(t *testing.T) {
+	files, declarations := backendProductionDeclarations(t)
+	structures, aliases := backendTypeDeclarations(declarations)
+	for _, named := range structures {
+		for _, field := range named.Type.(*ast.StructType).Fields.List {
+			if !compositionField(named.Name.Name, field) && referencesRoot(field.Type, aliases, map[string]bool{}) {
+				t.Errorf("%s: %s must receive focused collaborators, never the composition root", files.Position(field.Pos()), named.Name.Name)
 			}
 		}
 	}
-	sort.Strings(violations)
-	require.Empty(t, violations, "backend owners must receive focused collaborators, never the composition root")
+}
+
+func backendTypeDeclarations(declarations []ast.Decl) ([]*ast.TypeSpec, map[string]ast.Expr) {
+	aliases := make(map[string]ast.Expr)
+	var structures []*ast.TypeSpec
+	for _, declaration := range declarations {
+		general, ok := declaration.(*ast.GenDecl)
+		if !ok || general.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range general.Specs {
+			named := spec.(*ast.TypeSpec)
+			if _, ok := named.Type.(*ast.StructType); ok {
+				structures = append(structures, named)
+			} else {
+				aliases[named.Name.Name] = named.Type
+			}
+		}
+	}
+	return structures, aliases
+}
+
+func compositionField(name string, field *ast.Field) bool {
+	if !isPointerToIdentifier(field.Type, "engineComponents") {
+		return false
+	}
+	return name == "ApplicationRuntime" && len(field.Names) == 0 ||
+		name == "HeadlessEngine" && len(field.Names) == 1 && field.Names[0].Name == "core"
+}
+
+// Inspect containers and package-local aliases; a field referencing an
+// unrelated package's same-named type is not a reference to this root.
+func referencesRoot(expr ast.Expr, aliases map[string]ast.Expr, visited map[string]bool) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.SelectorExpr:
+			return false
+		case *ast.Ident:
+			name := node.Name
+			if name == "ApplicationRuntime" || name == "engineComponents" || name == "HeadlessEngine" {
+				found = true
+			} else if aliases[name] != nil && !visited[name] {
+				visited[name] = true
+				found = found || referencesRoot(aliases[name], aliases, visited)
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func backendOwnerTypes() []reflect.Type {
+	return []reflect.Type{
+		reflect.TypeFor[ApplicationLifecycle](),
+		reflect.TypeFor[AppLogService](),
+		reflect.TypeFor[ClusterAttentionService](),
+		reflect.TypeFor[ClusterRuntimeManager](),
+		reflect.TypeFor[ClusterWorkspaceProjection](),
+		reflect.TypeFor[DataManagementCoordinator](),
+		reflect.TypeFor[DesktopService](),
+		reflect.TypeFor[DesktopShell](),
+		reflect.TypeFor[ErrorReportingService](),
+		reflect.TypeFor[FavoritesService](),
+		reflect.TypeFor[NamedWorkspaceService](),
+		reflect.TypeFor[NodeCostService](),
+		reflect.TypeFor[OperationsCoordinator](),
+		reflect.TypeFor[PanelMetricsService](),
+		reflect.TypeFor[PreferencesService](),
+		reflect.TypeFor[RefreshCoordinator](),
+		reflect.TypeFor[ResourceGateway](),
+		reflect.TypeFor[UIStateStore](),
+		reflect.TypeFor[UpdateCoordinator](),
+		reflect.TypeFor[WorkspaceCoordinator](),
+	}
 }
 
 func TestBackendOwnersDoNotEmbedOtherOwners(t *testing.T) {
-	ownerTypes := []reflect.Type{
-		reflect.TypeOf(ApplicationLifecycle{}),
-		reflect.TypeOf(AppLogService{}),
-		reflect.TypeOf(ClusterAttentionService{}),
-		reflect.TypeOf(ClusterRuntimeManager{}),
-		reflect.TypeOf(ClusterWorkspaceProjection{}),
-		reflect.TypeOf(DataManagementCoordinator{}),
-		reflect.TypeOf(DesktopService{}),
-		reflect.TypeOf(DesktopShell{}),
-		reflect.TypeOf(ErrorReportingService{}),
-		reflect.TypeOf(FavoritesService{}),
-		reflect.TypeOf(OperationsCoordinator{}),
-		reflect.TypeOf(PanelMetricsService{}),
-		reflect.TypeOf(PreferencesService{}),
-		reflect.TypeOf(RefreshCoordinator{}),
-		reflect.TypeOf(ResourceGateway{}),
-		reflect.TypeOf(UIStateStore{}),
-		reflect.TypeOf(UpdateCoordinator{}),
-		reflect.TypeOf(WorkspaceCoordinator{}),
-	}
-	ownersByType := make(map[reflect.Type]struct{}, len(ownerTypes))
-	for _, owner := range ownerTypes {
-		ownersByType[owner] = struct{}{}
-	}
-
-	var violations []string
-	for _, owner := range ownerTypes {
-		for index := 0; index < owner.NumField(); index++ {
-			field := owner.Field(index)
+	owners := backendOwnerTypes()
+	for _, owner := range owners {
+		for field := range owner.Fields() {
 			if !field.Anonymous {
 				continue
 			}
@@ -116,58 +148,68 @@ func TestBackendOwnersDoNotEmbedOtherOwners(t *testing.T) {
 			if fieldType.Kind() == reflect.Pointer {
 				fieldType = fieldType.Elem()
 			}
-			if _, isOwner := ownersByType[fieldType]; isOwner {
-				violations = append(violations, owner.Name()+" embeds "+fieldType.Name())
-			}
+			require.NotContains(t, owners, fieldType, "%s embeds %s", owner.Name(), fieldType.Name())
 		}
 	}
-
-	sort.Strings(violations)
-	require.Empty(t, violations, "owners must depend on narrow capabilities, never embed another owner")
 }
 
 func TestBackendOwnersReferenceOtherOwnersOnlyThroughInterfaces(t *testing.T) {
-	ownerTypes := []reflect.Type{
-		reflect.TypeOf(ApplicationLifecycle{}),
-		reflect.TypeOf(AppLogService{}),
-		reflect.TypeOf(ClusterAttentionService{}),
-		reflect.TypeOf(ClusterRuntimeManager{}),
-		reflect.TypeOf(ClusterWorkspaceProjection{}),
-		reflect.TypeOf(DataManagementCoordinator{}),
-		reflect.TypeOf(DesktopService{}),
-		reflect.TypeOf(DesktopShell{}),
-		reflect.TypeOf(ErrorReportingService{}),
-		reflect.TypeOf(FavoritesService{}),
-		reflect.TypeOf(OperationsCoordinator{}),
-		reflect.TypeOf(PanelMetricsService{}),
-		reflect.TypeOf(PreferencesService{}),
-		reflect.TypeOf(RefreshCoordinator{}),
-		reflect.TypeOf(ResourceGateway{}),
-		reflect.TypeOf(UIStateStore{}),
-		reflect.TypeOf(UpdateCoordinator{}),
-		reflect.TypeOf(WorkspaceCoordinator{}),
-	}
-	ownersByType := make(map[reflect.Type]struct{}, len(ownerTypes))
-	for _, owner := range ownerTypes {
-		ownersByType[owner] = struct{}{}
-	}
-
-	var violations []string
-	for _, owner := range ownerTypes {
-		for index := 0; index < owner.NumField(); index++ {
-			field := owner.Field(index)
-			fieldType := field.Type
-			if fieldType.Kind() != reflect.Pointer {
-				continue
-			}
-			if _, isOwner := ownersByType[fieldType.Elem()]; isOwner {
-				violations = append(violations, owner.Name()+"."+field.Name+" references "+fieldType.Elem().Name())
+	owners := backendOwnerTypes()
+	protected := append(owners, reflect.TypeFor[ApplicationRuntime](), reflect.TypeFor[HeadlessEngine](), reflect.TypeFor[engineComponents]())
+	for _, owner := range owners {
+		for field := range owner.Fields() {
+			if target := concreteOwner(field.Type, protected, map[reflect.Type]bool{}); target != nil {
+				t.Errorf("%s.%s references %s; owner dependencies must be consumer-defined interfaces", owner.Name(), field.Name, target.Name())
 			}
 		}
 	}
+}
 
-	sort.Strings(violations)
-	require.Empty(t, violations, "owner dependencies must be consumer-defined interfaces")
+func TestOwnerDependenciesRejectConcreteServicesBehindContainers(t *testing.T) {
+	owners := backendOwnerTypes()
+	resolve := func(field reflect.Type) reflect.Type { return concreteOwner(field, owners, map[reflect.Type]bool{}) }
+	require.Equal(t, reflect.TypeFor[ResourceGateway](), resolve(reflect.TypeFor[map[string]*ResourceGateway]()))
+	require.Equal(t, reflect.TypeFor[NamedWorkspaceService](), resolve(reflect.TypeFor[func() *NamedWorkspaceService]()))
+	require.Nil(t, resolve(reflect.TypeFor[map[string]ResourceCommands]()))
+}
+
+func concreteOwner(field reflect.Type, owners []reflect.Type, visited map[reflect.Type]bool) reflect.Type {
+	if visited[field] {
+		return nil
+	}
+	visited[field] = true
+	if slices.Contains(owners, field) {
+		return field
+	}
+	for _, nested := range dependencyTypes(field) {
+		if owner := concreteOwner(nested, owners, visited); owner != nil {
+			return owner
+		}
+	}
+	return nil
+}
+
+// Follow local dependency bundles and providers, stopping at the consumer's
+// interface instead of examining the implementing service.
+func dependencyTypes(field reflect.Type) []reflect.Type {
+	switch field.Kind() {
+	case reflect.Map:
+		return []reflect.Type{field.Key(), field.Elem()}
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Chan:
+		return []reflect.Type{field.Elem()}
+	case reflect.Func:
+		return slices.AppendSeq(slices.Collect(field.Ins()), field.Outs())
+	case reflect.Struct:
+		if field.PkgPath() != "" && field.PkgPath() != backendPackage {
+			return nil
+		}
+		var nested []reflect.Type
+		for member := range field.Fields() {
+			nested = append(nested, member.Type)
+		}
+		return nested
+	}
+	return nil
 }
 
 func TestApplicationRuntimeUsesOwnerConstructorsInsteadOfFieldPoking(t *testing.T) {
@@ -382,51 +424,41 @@ func TestLegacyAppPrefixedProductionFilesRemainAbsent(t *testing.T) {
 }
 
 func TestProductionFilesBelongToOneStateOwner(t *testing.T) {
-	ownerNames := map[string]struct{}{
-		"ApplicationLifecycle": {}, "AppLogService": {}, "ClusterAttentionService": {},
-		"ClusterRuntimeManager": {}, "ClusterWorkspaceProjection": {}, "DataManagementCoordinator": {},
-		"DesktopService": {}, "DesktopShell": {}, "ErrorReportingService": {}, "FavoritesService": {},
-		"OperationsCoordinator": {}, "PreferencesService": {}, "RefreshCoordinator": {},
-		"ResourceGateway": {}, "UIStateStore": {}, "UpdateCoordinator": {}, "WorkspaceCoordinator": {},
+	ownerNames := make(map[string]struct{})
+	for _, owner := range backendOwnerTypes() {
+		ownerNames[owner.Name()] = struct{}{}
 	}
-	paths, err := filepath.Glob("*.go")
-	require.NoError(t, err)
-	var violations []string
-	for _, path := range paths {
-		if strings.HasSuffix(path, "_test.go") {
+	files, declarations := backendProductionDeclarations(t)
+	owners := make(map[string]string)
+	for _, declaration := range declarations {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok {
 			continue
 		}
-		parsed, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		require.NoError(t, parseErr)
-		owners := make(map[string]struct{})
-		for _, declaration := range parsed.Decls {
-			function, ok := declaration.(*ast.FuncDecl)
-			if !ok || function.Recv == nil || len(function.Recv.List) != 1 {
-				continue
-			}
-			receiver := function.Recv.List[0].Type
-			if pointer, ok := receiver.(*ast.StarExpr); ok {
-				receiver = pointer.X
-			}
-			identifier, _ := receiver.(*ast.Ident)
-			if identifier == nil {
-				continue
-			}
-			if _, isOwner := ownerNames[identifier.Name]; isOwner {
-				owners[identifier.Name] = struct{}{}
-			}
+		name := backendReceiverName(function)
+		if _, tracked := ownerNames[name]; !tracked {
+			continue
 		}
-		if len(owners) > 1 {
-			names := make([]string, 0, len(owners))
-			for owner := range owners {
-				names = append(names, owner)
-			}
-			sort.Strings(names)
-			violations = append(violations, filepath.Base(path)+": "+strings.Join(names, ", "))
+		path := files.PositionFor(function.Pos(), false).Filename
+		if previous := owners[path]; previous != "" && previous != name {
+			t.Errorf("%s has methods on %s and %s; each production file must have one state owner", path, previous, name)
 		}
+		owners[path] = name
 	}
-	sort.Strings(violations)
-	require.Empty(t, violations, "each production file must have one state owner")
+}
+
+func backendReceiverName(function *ast.FuncDecl) string {
+	if function.Recv == nil {
+		return ""
+	}
+	receiver := ast.Unparen(function.Recv.List[0].Type)
+	if pointer, ok := receiver.(*ast.StarExpr); ok {
+		receiver = ast.Unparen(pointer.X)
+	}
+	if name, ok := receiver.(*ast.Ident); ok {
+		return name.Name
+	}
+	return ""
 }
 
 func isPointerToIdentifier(expression ast.Expr, name string) bool {

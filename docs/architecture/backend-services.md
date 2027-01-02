@@ -154,7 +154,7 @@ Dependencies point toward capabilities, never back to the composition root:
 A production file holds one state owner's methods and is named for what it does, never
 `app_*` (`AppLogService` excepted). Cross-owner workflows belong to the sequencing
 coordinator. `application_runtime_contract_test.go` enforces this, for the owners it lists,
-and the composition rules above. Add a new state owner to all three of its owner lists. Do
+and the composition rules above. Add a new state owner to the shared owner list in that test. Do
 not swap its guards for exact method or field counts.
 
 ## Placing new behavior

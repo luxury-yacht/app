@@ -2,17 +2,48 @@ engine biome(1.0)
 language js(typescript, jsx)
 
 or {
-  `$receiver.$method($...)`,
-  `$method($...)`,
-  `import { $method } from $module` where {
-    $module <: r".*/backend-api(?:/index)?(?:\.ts)?['\"]$"
-  }
-} as $call where {
+  or {
+    `const $method = $source`,
+    `let $method = $source`
+  } where { $method <: r"(?s)^\{.*" },
+  or {
+    call_expression(function=$callee),
+    `const $binding = $callee`,
+    `let $binding = $callee`
+  } where {
+    $callee <: or {
+      r"^\w+$" as $method,
+      `$method.bind`,
+      `$method.call`,
+      `$method.apply`,
+      member_expression(property=$method),
+      subscript_expression(index=$method),
+      // Preserve calls through a parenthesized or type-asserted expression.
+      $method where { $binding <: undefined }
+    }
+  },
+  or {
+    `import { $method } from $module`,
+    `export { $method } from $module`
+  } where { $module <: r".*/backend-api(?:/index)?(?:\.[jt]s)?['\"]$" }
+} as $reference where {
   $method <: contains $name where {
-    $name <: r"^(?:Get(?:AppInfo|AppLogs(?:Since)?|AppSettings|ClusterFindingIgnores|CostProviders|Kubeconfigs|PanelWorkspace|ShellSessionBacklog|Themes|ZoomLevel)|List(?:NamedWorkspaces|NodeDrains|PortForwards|RuntimeOperations|ShellSessions))$"
+    $name <: r"^['\"]?(?:Get(?:AppInfo|AppLogs(?:Since)?|AppSettings|ClusterFindingIgnores|CostProviders|Kubeconfigs|PanelWorkspace|ShellSessionBacklog|Themes|ZoomLevel)|List(?:NamedWorkspaces|NodeDrains|PortForwards|RuntimeOperations|ShellSessions))['\"]?$"
+  },
+  // A test can inspect a spy or save a mock for restoration without calling it.
+  // An actual backend namespace import also exposes the RPC as a callback.
+  or {
+    $binding <: undefined,
+    $program <: contains call_expression(function=$binding),
+    and {
+      $callee <: member_expression(object=$api),
+      $program <: contains `import * as $api from $facade` where {
+        $facade <: r".*/backend-api(?:/index)?(?:\.[jt]s)?['\"]$"
+      }
+    }
   },
   register_diagnostic(
-    span = $call,
+    span = $reference,
     message = "Route app state reads through appStateAccess (core/app-state-access/readers.ts).",
     severity = "error"
   )

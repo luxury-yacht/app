@@ -1,0 +1,24 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// The reader alone calls the RPC without the permission broker's pause and scope checks.
+or {
+  identifier() as $method,
+  member_expression(property=$method),
+  subscript_expression(index=$method),
+  or {
+    `const $method = $source`,
+    `let $method = $source`
+  } where { $method <: r"(?s)^\{.*" },
+  `import { $method } from $module`,
+  `export { $method } from $module`
+} as $reference where {
+  $method <: contains $name where {
+    $name <: r"^['\"]?(?:readQueryPermissions)['\"]?$"
+  },
+  register_diagnostic(
+    span = $reference,
+    message = "Use useCapabilities or the permission store. Only the capability broker calls readQueryPermissions.",
+    severity = "error"
+  )
+}

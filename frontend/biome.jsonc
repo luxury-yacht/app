@@ -175,7 +175,22 @@
             },
             "patterns": [
               {
-                "group": ["**/bindings/github.com/luxury-yacht/app/backend/desktopservice"],
+                "group": [
+                  "**/bindings/github.com/luxury-yacht/app/backend/desktopservice",
+                  "**/bindings/github.com/luxury-yacht/app/backend/desktopservice.*",
+                  "@bindings/github.com/luxury-yacht/app/backend/desktopservice.*"
+                ],
+                "message": "Import generated backend bindings only through @/core/backend-api."
+              },
+              {
+                // Wails also exports the service from the generated DTO barrel.
+                "group": [
+                  "**/bindings/github.com/luxury-yacht/app/backend",
+                  "**/bindings/github.com/luxury-yacht/app/backend/index*",
+                  "@bindings/github.com/luxury-yacht/app/backend",
+                  "@bindings/github.com/luxury-yacht/app/backend/index*"
+                ],
+                "importNamePattern": "DesktopService|\\*",
                 "message": "Import generated backend bindings only through @/core/backend-api."
               }
             ]
@@ -207,22 +222,35 @@
     {
       // Network reads belong to refresh or data-access infrastructure.
       "path": "./biome-plugins/no-direct-fetch.grit",
-      "includes": ["**/src/**/*.{ts,tsx}", "!**/src/core/refresh/**", "!**/src/core/data-access/**"]
+      "includes": [
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "!**/src/core/refresh/**",
+        "!**/src/core/data-access/**"
+      ]
     },
     {
       // The harness itself exercises the RPC boundary. Feature tests use the harness.
       "path": "./biome-plugins/no-direct-resource-read.grit",
       "includes": [
-        "**/src/**/*.{ts,tsx}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
         "!**/src/test-utils/appState/harness.backendState.test.tsx",
         "!**/src/test-utils/appState/harness.transport.test.tsx",
         "!**/src/core/data-access/readers.ts"
       ]
     },
     {
+      // Only this reader attaches request intent, cluster scope and diagnostics
+      // to a raw permission query. Feature controls consume capabilities.
+      "path": "./biome-plugins/no-direct-permission-read.grit",
+      "includes": [
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "!**/src/core/capabilities/permissionRead.ts"
+      ]
+    },
+    {
       "path": "./biome-plugins/no-direct-app-state-read.grit",
       "includes": [
-        "**/src/**/*.{ts,tsx}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
         "!**/src/**/*.test.*",
         "!**/src/core/app-state-access/readers.ts"
       ]
@@ -231,7 +259,7 @@
       // One store owns the combined workspace RPC and cluster-state subscriptions.
       "path": "./biome-plugins/no-direct-cluster-workspace.grit",
       "includes": [
-        "**/src/**/*.{ts,tsx}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
         "!**/src/**/*.test.*",
         "!**/src/core/cluster-workspace/clusterWorkspaceStore.ts"
       ]
@@ -241,7 +269,7 @@
       // The stream benchmark resets its own log buffer between measurements.
       "path": "./biome-plugins/no-direct-refresh-orchestrator.grit",
       "includes": [
-        "**/src/**/*.{ts,tsx}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
         "!**/src/core/data-access/**/*.test.*",
         "!**/src/modules/object-panel/components/ObjectPanel/Logs/LogViewer.benchmark.test.tsx",
         "!**/src/core/refresh/**",
@@ -253,7 +281,7 @@
       // user types. Other views request snapshots through leased dataAccess.
       "path": "./biome-plugins/no-direct-snapshot.grit",
       "includes": [
-        "**/src/**/*.{ts,tsx}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
         "!**/src/**/*.test.*",
         "!**/src/core/refresh/**",
         "!**/src/ui/command-palette/usePaletteCatalogSearch.ts"
@@ -263,7 +291,7 @@
       // Feature views consume scheduled updates through leases.
       "path": "./biome-plugins/no-feature-polling.grit",
       "includes": [
-        "**/src/**/*.{ts,tsx}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
         "!**/src/**/*.test.*",
         "!**/src/core/refresh/**",
         "!**/src/core/capabilities/permissionStore.ts"

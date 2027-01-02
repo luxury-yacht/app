@@ -7,7 +7,6 @@ import (
 	"go/parser"
 	"go/token"
 	"reflect"
-	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -38,117 +37,126 @@ func TestDesktopServiceCommandsDelegateToTheirDeclaredOwners(t *testing.T) {
 		"PanelMetricsCommands":   {field: "panelMetrics", count: 2},
 	}
 
-	parsed, err := parser.ParseFile(token.NewFileSet(), "desktop_service.go", nil, 0)
-	require.NoError(t, err)
-	interfaces := desktopCommandInterfaces(parsed, expectedOwners)
-	panelContract := reflect.TypeFor[PanelWindowCommands]()
-	interfaces["PanelWindowCommands"] = nil
-	for i := 0; i < panelContract.NumMethod(); i++ {
-		interfaces["PanelWindowCommands"] = append(interfaces["PanelWindowCommands"], panelContract.Method(i).Name)
-	}
-	shared, err := parser.ParseFile(token.NewFileSet(), "desktop_service_panel_workspace.go", nil, 0)
-	require.NoError(t, err)
-	parsed.Decls = append(parsed.Decls, shared.Decls...)
-	workspaces, err := parser.ParseFile(token.NewFileSet(), "desktop_service_named_workspace.go", nil, 0)
-	require.NoError(t, err)
-	parsed.Decls = append(parsed.Decls, workspaces.Decls...)
-	delegations := desktopCommandDelegations(t, parsed)
-
-	seen := make(map[string]string, len(delegations))
+	service := reflect.TypeFor[DesktopService]()
+	seen := make(map[string]string)
 	for interfaceName, owner := range expectedOwners {
-		methods, found := interfaces[interfaceName]
-		require.Truef(t, found, "missing %s", interfaceName)
-		require.Len(t, methods, owner.count, interfaceName)
-		for _, method := range methods {
-			if previous, duplicate := seen[method]; duplicate {
-				t.Fatalf("command %s belongs to both %s and %s", method, previous, interfaceName)
+		field, found := service.FieldByName(owner.field)
+		require.Truef(t, found, "missing %s", owner.field)
+		require.Equal(t, reflect.Interface, field.Type.Kind(), owner.field)
+		require.Equal(t, interfaceName, field.Type.Name(), owner.field)
+		require.Equal(t, owner.count, field.Type.NumMethod(), interfaceName)
+		for method := range field.Type.Methods() {
+			if previous, duplicate := seen[method.Name]; duplicate {
+				t.Fatalf("command %s belongs to both %s and %s", method.Name, previous, interfaceName)
 			}
-			seen[method] = interfaceName
-			require.Equal(t, owner.field+"."+method, delegations[method], method)
+			seen[method.Name] = owner.field
 		}
 	}
 	require.Len(t, seen, 141)
-	require.Len(t, delegations, 141)
+	_, declarations := backendProductionDeclarations(t)
+	delegations := desktopCommandDelegations(declarations)
+	verifyDesktopDelegations(t, seen, delegations)
 }
 
-func desktopCommandInterfaces(
-	parsed *ast.File,
-	expected map[string]struct {
-		field string
-		count int
-	},
-) map[string][]string {
-	result := make(map[string][]string, len(expected))
-	for _, declaration := range parsed.Decls {
-		general, ok := declaration.(*ast.GenDecl)
-		if !ok || general.Tok != token.TYPE {
-			continue
-		}
-		for _, specification := range general.Specs {
-			typeSpec, ok := specification.(*ast.TypeSpec)
-			if !ok {
-				continue
-			}
-			if _, tracked := expected[typeSpec.Name.Name]; !tracked {
-				continue
-			}
-			contract, ok := typeSpec.Type.(*ast.InterfaceType)
-			if !ok {
-				continue
-			}
-			methods := make([]string, 0, len(contract.Methods.List))
-			for _, method := range contract.Methods.List {
-				for _, name := range method.Names {
-					methods = append(methods, name.Name)
-				}
-			}
-			sort.Strings(methods)
-			result[typeSpec.Name.Name] = methods
-		}
-	}
-	return result
-}
-
-func desktopCommandDelegations(t *testing.T, parsed *ast.File) map[string]string {
+func verifyDesktopDelegations(t *testing.T, seen, delegations map[string]string) {
 	t.Helper()
-	result := make(map[string]string, 101)
-	frameworkMethods := map[string]struct{}{
-		"ServiceStartup":  {},
-		"ServiceShutdown": {},
-		"ServeHTTP":       {},
+	for method, owner := range seen {
+		if delegations[method] != owner+"."+method {
+			t.Errorf("%s must delegate only to %s.%s, got %q", method, owner, method, delegations[method])
+		}
 	}
-	for _, declaration := range parsed.Decls {
+	// The compiled method set also includes methods added through aliases or
+	// embedded fields that a receiver-name scan cannot discover.
+	for method := range reflect.TypeFor[*DesktopService]().Methods() {
+		if _, declared := seen[method.Name]; !declared && !frameworkMethod(method.Name) {
+			t.Errorf("undeclared DesktopService command %s", method.Name)
+		}
+	}
+	require.Equal(t, len(seen), len(delegations))
+}
+
+func frameworkMethod(name string) bool {
+	switch name {
+	case "ServiceStartup", "ServiceShutdown", "ServeHTTP", "BindingModelAnchor":
+		return true // Wails lifecycle, HTTP handler and generated DTO registration
+	}
+	return false
+}
+
+func desktopCommandDelegations(declarations []ast.Decl) map[string]string {
+	result := make(map[string]string)
+	for _, declaration := range declarations {
 		function, ok := declaration.(*ast.FuncDecl)
-		if !ok || function.Recv == nil || len(function.Recv.List) != 1 ||
-			!isPointerToIdentifier(function.Recv.List[0].Type, "DesktopService") {
+		if !ok || backendReceiverName(function) != "DesktopService" {
 			continue
 		}
-		if _, framework := frameworkMethods[function.Name.Name]; framework {
+		if frameworkMethod(function.Name.Name) {
 			continue
 		}
-		delegation := ""
-		ast.Inspect(function.Body, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			method, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			owner, ok := method.X.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			receiver, ok := owner.X.(*ast.Ident)
-			if !ok || receiver.Name != "s" {
-				return true
-			}
-			delegation = owner.Sel.Name + "." + method.Sel.Name
-			return false
-		})
-		require.NotEmpty(t, delegation, function.Name.Name)
-		result[function.Name.Name] = delegation
+		result[function.Name.Name] = desktopDelegation(function)
 	}
 	return result
+}
+
+// Caller validation can precede the command, but the transport must use its
+// receiver exactly once, for the returned owner call (or a void command).
+func desktopDelegation(function *ast.FuncDecl) string {
+	receiver := function.Recv.List[0].Names
+	if len(receiver) != 1 || function.Body == nil || len(function.Body.List) == 0 {
+		return ""
+	}
+	uses := 0
+	ast.Inspect(function.Body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && id.Name == receiver[0].Name {
+			uses++
+		}
+		return true
+	})
+	if uses != 1 {
+		return ""
+	}
+	body := function.Body.List
+	var expr ast.Expr
+	switch last := body[len(body)-1].(type) {
+	case *ast.ReturnStmt:
+		if len(last.Results) != 1 {
+			return ""
+		}
+		expr = last.Results[0]
+	case *ast.ExprStmt:
+		expr = last.X
+	}
+	return delegatedMethod(expr, receiver[0].Name)
+}
+
+func delegatedMethod(expr ast.Expr, receiver string) string {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return ""
+	}
+	method, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	owner, ok := method.X.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	if name, ok := owner.X.(*ast.Ident); !ok || name.Name != receiver {
+		return ""
+	}
+	return owner.Sel.Name + "." + method.Sel.Name
+}
+
+func TestDesktopCommandCannotHideAnotherOwnersWriteBeforeReturning(t *testing.T) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "extra.go", `package backend
+func (service *DesktopService) GetFavorites() ([]Favorite,error) {
+	service.logs.ClearAppLogs()
+	return service.favorites.GetFavorites()
+}
+func (service *DesktopService) DeleteFavorite(id string) error {
+	return service.favorites.DeleteFavorite(id)
+}`, 0)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"GetFavorites": "", "DeleteFavorite": "favorites.DeleteFavorite"}, desktopCommandDelegations(parsed.Decls))
 }

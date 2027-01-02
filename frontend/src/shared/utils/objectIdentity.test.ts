@@ -1,4 +1,4 @@
-import type { readKindSchema, readPodContainers } from '@core/data-access';
+import type * as readers from '@core/data-access';
 import type { ResourceRef } from '@core/refresh/types';
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
 import type { ObjectActionRequest } from '@shared/actions/objectActionClient';
@@ -279,12 +279,29 @@ describe('ClusterObjectReference', () => {
   // shared wire type, so making a field optional there fails this contract.
   it('requires cluster and GVK at read, action and panel boundaries', () => {
     type KindIdentity = { clusterId: string; group: string; version: string; kind: string };
-    type ConcreteIdentity = KindIdentity & { name: string };
+    type ObjectReader =
+      | typeof readers.readPodContainers
+      | typeof readers.readTargetPortsForRef
+      | typeof readers.readContainerDirectory
+      | typeof readers.readCatalogObjectMatchForRef
+      | typeof readers.readNodeCostEstimate
+      | typeof readers.readNodeLogDiscovery
+      | typeof readers.readNodeLogs
+      | typeof readers.readRevisionHistoryForRef
+      | typeof readers.readWorkloadHPAManagedForRef;
+    type Target =
+      | Parameters<ObjectReader>[0]
+      | readers.CustomCatalogHydrationRow
+      | ObjectActionRequest['target']
+      | ObjectPanelRef;
     expectTypeOf<ResourceRef>().toMatchTypeOf<KindIdentity>();
-    expectTypeOf<Parameters<typeof readKindSchema>[0]>().toMatchTypeOf<KindIdentity>();
-    expectTypeOf<Parameters<typeof readPodContainers>[0]>().toMatchTypeOf<ConcreteIdentity>();
-    expectTypeOf<ObjectActionRequest['target']>().toMatchTypeOf<ConcreteIdentity>();
-    expectTypeOf<ObjectPanelRef>().toMatchTypeOf<ConcreteIdentity>();
+    expectTypeOf<
+      Parameters<typeof readers.readKindSchema | typeof readers.readKindField>[0]
+    >().toMatchTypeOf<KindIdentity>();
+    expectTypeOf<Target>().toMatchTypeOf<KindIdentity & { name: string }>();
+    // Scope is optional for cluster-wide kinds. Every boundary must still
+    // carry it for a namespaced object. An optional field alone accepts Omit.
+    expectTypeOf<string>().toMatchTypeOf<Target['namespace']>();
   });
 
   it('requires clusterId in the type; the strict builder provides it', () => {

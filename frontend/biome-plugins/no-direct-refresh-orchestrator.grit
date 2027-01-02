@@ -4,17 +4,21 @@ language js(typescript, jsx)
 // A scope's lease, read, and release must all go through the same broker.
 // Feature code may subscribe to the store but must not publish snapshots.
 or {
-  `$receiver.$method($...)`,
-  `$method($...)`,
-  `new $method($...)`,
-  `new $receiver.$method($...)`,
-  `import { $method } from $module`
-} as $call where {
+  identifier() as $method,
+  member_expression(property=$method),
+  subscript_expression(index=$method),
+  or {
+    `const $method = $source`,
+    `let $method = $source`
+  } where { $method <: r"(?s)^\{.*" },
+  `import { $method } from $module`,
+  `export { $method } from $module`
+} as $reference where {
   $method <: contains $name where {
-    $name <: r"^(?:fetchScopedDomain|readQuery|refreshCluster|waitForManualRefresh|(?:acquire|release)ScopedDomainLease|resetScopedDomain|(?:set|reset)ScopedDomainState|resetAllScopedDomainStates|resetClusterSnapshots|markPendingRequest|RefreshOrchestrator|ClusterRefreshRuntime|ResourceStreamManager|ResourceStreamConnection)$"
+    $name <: r"^['\"]?(?:fetchScopedDomain|readQuery|refreshCluster|waitForManualRefresh|(?:acquire|release)ScopedDomainLease|resetScopedDomain|(?:set|reset)ScopedDomainState|resetAllScopedDomainStates|resetClusterSnapshots|markPendingRequest|RefreshOrchestrator|ClusterRefreshRuntime|(?:Resource|ContainerLogs)StreamManager|ResourceStreamConnection)['\"]?$"
   },
   register_diagnostic(
-    span = $call,
+    span = $reference,
     message = "Route reads, refreshes and leases through dataAccess. Only core/refresh publishes snapshots.",
     severity = "error"
   )

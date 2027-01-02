@@ -4,9 +4,35 @@ language js(typescript, jsx)
 // Keep feature code behind the shared refresh and data-access boundaries instead of issuing
 // network requests directly. The plugin scope exempts those infrastructure layers so they can
 // perform the underlying fetches.
+pattern networkFetch() {
+  or {
+    `fetch`,
+    member_expression(property=$name) where { $name <: r"^fetch$" },
+    `$receiver['fetch']`
+  }
+}
+
 or {
-  `fetch($...)`,
-  `$receiver.fetch($...)`
+  call_expression(function=$method) where {
+    $method <: or {
+      networkFetch(),
+      member_expression(object=$operation, property=$adapter) where {
+        $operation <: networkFetch(),
+        $adapter <: r"^(?:bind|call|apply)$"
+      }
+    }
+  },
+  or {
+    `const $binding = $source`,
+    `let $binding = $source`
+  } where {
+    or {
+      $source <: networkFetch(),
+      $binding <: r"(?s)^\{.*" where {
+        $binding <: contains $name where { $name <: r"^['\"]?fetch['\"]?$" }
+      }
+    }
+  }
 } as $call where {
   register_diagnostic(
     span = $call,

@@ -1,12 +1,45 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { accessSync, appendFileSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const inventory = 'frontend/scripts/architecture-checks.json';
 const frontend = path.resolve('frontend');
 const guide = 'docs/workflows/architecture-checks.md';
+
+// Like cmd/project/toolCommand, resolve a tool once before invoking it.
+// Relative entries must not select a binary from the working directory.
+export function resolveTool(name, search = process.env.PATH ?? '') {
+  const binary = process.platform === 'win32' ? `${name}.exe` : name;
+  for (const dir of search.split(path.delimiter).filter(path.isAbsolute)) {
+    const candidate = path.join(dir, binary);
+    try {
+      accessSync(candidate, constants.X_OK);
+      if (statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Unavailable directory or no executable here. Try the next toolchain.
+    }
+  }
+  throw new Error(`${name} not found in absolute PATH entries`);
+}
+
+function evidenceKey(id, entry) {
+  if (
+    !Array.isArray(entry) ||
+    entry.length !== 2 ||
+    !entry.every((value) => typeof value === 'string' && value.trim())
+  ) {
+    throw new Error(`Invalid architecture evidence for ${id}`);
+  }
+  // Two paths to the same suite would let one passing test prove two IDs.
+  const [file] = entry;
+  if (!/^[\w-]+(?:\/[\w.-]+)*$/.test(file) || path.posix.normalize(file) !== file) {
+    throw new Error(`Use a canonical package or test path for ${id}`);
+  }
+  return JSON.stringify(entry);
+}
 
 export function checkInventory(current, previous) {
   if (!Object.keys(current).length) {
@@ -21,14 +54,7 @@ export function checkInventory(current, previous) {
   }
   const used = new Set();
   for (const [id, entry] of Object.entries(current)) {
-    if (
-      !Array.isArray(entry) ||
-      entry.length !== 2 ||
-      !entry.every((value) => typeof value === 'string' && value.trim())
-    ) {
-      throw new Error(`Invalid architecture evidence for ${id}`);
-    }
-    const key = JSON.stringify(entry);
+    const key = evidenceKey(id, entry);
     if (used.has(key)) {
       throw new Error(`${id} uses the same test as another guarantee`);
     }
@@ -39,7 +65,7 @@ export function checkInventory(current, previous) {
 function requirePass(id, entry, ok) {
   if (!ok) {
     throw new Error(
-      `Architecture check "${id}" did not pass or was skipped. Run ${entry.join(' → ')}. See ${guide}`
+      `Architecture check "${id}" needs one passing test. Missing, skipped or expected failures do not count. Run ${entry.join(' → ')}. See ${guide}`
     );
   }
 }
@@ -62,7 +88,28 @@ export function verifyViewResults(required, results, directory) {
     const [file, title] = entry;
     const suite = results.find((result) => result.name === path.resolve(directory, file));
     const cases = suite?.assertionResults.filter((test) => test.title === title);
-    requirePass(id, entry, cases?.length === 1 && cases[0].status === 'passed');
+    requirePass(
+      id,
+      entry,
+      cases?.length === 1 && cases[0].status === 'passed' && !cases[0].expectedFailure
+    );
+  }
+}
+
+// Vitest transpiles type-only assertions even if tsc never saw the file.
+export function checkTypeCoverage(required, { compilerOptions, files }) {
+  if (
+    !compilerOptions.strict ||
+    compilerOptions.noCheck ||
+    compilerOptions.strictNullChecks === false
+  ) {
+    throw new Error('Architecture tests require strict TypeScript checks.');
+  }
+  const roots = new Set(files.map((file) => path.resolve(frontend, file)));
+  for (const [id, [file]] of Object.entries(required)) {
+    if (/\.tsx?$/.test(file) && !roots.has(path.resolve(frontend, file))) {
+      throw new Error(`TypeScript excludes ${id} from the checked project: ${file}`);
+    }
   }
 }
 
@@ -76,7 +123,10 @@ function runGo(required, [command, ...flags]) {
   const args = [...flags, '-run', pattern, ...packages];
   let output;
   try {
-    output = execFileSync(command, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    output = execFileSync(resolveTool(command), args, {
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+    });
   } catch (error) {
     process.stderr.write(error.stdout ?? '');
     throw error;
@@ -90,27 +140,43 @@ function runGo(required, [command, ...flags]) {
   );
 }
 
-function runViews(required) {
-  const directory = mkdtempSync(path.join(tmpdir(), 'ly-architecture-'));
+async function runViews(required) {
+  const config = execFileSync(
+    process.execPath,
+    ['node_modules/typescript/bin/tsc', '--showConfig'],
+    {
+      cwd: frontend,
+      encoding: 'utf8',
+    }
+  );
+  checkTypeCoverage(required, JSON.parse(config));
+  // The JSON reporter labels it.fails as passed. Only the test's own options
+  // distinguish an expected failure from an actual successful assertion.
+  const { startVitest } = await import('vitest/node');
+  const files = new Set(Object.values(required).map(([file]) => file));
+  const directory = process.cwd();
   try {
-    const report = path.join(directory, 'report.json');
-    const files = new Set(Object.values(required).map(([file]) => file));
-    execFileSync(
-      process.execPath,
-      [
-        'node_modules/vitest/vitest.mjs',
-        'run',
-        ...files,
-        '--silent=passed-only',
-        '--reporter=default',
-        '--reporter=json',
-        `--outputFile.json=${report}`,
-      ],
-      { cwd: frontend, stdio: 'inherit' }
-    );
-    verifyViewResults(required, JSON.parse(readFileSync(report, 'utf8')).testResults, frontend);
+    process.chdir(frontend);
+    const run = await startVitest([...files], {
+      run: true,
+      watch: false,
+      silent: 'passed-only',
+      allowOnly: false,
+    });
+    const results = run.state.getTestModules().map((module) => ({
+      name: module.moduleId,
+      assertionResults: Array.from(module.children.allTests(), (test) => ({
+        title: test.name,
+        status: test.result().state,
+        expectedFailure: test.options.fails,
+      })),
+    }));
+    verifyViewResults(required, results, frontend);
+    if (process.exitCode) {
+      throw new Error('Frontend architecture suite failed.');
+    }
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    process.chdir(directory);
   }
 }
 
@@ -130,6 +196,8 @@ export function protectionPaths(files, required, source) {
     'frontend/scripts/check-*',
     'frontend/package.json',
     'frontend/tsconfig*.json',
+    'frontend/vite.config.*',
+    'frontend/vitest.*',
     inventory,
     '**/*_contract_test.go',
   ];
@@ -147,10 +215,8 @@ export function protectionPaths(files, required, source) {
   });
 }
 
-function reportChanges(base, current) {
-  const diff = execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', base, '--'], {
-    encoding: 'utf8',
-  });
+function reportChanges(git, base, current) {
+  const diff = git('diff', '--name-only', '--no-renames', '-z', base, '--');
   const paths = protectionPaths(diff.split('\0').filter(Boolean), current, (file) =>
     existsSync(file) ? readFileSync(file, 'utf8') : ''
   );
@@ -170,23 +236,25 @@ function reportChanges(base, current) {
 }
 
 function baseInventory(base, current) {
-  if (!base) {
+  if (!base && !existsSync('.git') && !process.env.GIT_DIR) {
     return {};
   }
-  if (!/^[a-f0-9]{40}$/.test(base)) {
+  if (base && !/^[a-f0-9]{40}$/.test(base)) {
     throw new Error('ARCHITECTURE_BASE must be a full Git commit ID');
   }
-  // Check the tree first. A missing checkout of the base must fail, even for
-  // the first PR that introduces these checks.
-  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-  reportChanges(base, current);
-  if (!git('ls-tree', '--name-only', base, '--', inventory)) {
+  // Local edits can delete a guarantee along with its test. Compare against
+  // the committed inventory even when no pull request base was supplied.
+  const revision = base || 'HEAD';
+  const executable = resolveTool('git');
+  const git = (...args) => execFileSync(executable, args, { encoding: 'utf8' });
+  reportChanges(git, revision, current);
+  if (!git('ls-tree', '--name-only', revision, '--', inventory).trim()) {
     return {};
   }
-  return JSON.parse(git('show', `${base}:${inventory}`));
+  return JSON.parse(git('show', `${revision}:${inventory}`));
 }
 
-function main() {
+async function main() {
   const current = JSON.parse(readFileSync(inventory, 'utf8'));
   const previous = baseInventory(process.env.ARCHITECTURE_BASE, current);
   checkInventory(current, previous);
@@ -194,10 +262,10 @@ function main() {
     file.includes('.test.') ? 'views' : 'go'
   );
   runGo(Object.fromEntries(go), process.argv.slice(2));
-  runViews(Object.fromEntries(views));
+  await runViews(Object.fromEntries(views));
   process.stdout.write(`Verified ${Object.keys(current).length} architectural guarantees.\n`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  await main();
 }

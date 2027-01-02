@@ -2,7 +2,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   checkInventory,
+  checkTypeCoverage,
   protectionPaths,
+  resolveTool,
   verifyGoResults,
   verifyViewResults,
 } from './check-architecture.mjs';
@@ -11,6 +13,13 @@ const go = ['backend', 'TestOldGeneration'];
 const view = ['src/page.test.ts', 'drops stale results'];
 
 describe('architectural protections', () => {
+  it('runs the installed tool only from an absolute tool directory', () => {
+    const { dir, name } = path.parse(process.execPath);
+    const relative = path.relative(process.cwd(), dir) || '.';
+    expect(() => resolveTool(name, relative)).toThrow(/not found/);
+    expect(resolveTool(name, [relative, dir].join(path.delimiter))).toBe(process.execPath);
+  });
+
   it('flags changes to rules and registered proofs for review even when their IDs survive', () => {
     const files = [
       'frontend/biome.jsonc',
@@ -32,8 +41,23 @@ describe('architectural protections', () => {
     expect(() => checkInventory({ isolation: go }, base)).toThrow(/replacement/);
     expect(() => checkInventory({ isolation: go, replacement: go }, base)).toThrow(/same test/);
     expect(() =>
+      checkInventory({ ...base, second: ['src/../src/page.test.ts', view[1]] }, base)
+    ).toThrow(/second/);
+    expect(() =>
       checkInventory({ ...base, replacement: ['src/new.test.ts', 'new proof'] }, base)
     ).not.toThrow();
+  });
+
+  it('requires the compiler to check the registered TypeScript files', () => {
+    const cases = { panel: view, lint: ['scripts/check-boundaries.test.mjs', 'checks a bypass'] };
+    const options = { strict: true };
+    const files = ['./src/page.test.ts'];
+    const check = (compilerOptions, roots) =>
+      checkTypeCoverage(cases, { compilerOptions, files: roots });
+    expect(() => check(options, files)).not.toThrow();
+    expect(() => check(options, ['./src/another.test.ts'])).toThrow(/panel/);
+    expect(() => check({ ...options, noCheck: true }, files)).toThrow(/strict/);
+    expect(() => check({ ...options, strictNullChecks: false }, files)).toThrow(/strict/);
   });
 
   it('rejects an empty inventory even on the first run', () => {
@@ -63,5 +87,7 @@ describe('architectural protections', () => {
     expect(() => check(result)).not.toThrow();
     expect(() => check({ ...result, title: 'unrelated' })).toThrow(/replacement/);
     expect(() => check({ ...result, status: 'pending' })).toThrow(/replacement/);
+    expect(() => check({ ...result, expectedFailure: true })).toThrow(/replacement/);
+    expect(() => check(result, result)).toThrow(/replacement/);
   });
 });

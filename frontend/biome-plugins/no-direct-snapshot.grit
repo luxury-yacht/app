@@ -2,14 +2,21 @@ engine biome(1.0)
 language js(typescript, jsx)
 
 or {
-  `fetchSnapshot($...)`,
-  `$receiver.fetchSnapshot($...)`,
-  `import { $imports } from $module` where {
-    $imports <: contains $name where { $name <: r"^fetchSnapshot$" }
-  }
-} as $call where {
+  identifier() as $method,
+  member_expression(property=$method),
+  subscript_expression(index=$method),
+  or {
+    `const $method = $source`,
+    `let $method = $source`
+  } where { $method <: r"(?s)^\{.*" },
+  `import { $method } from $module`,
+  `export { $method } from $module`
+} as $reference where {
+  $method <: contains $name where {
+    $name <: r"^['\"]?(?:fetchSnapshot)['\"]?$"
+  },
   register_diagnostic(
-    span = $call,
+    span = $reference,
     message = "Use requestRefreshDomainState from dataAccess so snapshot reads share a lease.",
     severity = "error"
   )

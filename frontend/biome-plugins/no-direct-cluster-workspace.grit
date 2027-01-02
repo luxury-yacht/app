@@ -3,29 +3,67 @@ language js(typescript, jsx)
 
 // The renderer has one workspace store. The event bus republishes changes
 // after updating that store, so subscribing to eventBus.on remains valid.
+pattern workspaceEvent() {
+  r"^['\"]cluster:(?:lifecycle|auth:(?:failed|recovering|recovered|progress)|health:(?:healthy|degraded)|(?:scope|pause|permissions):changed)['\"]$"
+}
+
+pattern nativeSubscription() {
+  or {
+    r"^(?:onEvent|onBroadcastEvent)$",
+    member_expression(property=$name) where {
+      $name <: r"^(?:onEvent|onBroadcastEvent|On|Once|OnMultiple)$"
+    }
+  }
+}
+
 or {
   or {
-    `$receiver.GetClusterWorkspaceStateForWindow($...)`,
-    `GetClusterWorkspaceStateForWindow($...)`,
-    `new ClusterWorkspaceStore($...)`,
-    `new $receiver.ClusterWorkspaceStore($...)`,
-    `import { $imports } from $module` where {
-      $imports <: contains $name where {
-        $name <: r"^(?:GetClusterWorkspaceStateForWindow|ClusterWorkspaceStore)$"
-      }
-    }
-  } as $call where {
+    identifier() as $method,
+    member_expression(property=$method),
+    subscript_expression(index=$method),
+    or {
+      `const $method = $source`,
+      `let $method = $source`
+    } where { $method <: r"(?s)^\{.*" },
+    `import { $method } from $module`,
+    `export { $method } from $module` where { $module <: r".*/(?:backend-api|clusterWorkspaceStore)(?:/index)?(?:\.[jt]s)?['\"]$" }
+  } as $reference where {
+    $method <: contains $name where {
+      $name <: r"^['\"]?(?:GetClusterWorkspaceStateForWindow|ClusterWorkspaceStore)['\"]?$"
+    },
     register_diagnostic(
-      span = $call,
+      span = $reference,
       message = "Read the current window's workspace through clusterWorkspaceStore or useClusterWorkspace. Do not create a second store.",
       severity = "error"
     )
   },
   or {
-    `onEvent($event, $...)`,
-    `$receiver.onEvent($event, $...)`
+    `$subscribe($event, $...)`,
+    `$subscribe<$type>($event, $...)`,
+    `$subscribe?.($event, $...)`
   } as $call where {
-    $event <: r"^['\"]cluster:(?:lifecycle|auth:(?:failed|recovering|recovered|progress)|health:(?:healthy|degraded)|(?:scope|pause|permissions):changed)['\"]$",
+    or {
+      $event <: workspaceEvent(),
+      and {
+        $subscribe <: nativeSubscription(),
+        $event <: r"^\w+$",
+        $program <: contains `const $event = $topic` where { $topic <: workspaceEvent() }
+      }
+    },
+    or {
+      $subscribe <: nativeSubscription(),
+      $program <: contains `const $subscribe = $subscription` where {
+        $subscription <: nativeSubscription()
+      },
+      $program <: contains or {
+        `const { onEvent: $subscribe } = $runtime`,
+        `const { onBroadcastEvent: $subscribe } = $runtime`
+      },
+      $program <: contains `import { $imports } from $module` where {
+        $module <: r".*/desktop-runtime(?:/index)?(?:\.[jt]s)?['\"]$",
+        $imports <: contains or { `onEvent as $subscribe`, `onBroadcastEvent as $subscribe` }
+      }
+    },
     register_diagnostic(
       span = $call,
       message = "Subscribe to cluster workspace state through clusterWorkspaceStore.",

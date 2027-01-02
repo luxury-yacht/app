@@ -1,11 +1,19 @@
 {
   "headless-engine": ["cmd/engine-check", "TestHeadlessEngineBuildExcludesWails"],
   "owner-dependencies": ["backend", "TestBackendOwnersReferenceOtherOwnersOnlyThroughInterfaces"],
+  "composition-root": ["backend", "TestBackendOwnersDoNotRetainTheCompositionRoot"],
+  "owner-placement": ["backend", "TestProductionFilesBelongToOneStateOwner"],
+  "owner-containers": ["backend", "TestOwnerDependenciesRejectConcreteServicesBehindContainers"],
   "desktop-delegation": ["backend", "TestDesktopServiceCommandsDelegateToTheirDeclaredOwners"],
+  "desktop-writes": ["backend", "TestDesktopCommandCannotHideAnotherOwnersWriteBeforeReturning"],
   "session-and-workspace-writes": ["backend", "TestSessionAndWorkspaceOwnership"],
   "cluster-isolation": ["backend", "TestIsolation_AuthFailureDoesNotAffectOtherClusters"],
   "retired-login": ["backend", "TestDelayedAuthFailureCannotTearDownReopenedCluster"],
   "single-feed": ["backend", "TestProductionCodeHasOneFeedTechnology"],
+  "independent-watches": [
+    "backend",
+    "TestSingleFeedRejectsIndependentWatchesWithoutBlockingCacheReads"
+  ],
   "refresh-contract": ["backend", "TestRefreshTypeScriptContractGeneratedInSync"],
   "refresh-policy": ["backend", "TestRefreshGoDomainPolicyGeneratedInSync"],
   "resource-kinds": ["backend", "TestGeneratedKindFacetsAreCurrent"],
@@ -14,6 +22,7 @@
   "preferences": ["backend", "TestGeneratedAppPreferencesContractIsCurrent"],
   "best-practices": ["backend", "TestGeneratedBestPracticeChecksAreCurrent"],
   "required-checks": ["cmd/project", "TestArchitectureChecksCannotDisappearFromBothGates"],
+  "pr-checkout": ["cmd/project", "TestArchitectureCIRequiresTheProposedChangesForEveryPR"],
   "table-queries": ["backend/refresh/system", "TestRegisteredTypedTablesUseSharedQuery"],
   "shared-work": ["backend/refresh/livequery", "TestNewViewerSharesTheRebuildAlreadyInProgress"],
   "independent-windows": [
@@ -56,6 +65,10 @@
     "scripts/check-biome-boundaries.test.mjs",
     "rejects feature bypass QueryPermissions([]);"
   ],
+  "permission-broker": [
+    "scripts/check-biome-boundaries.test.mjs",
+    "rejects feature bypass readQueryPermissions<PermissionReply>(payload);"
+  ],
   "feature-resources": [
     "scripts/check-biome-boundaries.test.mjs",
     "rejects feature bypass GetPodContainers(target);"
@@ -75,6 +88,14 @@
   "object-identity": [
     "src/shared/utils/objectIdentity.test.ts",
     "requires cluster and GVK at read, action and panel boundaries"
+  ],
+  "object-read-identity": [
+    "src/core/data-access/readers.test.ts",
+    "reads pod containers for the complete pod identity"
+  ],
+  "checked-types": [
+    "scripts/check-architecture.test.mjs",
+    "requires the compiler to check the registered TypeScript files"
   ],
   "guard-integrity": [
     "scripts/check-architecture.test.mjs",

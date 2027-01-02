@@ -1,18 +1,67 @@
 engine biome(1.0)
 language js(typescript, jsx)
 
-// UI clocks and animation timers are valid. Reject a periodic data read
-// whether the timer is given the refresh function or wraps it in a callback.
+// A feature can rename an imported broker operation or pass a scoped read
+// through its own callback. UI clocks and animation timers are valid.
+pattern readsData() {
+  or {
+    contains or {
+      identifier() as $read,
+      member_expression(property=$read)
+    } where {
+      or {
+        $read <: r"^(?:(?:refresh|refetch|fetch|poll|load)(?:[A-Z].*)?|request(?:Refresh(?:Domain(?:State)?)?|Data|AppState|ContextRefresh)|query(?:(?:Cluster|Namespaces?)?Permissions|PermissionChecks))$",
+        $program <: contains `import { $imports } from $module` where {
+          $module <: r".*/(?:data-access|app-state-access)(?:/(?:index|readers|dataAccess|appStateAccess))?(?:\.[jt]s)?['\"]$",
+          $imports <: contains $read
+        }
+      }
+    },
+    `() => $reader($target, $...)` where { $reader <: r"^read[A-Z].*" }
+  }
+}
+
+pattern pollsData() {
+  or {
+    readsData(),
+    r"^\w+$" as $name where {
+      $program <: contains or {
+        `const $name = $body`,
+        `function $name($...) { $body }`,
+        `async function $name($...) { $body }`
+      },
+      $body <: readsData()
+    }
+  }
+}
+
 or {
-  `setInterval($callback, $...)`,
-  `$receiver.setInterval($callback, $...)`
-} as $timer where {
-  $callback <: contains or {
-    identifier() as $read,
-    member_expression(property=$read)
+  or {
+    `setInterval($callback, $...)`,
+    `$receiver.setInterval($callback, $...)`
+  } where { $callback <: pollsData() },
+  or {
+    `const { setInterval: $alias } = $clock`,
+    `const $alias = $clock.setInterval`,
+    `const $alias = setInterval`
   } where {
-    $read <: r"^(?:(?:refresh|refetch|fetch|poll)(?:[A-Z].*)?|request(?:RefreshDomain(?:State)?|Data|ContextRefresh))$"
+    $program <: contains `$alias($callback, $...)`,
+    $callback <: pollsData()
   },
+  // A timeout is a poll only if the callback reschedules itself. Leave
+  // ordinary debounced searches and other one-off reads alone.
+  or {
+    `setTimeout($next, $...)`,
+    `$receiver.setTimeout($next, $...)`
+  } as $timeout where {
+    $timeout <: within or {
+      `const $next = $body`,
+      `function $next($...) { $body }`,
+      `async function $next($...) { $body }`
+    },
+    $body <: readsData()
+  }
+} as $timer where {
   register_diagnostic(
     span = $timer,
     message = "Use useRefreshDomainHandle or a dataAccess lease. The cluster schedules periodic reads.",

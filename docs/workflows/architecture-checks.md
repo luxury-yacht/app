@@ -11,7 +11,8 @@ mise exec -- wails3 task qc:architecture
 
 For a local comparison with the PR base, run
 `ARCHITECTURE_BASE=$(git merge-base origin/main HEAD) mise exec -- wails3 task qc:architecture`.
-The default local run also works on a source checkout without a base ref.
+The default local run compares the working copy with `HEAD`. A source archive
+without Git history can still run the checks, but has no previous inventory.
 
 ## What a passing result means
 
@@ -22,14 +23,16 @@ guarantee a stable ID and a real regression test. Go entries name a package
 and test. Frontend entries name a path relative to `frontend/` and a Vitest
 case. The [runner](../../frontend/scripts/check-architecture.mjs) checks
 individual results because a successful test process can run zero matching
-cases. A missing test, skipped case or reused proof fails the gate.
+cases. Each ID needs a distinct passing case at a canonical path. Skips and
+expected failures do not count. The runner checks the compiler's effective
+configuration too, so a test removed from typechecking cannot silently pass.
 
 | When changing | Prove | Where to look |
 | --- | --- | --- |
 | Engine and desktop | The headless dependency graph stays independent. Commands delegate to the declared owner. | [Headless build](../../cmd/engine-check/main_test.go), [command ownership](../../backend/desktop_service_ownership_contract_test.go) |
 | Shared contracts | Generated kind, action, detail, refresh, preference and best practice contracts match their sources. | [Generators](../../backend/generate.go), [shared contracts](../architecture/shared-contracts.md) |
 | Sessions and windows | Only the owner mutates the directory. An old login cannot change a reopened cluster. A replaced window cannot save a stale edit. | [Directory access](../../backend/directory_ownership_contract_test.go), [sessions](../../backend/cluster_sessions_test.go), [workspace](../../internal/panelwindow/workspace_views_test.go) |
-| Ingest and tables | One feed supplies the rows. Each registered typed table serves the shared page format and responds correctly to an invalid cursor. | [Feed](../../backend/feed_contract_test.go), [table queries](../../backend/refresh/system/typed_query_contract_test.go) |
+| Ingest and tables | One feed supplies the rows. Each registered typed table serves a bounded first page, advances with a valid cursor and handles an invalid cursor on the watch path. New tables need enough fixture data for two pages. | [Feed](../../backend/feed_contract_test.go), [table queries](../../backend/refresh/system/typed_query_contract_test.go) |
 | Shared reads and delivery | A second reader can share work, a departing reader cannot cancel its peer and a slow window keeps only the newest unsent page per watch. | [Queries](../../backend/refresh/livequery/engine_test.go), [delivery](../../backend/refresh/streammux/handler_test.go) |
 | Pause, visibility and permissions | Passive work stops, deliberate reads remain possible and a permission change hides the old page until rechecked. | [Demand](../../frontend/src/core/refresh/orchestrator.demand.test.ts), [access](../../frontend/src/modules/resource-grid/useTypedResourceQuery.test.tsx) |
 | Reopen and navigation | A late frame cannot replace the new window's route or data. | [Real engine](../../backend/headless_scenario_test.go) and [renderer](../../frontend/src/core/refresh/headlessScenario.test.ts) with simulated transport |

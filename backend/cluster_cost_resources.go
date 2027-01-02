@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 
+	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/common"
 	podres "github.com/luxury-yacht/app/backend/resources/pods"
 	appsv1 "k8s.io/api/apps/v1"
@@ -14,6 +15,19 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/pager"
 )
+
+func (g *ResourceGateway) nodeForPricing(ctx context.Context, ref resourcemodel.ResourceRef) (*corev1.Node, error) {
+	deps, _, err := g.resolveClusterDependencies(ref.ClusterID)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireResourcePermission(ctx, deps, resourcePermissionCheck{
+		Version: ref.Version, Kind: ref.Kind, Name: ref.Name, Verb: "get",
+	}); err != nil {
+		return nil, err
+	}
+	return deps.KubernetesClient.CoreV1().Nodes().Get(ctx, ref.Name, metav1.GetOptions{})
+}
 
 // readClusterCostNodes lists the selected cluster's nodes for an on-demand
 // report. The cost service checks namespace scope before this read.

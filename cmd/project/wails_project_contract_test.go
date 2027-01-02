@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -785,44 +786,147 @@ func TestDarwinGoChecksUseProductionDeploymentTarget(t *testing.T) {
 
 // Comparing the two lists alone would miss a guard removed from both at once.
 func TestArchitectureChecksCannotDisappearFromBothGates(t *testing.T) {
-	taskfile := repositoryPath("Taskfile.yml")
-	release := taskCommands(t, taskfile, "qc:prerelease")
-	for _, name := range []string{"qc:architecture", "test:frontend", "test:race"} {
-		require.Contains(t, release, "task: "+name, "keep %s in the prerelease gate", name)
+	// Keep YAML task references distinct from shell strings. Wails runs cmd
+	// in preference to task when a mapping accidentally contains both.
+	var taskfile struct {
+		Tasks map[string]struct {
+			Cmds        []any
+			IgnoreError bool `yaml:"ignore_error"`
+			Platforms   []string
+			Status      []string
+			Sources     []any
+		}
 	}
-	architecture := taskCommands(t, taskfile, "qc:architecture")
-	require.Contains(t, architecture, "task: qc:lint", "check the actual source as well as the adversarial fixtures")
-	require.Contains(t, architecture, "task: qc:typecheck", "Vitest alone does not enforce type contracts")
-	require.Contains(t, architecture, "{{.DARWIN_CGO_ENV}}node frontend/scripts/check-architecture.mjs go test -json -count=1",
-		"the project supplies the Go toolchain and fresh per-test evidence")
-	frontend := readWorkflow(t, "checks.yml").Jobs["frontend"]
-	require.Empty(t, frontend.ContinueOnError)
-	require.True(t, slices.ContainsFunc(frontend.Steps, func(step releaseWorkflowStep) bool {
-		return step.Run == "wails3 task qc:architecture" && step.If == "" && step.ContinueOnError == "" &&
-			step.Env["ARCHITECTURE_BASE"] == "${{ github.event.pull_request.base.sha }}"
-	}), "architecture checks must run on every PR against its base and fail the job on regressions")
+	require.NoError(t, yaml.Unmarshal(readTestFileBytes(t, repositoryPath("Taskfile.yml")), &taskfile))
+	commands := func(name string) []any {
+		t.Helper()
+		task := taskfile.Tasks[name]
+		require.False(t, task.IgnoreError, "%s must propagate failures", name)
+		require.Empty(t, task.Platforms, "%s must run on every platform", name)
+		require.Empty(t, task.Status, "%s must run unconditionally", name)
+		require.Empty(t, task.Sources, "%s must run on the current checkout", name)
+		return task.Cmds
+	}
+	release := commands("qc:prerelease")
+	ci := requiredCheckCommands(t, readWorkflow(t, "checks.yml"))
+	for _, name := range []string{"qc:architecture", "test:frontend", "test:race"} {
+		require.Contains(t, release, map[string]any{"task": name}, "keep %s in the prerelease gate", name)
+		require.Contains(t, ci, "wails3 task "+name)
+	}
+	require.Contains(t, commands("test:race"), "{{.DARWIN_CGO_ENV}}go test ./... -race")
+	require.Equal(t, []any{
+		map[string]any{"task": "qc:lint"},
+		map[string]any{"task": "qc:typecheck"},
+		"{{.DARWIN_CGO_ENV}}node frontend/scripts/check-architecture.mjs go test -json -count=1",
+	}, commands("qc:architecture"))
+
+	// Fixture tests alone cannot detect a nested command that stops checking
+	// the actual tree, such as running tsc with --noCheck.
+	var pkg struct{ Scripts map[string]string }
+	require.NoError(t, json.Unmarshal(readTestFileBytes(t, repositoryPath("frontend", "package.json")), &pkg))
+	for task, script := range map[string]string{"qc:lint": "check", "qc:typecheck": "typecheck", "test:frontend": "test"} {
+		require.Contains(t, commands(task), "npm --prefix frontend run "+script, task)
+	}
+	for script, command := range map[string]string{
+		"check":                            "biome check . && npm run check:error-reporting-boundaries && npm run check:biome-suppressions",
+		"check:error-reporting-boundaries": "node scripts/check-error-reporting-boundaries.mjs",
+		"check:biome-suppressions":         "node scripts/check-biome-suppressions.mjs",
+		"typecheck":                        "tsc --noEmit",
+		"test":                             "vitest run",
+	} {
+		require.Equal(t, command, pkg.Scripts[script], "npm run %s", script)
+	}
+}
+
+// A custom shell can parse a script without executing it.
+func checkShell(shell string) bool {
+	return shell == "" || shell == "bash" || shell == "sh"
+}
+
+func (step releaseWorkflowStep) mandatory() bool {
+	return step.If == "" && step.ContinueOnError == "" && checkShell(step.Shell)
+}
+
+// The default merge checkout needs its first parent for the inventory diff.
+func comparesPRBase(job string, checkout, step releaseWorkflowStep) bool {
+	depth, err := strconv.Atoi(checkout.With["fetch-depth"])
+	return job == "frontend" && step.Run == "wails3 task qc:architecture" &&
+		step.Env["ARCHITECTURE_BASE"] == "${{ github.event.pull_request.base.sha }}" &&
+		err == nil && (depth == 0 || depth >= 2)
+}
+
+func (job releaseWorkflowJob) checkedCommands(name string) []string {
+	var runs []string
+	var checkout releaseWorkflowStep
+	for _, step := range job.Steps {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			checkout = step
+		}
+		// A checkout of main itself silently runs only the old checks.
+		if checkout.Uses == "" || !checkout.mandatory() || checkout.With["ref"] != "" || checkout.With["repository"] != "" {
+			continue
+		}
+		if step.Run == "" || !step.mandatory() {
+			continue
+		}
+		command := strings.TrimPrefix(step.Run, "dbus-run-session -- ")
+		if command == "wails3 task qc:architecture" && !comparesPRBase(name, checkout, step) {
+			continue
+		}
+		runs = append(runs, command)
+	}
+	return runs
+}
+
+func requiredCheckCommands(t *testing.T, workflow releaseWorkflowDefinition) []string {
+	t.Helper()
+	require.Equal(t, map[string]any{"branches": []any{"main"}}, workflow.On.Events["push"])
+	require.True(t, checkShell(workflow.Defaults["run"]["shell"]))
+	event, enabled := workflow.On.Events["pull_request"]
+	filters, _ := event.(map[string]any)
+	if !enabled || len(filters) > 0 {
+		return nil
+	}
+	var runs []string
+	for name, job := range workflow.Jobs {
+		require.Empty(t, job.If)
+		if job.ContinueOnError == "" && checkShell(job.Defaults["run"]["shell"]) {
+			runs = append(runs, job.checkedCommands(name)...)
+		}
+	}
+	return runs
+}
+
+func TestArchitectureCIRequiresTheProposedChangesForEveryPR(t *testing.T) {
+	workflow := readWorkflow(t, "checks.yml")
+	frontend := workflow.Jobs["frontend"]
+	checkout := slices.IndexFunc(frontend.Steps, func(step releaseWorkflowStep) bool {
+		return strings.HasPrefix(step.Uses, "actions/checkout@")
+	})
+	require.GreaterOrEqual(t, checkout, 0)
+	options := frontend.Steps[checkout].With
+	require.NotNil(t, options)
+	const gate = "wails3 task qc:architecture"
+	options["fetch-depth"] = "0"
+	require.Contains(t, requiredCheckCommands(t, workflow), gate, "a full checkout also has the base")
+	options["ref"] = "main"
+	require.NotContains(t, requiredCheckCommands(t, workflow), gate, "checking main ignores the proposed changes")
+	delete(options, "ref")
+	workflow.On.Events["pull_request"] = map[string]any{"paths": []any{"frontend/**"}}
+	require.NotContains(t, requiredCheckCommands(t, workflow), gate, "a backend-only PR must run the gate")
 }
 
 // A check that runs only locally or on a tag push lets a broken change merge and
 // stop the release after its tag exists.
 func TestPullRequestsRunEveryPrereleaseCheck(t *testing.T) {
 	workflow := readWorkflow(t, "checks.yml")
-	require.Contains(t, workflow.On.Events, "pull_request")
-	require.Contains(t, workflow.On.Events, "push")
-
-	var runs strings.Builder
-	for _, job := range workflow.Jobs {
-		require.Empty(t, job.If)
-		for _, step := range job.Steps {
-			runs.WriteString(step.Run + "\n")
-		}
-	}
+	runs := requiredCheckCommands(t, workflow)
 	for _, command := range taskCommands(t, repositoryPath("Taskfile.yml"), "qc:prerelease") {
 		check := strings.TrimPrefix(command, "task: ")
 		if check == "qc:lint-fix" {
 			continue // It rewrites files before qc:lint, which reports what it would change.
 		}
-		require.Regexp(t, `(?m)wails3 task `+regexp.QuoteMeta(check)+`$`, runs.String())
+		require.Contains(t, runs, "wails3 task "+check)
 	}
 
 	// Windows code compiles elsewhere but only runs on Windows.
@@ -1084,7 +1188,8 @@ var releaseBuildJobs = []struct{ job, goos, input string }{
 }
 
 type releaseWorkflowDefinition struct {
-	On struct {
+	Defaults map[string]map[string]string `yaml:"defaults"`
+	On       struct {
 		Events           map[string]any `yaml:",inline"`
 		WorkflowDispatch struct {
 			Inputs map[string]struct {
@@ -1097,11 +1202,12 @@ type releaseWorkflowDefinition struct {
 }
 
 type releaseWorkflowJob struct {
-	ContinueOnError string            `yaml:"continue-on-error"`
-	Needs           []string          `yaml:"needs"`
-	If              string            `yaml:"if"`
-	RunsOn          string            `yaml:"runs-on"`
-	Permissions     map[string]string `yaml:"permissions"`
+	Defaults        map[string]map[string]string `yaml:"defaults"`
+	ContinueOnError string                       `yaml:"continue-on-error"`
+	Needs           []string                     `yaml:"needs"`
+	If              string                       `yaml:"if"`
+	RunsOn          string                       `yaml:"runs-on"`
+	Permissions     map[string]string            `yaml:"permissions"`
 	Strategy        struct {
 		Matrix struct {
 			Include []map[string]string `yaml:"include"`
@@ -1111,6 +1217,8 @@ type releaseWorkflowJob struct {
 }
 
 type releaseWorkflowStep struct {
+	Shell           string            `yaml:"shell"`
+	Uses            string            `yaml:"uses"`
 	If              string            `yaml:"if"`
 	ContinueOnError string            `yaml:"continue-on-error"`
 	Name            string            `yaml:"name"`
