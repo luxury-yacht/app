@@ -659,6 +659,39 @@ describe('useTypedResourceQuery', () => {
     }
   );
 
+  it('realigns the current page when a leading row was inserted during a denial', async () => {
+    await start();
+    let total = 6;
+    answerPage = ({ params }) => middlePage(params, total);
+    await view.show(<QueryProbe pageLimit={2} />);
+    await run(() => current().loadMore());
+    expect(rowNames()).toEqual(['c', 'd']);
+
+    app.snapshots.respond(({ domain }) =>
+      domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
+    );
+    await replacePage();
+    takeReadFailures();
+    expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
+    expect(current().payload).toBeNull();
+    expect(rowNames()).toEqual([]);
+    expect(current().totalCount).toBe(0);
+    expect(current().hasPrevious).toBe(false);
+    expect(current().continueToken).toBeNull();
+
+    total++;
+    app.snapshots.respond(null);
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(current().pageIndex).toBe(2);
+    expect(current().totalCount).toBe(7);
+    expect(rowNames()).toEqual(['b', 'c']);
+    await run(() => current().loadPrevious());
+    expect(rowNames()).toEqual(['0', 'a']);
+  });
+
   it.each(['permission change', 'focus'])(
     'a fresh %s can recover a denial without an empty-table frame',
     async (trigger) => {

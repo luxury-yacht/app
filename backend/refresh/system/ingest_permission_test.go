@@ -141,9 +141,9 @@ func TestCustomResourceAdmissionIsNotHeldForRevalidation(t *testing.T) {
 	}
 }
 
-// ResourceQuotas have no partition-aware consumer. Admitting their reflectors
-// must not add reviews beyond the table's LIST policy.
-func TestScopedReflectorAdmissionDoesNotAddRevalidationReviews(t *testing.T) {
+// The quotas table serves retained data per namespace. Revalidation must
+// share its LIST checks with the reflectors and skip WATCH on denied lists.
+func TestScopedReflectorRevalidationSharesListAndChecksAdmittedWatch(t *testing.T) {
 	namespaces := []string{"dev", "prod"}
 	onlyDev := func(_ context.Context, _, _, _, namespace string) (bool, error) { return namespace == "dev", nil }
 	checker := permissions.NewCheckerWithReview("test", time.Minute, onlyDev)
@@ -170,8 +170,8 @@ func TestScopedReflectorAdmissionDoesNotAddRevalidationReviews(t *testing.T) {
 	if unchanged.permissionsChanged(context.Background()) {
 		t.Fatal("the same access per namespace is not a change")
 	}
-	if got := reviews.Load(); got != int64(len(namespaces)) {
-		t.Fatalf("revalidation performed %d reviews, want the domain's %d namespace LIST reviews", got, len(namespaces))
+	if got := reviews.Load(); got != int64(len(namespaces)+1) {
+		t.Fatalf("revalidation performed %d reviews, want one LIST per namespace and one WATCH in dev", got)
 	}
 }
 
@@ -187,6 +187,7 @@ func TestRevalidateEachAdmittedOrSkippedNamespace(t *testing.T) {
 	for _, source := range []struct{ group, resource string }{
 		{"", "services"},
 		{"", "configmaps"}, // Object maps read each namespace independently.
+		{"", "resourcequotas"},
 		{"rbac.authorization.k8s.io", "rolebindings"},
 		{"autoscaling", "horizontalpodautoscalers"},
 	} {

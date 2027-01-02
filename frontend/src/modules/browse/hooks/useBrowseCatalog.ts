@@ -440,15 +440,15 @@ export function useBrowseCatalog({
   // A denied page can be retried at its leased address. A change to
   // cluster access invalidates the address as well as the answer.
   const discardAnswer = useCallback(
-    (keepPosition: boolean) => {
+    (reason: 'restart' | 'denied') => {
       discardPage();
       itemsRef.current = [];
       hasLoadedOnceRef.current = false;
       lastFilterOptionsRef.current = null;
-      if (!keepPosition) {
+      if (reason === 'restart') {
         currentPageTokenRef.current = null;
       }
-      resetPage(keepPosition);
+      resetPage(reason);
     },
     [discardPage, resetPage]
   );
@@ -524,7 +524,7 @@ export function useBrowseCatalog({
     (failure: RefreshFailure) => {
       // Transient failures can keep stale rows. A denial revokes them.
       if (isPermissionDenied(failure)) {
-        discardAnswer(true);
+        discardAnswer('denied');
       }
       setQueryError(failure);
     },
@@ -590,7 +590,7 @@ export function useBrowseCatalog({
     userPageRequestInFlightRef.current = false;
     setIsRequestingMore(false);
     setQueryError(null);
-    discardAnswer(false);
+    discardAnswer('restart');
   });
 
   const followPage = useCallback((seq: number, followUp?: PageFollowUp) => {

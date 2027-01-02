@@ -56,6 +56,11 @@ func uniqueFacetValues(values []string) []string {
 	return unique
 }
 
+// RowFacets provides read-only access to a row's cached single-value facets.
+type RowFacets struct{ values map[string]string }
+
+func (f RowFacets) Value(name string) string { return f.values[name] }
+
 // Query is one page request against a kind's store.
 type Query struct {
 	ClusterID string
@@ -69,6 +74,13 @@ type Query struct {
 	Cursor    string              // opaque continueToken from a previous Page
 	// IncludeMetadata lets Search also match the row's MetadataText.
 	IncludeMetadata bool
+	// Visible restricts the search space before user filters and anchor
+	// lookup. It runs under the store lock and must only use local data.
+	Visible func(RowFacets) bool
+}
+
+func (q Query) visible(values matchValues) bool {
+	return q.Visible == nil || q.Visible(RowFacets{values.facets})
 }
 
 // Page is one page of results plus the (unfiltered) facet counts, the total number
@@ -564,10 +576,19 @@ func (s *Store[R]) metadataMatches(text, searchLower string, includeMetadata boo
 // stored match cache. This is the cheap O(N)-no-reconstruction count a direct serve
 // uses for facets + UnfilteredTotal.
 func (s *Store[R]) Scope(base map[string][]string, search string, includeMetadata bool) (map[string]map[string]int, int) {
+	return s.QueryScope(Query{Filters: base, Search: search, IncludeMetadata: includeMetadata})
+}
+
+// QueryScope computes the facet counts and total across every matching
+// row, including any visibility restriction applied to the page.
+func (s *Store[R]) QueryScope(q Query) (map[string]map[string]int, int) {
+	if q.MatchNone {
+		return nil, 0
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	matches := s.matcherFor(Query{Filters: base, Search: search, IncludeMetadata: includeMetadata})
+	matches := s.matcherFor(q)
 	counts := make(map[string]map[string]int, len(s.facets))
 	for name := range s.facets {
 		counts[name] = make(map[string]int)
@@ -790,7 +811,7 @@ func (s *Store[R]) matcherFor(q Query) queryMatcher {
 	filters := s.normalizeFacetFilters(q.Filters)
 	search := s.prepareSearch(q.Search)
 	byRow := func(rowID uint32, values matchValues) bool {
-		return !q.MatchNone && s.filtersMatch(values, filters) &&
+		return !q.MatchNone && q.visible(values) && s.filtersMatch(values, filters) &&
 			s.searchAllMatch(rowID, values, search, q.IncludeMetadata)
 	}
 	return queryMatcher{
@@ -811,7 +832,7 @@ func (s *Store[R]) pageMetadata(q Query, matches queryMatcher) (map[string]map[s
 	total := s.rows.len()
 	if q.MatchNone {
 		total, order, source = 0, 0, 0
-	} else if len(q.Filters) > 0 || q.Search != "" {
+	} else if q.Visible != nil || len(q.Filters) > 0 || q.Search != "" {
 		total, order, source = 0, 0, 0
 		for rowID, mv := range s.match {
 			if !matches.byRow(rowID, mv) {
@@ -894,7 +915,7 @@ func (s *Store[R]) QueryAround(q Query, anchorKey string) (Page[R], AnchorOutcom
 	// the same RLock as the walk (no found-then-vanished race within a serve),
 	// and an absent anchor skips the counted walk entirely.
 	outcome := AnchorOutcome{Rank: -1}
-	if rowID, present := s.rows.rowID(anchorKey); present {
+	if rowID, present := s.rows.rowID(anchorKey); present && q.visible(s.match[rowID]) {
 		if matches.byRow(rowID, s.match[rowID]) {
 			outcome.Found = true
 		} else {

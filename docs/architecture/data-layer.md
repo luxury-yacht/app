@@ -110,7 +110,9 @@ the main memory saving.
   one cluster generation and reject a replacement object with a different UID.
   The Pods tab and attached workload tables require their parent's UID
   before requesting a page. The UID constrains the selected owner hop and
-  separates retained pages across replacements. Free-form owner filters
+  separates retained pages across replacements. The Pod's owner link carries
+  the resolved controller UID. If a link lacks a UID, the panel waits for
+  details and surfaces any failure to establish identity. Free-form owner filters
   remain name-based, and Node scopes use the Pod's assigned node name.
   Before filtering Pods or joining them to Workloads, check the current
   ReplicaSet or Job grant in the Pod's namespace. Missing or unreadable

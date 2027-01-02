@@ -60,6 +60,22 @@ func TestObjectMapCatalogOnlyOwnerKeepsOwnerEdge(t *testing.T) {
 	require.Equal(t, "2026-01-02T03:04:05Z", rollout.CreationTimestamp)
 }
 
+// The reflector can see a replacement before the catalog publishes it. The
+// Pod's previous owner must not reappear through the catalog's UID index.
+func TestObjectMapDoesNotRestoreReplacedOwnerFromCatalog(t *testing.T) {
+	builder := newObjectMapTestBuilder(t, fake.NewSimpleClientset(
+		replicaSetFixture("default", "web-rs", "new-rs", "web", "deployment"),
+		podFixture("default", "web-pod", "pod", "old-rs", nil),
+	))
+	withObjectMapCatalog(t, builder,
+		objectMapCatalogRow("apps", "v1", "ReplicaSet", "replicasets", "default", "web-rs", "old-rs", ""),
+	)
+	ctx := WithClusterMeta(t.Context(), ClusterMeta{ClusterID: "cluster-a"})
+	snap, err := builder.Build(ctx, "default:/v1:Pod:web-pod")
+	require.NoError(t, err)
+	assertMissingNode(t, snap.Payload.(ObjectMapSnapshotPayload), "ReplicaSet", "web-rs")
+}
+
 // A reference target present only in the catalog (a ConfigMap a Pod's volume
 // names) keeps the Pod's link to it.
 func TestObjectMapCatalogOnlyCoreRefTargetKeepsEdge(t *testing.T) {

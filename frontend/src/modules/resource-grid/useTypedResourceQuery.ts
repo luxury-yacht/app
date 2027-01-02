@@ -396,16 +396,16 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   // A denial withdraws the answer but keeps the exact request leased for
   // Refresh Now. A changed access boundary also retires the request address.
   const discardAnswer = useCallback(
-    (keepPosition: boolean) => {
+    (reason: 'restart' | 'denied') => {
       sharedPageRef.current = null;
       discardPage();
-      resetPage(keepPosition);
+      resetPage(reason);
     },
     [discardPage, resetPage]
   );
 
   const { hasCurrentAccess } = useClusterAccessEpoch(clusterId, () => {
-    discardAnswer(false);
+    discardAnswer('restart');
     pendingNavigationRef.current = null;
     setAnchorIntent(null);
     setAnchorArmed(false);
@@ -418,7 +418,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   useEffect(() => {
     committedQueryIdentity.current = queryIdentity;
     setRequestToken(null);
-    resetPage(Boolean(anchorIntentRef.current));
+    resetPage(anchorIntentRef.current ? 'anchor' : 'restart');
     pendingNavigationRef.current = null;
     setStartRankIntent(null);
     if (anchorIntentRef.current) {
@@ -465,7 +465,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       setStartRankIntent(rank || null);
       if (rank === 0) {
         pendingNavigationRef.current = null;
-        resetPage(Boolean(anchorIntentRef.current));
+        resetPage(anchorIntentRef.current ? 'anchor' : 'restart');
         setAnchorArmed(Boolean(anchorIntentRef.current));
       }
     },
@@ -565,7 +565,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     const handleFailure = (failure: RefreshFailure) => {
       if (isPermissionDenied(failure)) {
         setIsRequestingMore(false);
-        discardAnswer(true);
+        discardAnswer('denied');
       } else {
         revertFailedNavigation();
       }
@@ -661,7 +661,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       setAnchorResult(null);
       setStartRankIntent(null);
       setRequestToken(null);
-      resetPage(true);
+      resetPage('anchor');
       pendingNavigationRef.current = null;
     },
     [resetPage]

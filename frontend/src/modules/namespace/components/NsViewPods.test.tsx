@@ -168,7 +168,7 @@ describe('NsViewPods', () => {
     expect(view.openPanels()).toEqual([inCluster(podIdentity('api-0'))]);
   });
 
-  it('opens a pod’s owner with the API group of its apiVersion', async () => {
+  it('opens a pod’s owner with its controller UID and API group', async () => {
     const owner: ObjectIdentity = {
       group: 'operators.example.io',
       version: 'v1beta2',
@@ -186,12 +186,16 @@ describe('NsViewPods', () => {
         ownerKind: 'Widget',
         ownerName: 'custom-owner',
         ownerApiVersion: 'operators.example.io/v1beta2',
+        ownerUid: 'widget-generation-2',
       }),
     ]);
 
     await activate(() => linkIn('api-0', 'custom-owner').click());
 
     expect(view.openPanels()).toEqual([inCluster(owner)]);
+    expect([...view.owners().objectPanels.openPanels.values()]).toMatchObject([
+      { uid: 'widget-generation-2' },
+    ]);
   });
 
   it('opens a scheduled pod’s node in the visible cluster; an unscheduled pod links no node', async () => {

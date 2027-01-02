@@ -163,7 +163,9 @@ rolled back.
   The workspace writer supplies the confirmed tab order, current selection
   and routes together with the page and sequence for that capture.
   A later edit in a window that already answered invalidates the capture.
-  Check the directory revision again after assembling all windows.
+  After assembling all windows, recheck the directory revision and every
+  participating renderer's page and readiness. A reload can replace a
+  renderer without changing the directory contents.
 - Restore loads the saved tab order, routes, table layouts and panels into
   the directory before creating the native windows. A Global window keeps its
   selected tab, but only its visible dock can put that cluster in the foreground.

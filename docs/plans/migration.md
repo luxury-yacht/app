@@ -920,3 +920,27 @@ dragging, OS focus and the file picker were outside these checks.
 Permanent tests control request timing with test API servers, window callbacks
 and renderer bindings. They also cover cancellation, lease release, duplicate
 denials, stale reports against an empty window and changes outside an export.
+
+## Regression checks from `e4dd6451`
+
+Two isolated Kind clusters each ran a Deployment called `same/twin`.
+Two native macOS Wails windows showed one replica on A and two on B.
+Two additional contexts on B exercised different permissions. The
+[table inventory](#table-inventory) still applies. Page size, selection,
+export scope and navigation controls are unchanged.
+
+| Workflow | Status | Native evidence |
+| --- | --- | --- |
+| Pods from an owner link | Passed | With Deployment GET denied, the original link left Pods loading. The corrected link displayed both authorized Pods. A restored link without a UID showed the denial, including after a manual read with auto-refresh off. Granting GET and refreshing loaded both Pods. |
+| Object map | Passed | An EndpointSlice with a stale Pod UID had one object and zero links. Changing only the target UID to the live Pod connected the graph with nine objects and fifteen links. |
+| Save during reload | Passed | A normal save succeeded. Reloading the first window during the second geometry read rejected the save and left the saved list unchanged. Retrying succeeded. |
+| Page recovery | Passed | A denied second page cleared the rows. After a leading insert, refreshing Config moved the first row from `row-0050` to `row-0049` and Previous ended at `row-0048`. Browse recovered from `row-0049` to `row-0048` after another insert. |
+| Per-namespace access | Passed | Removing ConfigMap access in one namespace and only Secret WATCH in another left five authorized rows and two notices after revalidation. The restricted Helm view showed one release and a notice. Its unrestricted peer still showed both releases. |
+
+MCP drove the native windows. A separate build paused geometry collection
+and injected a denied live page at the stream producer. The Kubernetes
+objects, role changes and subsequent reads were real. Permanent Go tests
+control renderer callbacks, API reviews and clock expiry, including reads
+from a retained store before replacement. Renderer tests supply detail and
+page responses through the app harness. These checks do not exercise physical
+dragging, OS focus or multi-display geometry.

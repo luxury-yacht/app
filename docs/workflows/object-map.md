@@ -11,6 +11,9 @@ relationships. The frontend owns visibility, layout, rendering, and interaction.
 - Relationships come from backend resource semantics or catalog-safe identity
   ([links](../architecture/shared-resource-model.md#links)), never from a kind or name
   guess. Partial, stale, external, or deleted identity stays display-only.
+  When an owner or target reference provides a UID, a same-name replacement
+  cannot inherit that link. Name-based targets without a UID still resolve
+  by their declared identity.
 - Fix a missing node, ref, or edge in the backend graph, never with a frontend label or a
   renderer patch.
 - Filters, collapse, layout, and age text never change backend identity or relationships.

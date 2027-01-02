@@ -53,6 +53,7 @@ import { buildObjectPanelPodsSelector } from './objectPanelPodsScope';
 interface PodsTabProps {
   isActive: boolean;
   detailUid?: string;
+  missingIdentity: React.ReactNode;
 }
 
 const COLUMN_SIZING: ColumnSizingMap = {
@@ -78,7 +79,7 @@ const workloadNameFromOwner = (pod: PodSnapshotEntry) => {
   }
 };
 
-export const PodsTab: React.FC<PodsTabProps> = ({ isActive, detailUid }) => {
+export const PodsTab: React.FC<PodsTabProps> = ({ isActive, detailUid, missingIdentity }) => {
   const { openWithObject, objectData } = useObjectPanel();
   const { available: navigationAvailable, navigateToView } = useNavigateToView();
   const objectLink = useObjectLink();
@@ -314,6 +315,11 @@ export const PodsTab: React.FC<PodsTabProps> = ({ isActive, detailUid }) => {
     [getPodIdentity, objectActions, objectData?.clusterId]
   );
 
+  // Before the first details read, the table boundary owns the paused state.
+  if (missingParent && missingIdentity) {
+    return missingIdentity;
+  }
+
   return (
     <div className="object-panel-pods">
       <div className="object-panel-pods__table">
@@ -330,7 +336,7 @@ export const PodsTab: React.FC<PodsTabProps> = ({ isActive, detailUid }) => {
           spinnerMessage="Loading pods..."
           updatingMessage="Updating pods..."
           hideHeader={!isActive}
-          emptyMessage={missingParent ? 'Waiting for workload identity' : 'No pods found'}
+          emptyMessage="No pods found"
         />
       </div>
       {objectActions.modals}

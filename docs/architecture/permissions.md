@@ -29,10 +29,14 @@ Scope matching: [namespace scope](namespace-scope.md#the-source-scope-rule). Fro
 handling of a denial:
 [fail-fast contract](namespace-scope.md#fail-fast-contract-for-denied-domains).
 
-- A single-resource domain is all or nothing. A multi-resource domain degrades to
-  partial data when that is useful, and its builder guards missing listers.
+- A domain with no readable primary source fails explicitly. A domain with
+  several kinds or namespaces can serve the readable subset.
   Tables keep readable kinds visible and show pending sources as loading.
   An observed partial page retries unanswered checks even without a data change.
+- Tables backed by reflectors apply current LIST and WATCH grants to each
+  source and namespace before resolving anchors, rows, totals and facets.
+  This also applies to retained rows during a rebuild. A Helm release
+  inherits access from its storage Secret in that Secret's namespace.
 - An `Optional` source never denies the domain or delays its initial read.
   Its grant and partition readiness still reach the builder and partition the
   cache. A builder must declare each source it checks in its policy.

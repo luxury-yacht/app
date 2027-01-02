@@ -401,9 +401,9 @@ type PodSummary struct {
 	PortForwardAvailable bool                                 `json:"portForwardAvailable"`
 	OwnerAPIVersion      string                               `json:"ownerApiVersion,omitempty"`
 	// DirectOwner* comes from the Pod. Owner* may instead resolve to the
-	// ReplicaSet's Deployment or the Job's CronJob. Keep both UIDs in the
-	// backend store so either controller can scope a concrete Pods query.
-	OwnerUID              string `json:"-"`
+	// ReplicaSet's Deployment or the Job's CronJob. The owner link needs
+	// that same UID even when the user cannot GET the controller.
+	OwnerUID              string `json:"ownerUid,omitempty"`
 	DirectOwnerUID        string `json:"-"`
 	DirectOwnerKind       string `json:"directOwnerKind,omitempty"`
 	DirectOwnerName       string `json:"directOwnerName,omitempty"`

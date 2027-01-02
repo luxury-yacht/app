@@ -146,9 +146,15 @@ export function useCursorPageSession(hasPage: boolean) {
     []
   );
 
-  const resetPage = useCallback((keepPosition = false) => {
-    position.current = {};
-    const next = { ...initialPage, pageIndex: keepPosition ? currentPageRef.current.pageIndex : 1 };
+  const resetPage = useCallback((reason: 'restart' | 'anchor' | 'denied' = 'restart') => {
+    // Refresh Now retries the same denied cursor. Keep only the comparison
+    // inputs for that retry so a moved boundary can still trigger a seek.
+    const { total, orderRevision } = position.current;
+    position.current = reason === 'denied' ? { total, orderRevision } : {};
+    const next = {
+      ...initialPage,
+      pageIndex: reason === 'restart' ? 1 : currentPageRef.current.pageIndex,
+    };
     currentPageRef.current = next;
     setPage(next);
   }, []);

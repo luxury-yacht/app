@@ -196,7 +196,7 @@ func (f *helmReleaseFeed) currentRow(id helmReleaseID) (NamespaceHelmSummary, bo
 	if latest == nil || latest.Release == nil {
 		return NamespaceHelmSummary{}, false
 	}
-	return mapHelmRelease(latest.Release, "", f.meta)
+	return mapHelmRelease(latest.Release, id.namespace, f.meta)
 }
 
 // published rings the changes now, or adds them to the open relist batch.

@@ -176,6 +176,8 @@ func tableVisibility(ctx context.Context, domainName string, sources []typedTabl
 			seen[namespace] = allowed
 			return allowed
 		}
+		// The maintained index stores its kind facet in lower case.
+		perKind[normalizeTypedTableKind(source.Kind)] = perKind[source.Kind]
 	}
 	return func(kind, namespace string) bool {
 		canRead := perKind[kind]

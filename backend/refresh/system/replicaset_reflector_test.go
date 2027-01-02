@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"testing"
@@ -215,16 +216,25 @@ func TestRetainedPodPagesRecheckOwnershipAndRowsPerNamespace(t *testing.T) {
 		return result.Payload
 	}
 	t.Run("visible owner and its scopes", func(t *testing.T) {
-		owner := func(denied string) string {
+		owner := func(denied, wantUID string) string {
 			page := read(denied, "pods", "namespace:team-a").(snapshot.PodSnapshot)
 			require.Len(t, page.Rows, 1)
+			// The renderer opens the owner by this identity even when a
+			// separate GET is forbidden. Check the delivered row.
+			wire, err := json.Marshal(page.Rows[0])
+			require.NoError(t, err)
+			var link struct {
+				UID string `json:"ownerUid"`
+			}
+			require.NoError(t, json.Unmarshal(wire, &link))
+			require.Equal(t, wantUID, link.UID)
 			return page.Rows[0].OwnerKind
 		}
-		require.Equal(t, "Deployment", owner(""))
-		require.Equal(t, "ReplicaSet", owner("replicasets"))
+		require.Equal(t, "Deployment", owner("", "deployment-uid"))
+		require.Equal(t, "ReplicaSet", owner("replicasets", "rs-web-1"))
 		require.Empty(t, read("replicasets", "pods", workloadScope("Deployment", "web")).(snapshot.PodSnapshot).Rows)
 		require.Len(t, read("replicasets", "pods", workloadScope("ReplicaSet", "web-1")).(snapshot.PodSnapshot).Rows, 1)
-		require.Equal(t, "Deployment", owner(""))
+		require.Equal(t, "Deployment", owner("", "deployment-uid"))
 	})
 	t.Run("namespace rows and counts", func(t *testing.T) {
 		require.Len(t, read("", "pods", "namespace:all").(snapshot.PodSnapshot).Rows, 2)

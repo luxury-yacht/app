@@ -136,6 +136,9 @@ treats each published result as immutable.
   after the page. A change during the handoff to the new cursor cannot
   trigger another seek. A failed correction during navigation restores
   the previous page. Approximate totals never trigger a seek.
+- A denied page clears the rows and controls. A retry at the same address
+  compares the last exact total and order revision to repair a moved cursor.
+  A new access generation discards that address and comparison state.
 - Browse and custom resource queries send namespace filters only for explicit
   selections or pinned namespaces. In All Namespaces a change in the list of
   available namespaces updates the choices without changing the page address.

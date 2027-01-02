@@ -2055,6 +2055,7 @@ export interface PodSnapshotEntry {
   ownerName: string;
   portForwardAvailable: boolean;
   ownerApiVersion?: string;
+  ownerUid?: string;
   directOwnerKind?: string;
   directOwnerName?: string;
   directOwnerApiVersion?: string;

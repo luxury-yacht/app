@@ -93,14 +93,15 @@ func buildTypedTableSnapshot[T any](
 	}
 
 	sources, availableKinds := typedTableSources(ctx, spec.domain, available)
+	visible := tableVisibility(ctx, spec.domain, sources)
 	resolved := resolveMaintainedDirect(
 		maintained.store,
 		query,
-		maintainedQueryScope{availableKinds: availableKinds, namespace: rowsScope},
+		maintainedQueryScope{availableKinds: availableKinds, namespace: rowsScope, visible: visible},
 		spec.adapter,
 		spec.schema,
 		func() []T {
-			rows := maintained.rows(rowsScope, availableKinds)
+			rows := maintained.visibleRows(rowsScope, visible)
 			spec.sortRows(rows)
 			return rows
 		},

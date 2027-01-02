@@ -740,6 +740,40 @@ func TestObjectMapServiceReachesPodsThroughItsEndpointSlices(t *testing.T) {
 	}
 }
 
+// A replacement Service still selects its slices by label, but cannot inherit
+// ownership of one. An endpoint that names a deleted Pod has the same hazard.
+func TestObjectMapDoesNotRedirectStaleReferencesToReplacements(t *testing.T) {
+	slice := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "web-slice", Namespace: "default", UID: "slice",
+			Labels:          map[string]string{discoveryv1.LabelServiceName: "web"},
+			OwnerReferences: []metav1.OwnerReference{ownerRef("v1", "Service", "web", "old-service")},
+		},
+		Endpoints: []discoveryv1.Endpoint{
+			{TargetRef: &corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Name: "web-pod", UID: "old-pod"}},
+			{TargetRef: &corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Name: "by-name"}},
+		},
+	}
+	builder := newObjectMapTestBuilder(t, fake.NewSimpleClientset(
+		serviceFixture("default", "web", "new-service", nil),
+		podFixture("default", "web-pod", "new-pod", "", nil),
+		podFixture("default", "by-name", "other-pod", "", nil),
+		slice,
+	))
+	ctx := WithClusterMeta(t.Context(), ClusterMeta{ClusterID: "cluster-a"})
+	snap, err := builder.Build(ctx, "namespace:default")
+	require.NoError(t, err)
+	payload := snap.Payload.(ObjectMapSnapshotPayload)
+	assertEdge(t, payload, "Service", "web", "EndpointSlice", "web-slice", "endpoint")
+	assertEdge(t, payload, "EndpointSlice", "web-slice", "Pod", "by-name", "endpoint")
+	t.Run("owner", func(t *testing.T) {
+		assertMissingEdge(t, payload, "Service", "web", "EndpointSlice", "web-slice", "owner")
+	})
+	t.Run("target", func(t *testing.T) {
+		assertMissingEdge(t, payload, "EndpointSlice", "web-slice", "Pod", "web-pod", "endpoint")
+	})
+}
+
 func TestObjectMapReverseTraversesHubEdgesFromSeed(t *testing.T) {
 	client := fake.NewSimpleClientset(objectMapHubFixtureObjects()...)
 	builder := newObjectMapTestBuilder(t, client)

@@ -447,6 +447,15 @@ func (idx *objectMapIndex) recordByUID(uid string) *objectMapRecord {
 	if !ok {
 		return nil
 	}
+	// A queued catalog update can leave the previous UID visible after
+	// intake has already collected the replacement at its served version.
+	ref := summary.Ref
+	if id, collected := objectMapCollectedKinds[schema.GroupKind{Group: ref.Group, Kind: ref.Kind}]; collected {
+		current := idx.byIdent[objectMapIdentityKey(ref.Namespace, id.Group, id.Version, id.Kind, ref.Name)]
+		if current != nil && current.ref.UID != uid {
+			return nil
+		}
+	}
 	return idx.addCatalogRecord(summary)
 }
 
@@ -1001,42 +1010,31 @@ func (idx *objectMapIndex) recordEdges(record *objectMapRecord) []objectmapspec.
 }
 
 func (idx *objectMapIndex) resolveOwner(child *objectMapRecord, owner metav1.OwnerReference) *objectMapRecord {
-	if owner.UID != "" {
-		if record := idx.recordByUID(string(owner.UID)); record != nil {
-			return record
-		}
-	}
-	gv, err := schema.ParseGroupVersion(owner.APIVersion)
-	if err != nil {
-		return nil
-	}
-	return idx.recordByIdentity(child.ref.Namespace, gv.Group, gv.Version, owner.Kind, owner.Name)
+	return idx.resolveObjectReference(string(owner.UID), child.ref.Namespace, owner.APIVersion, owner.Kind, owner.Name)
 }
 
 func (idx *objectMapIndex) resolveCoreObjectRef(defaultNamespace string, ref *corev1.ObjectReference) *objectMapRecord {
 	if ref == nil {
 		return nil
 	}
-	if ref.UID != "" {
-		if record := idx.recordByUID(string(ref.UID)); record != nil {
-			return record
-		}
-	}
 	namespace := ref.Namespace
 	if namespace == "" {
 		namespace = defaultNamespace
 	}
-	group := ""
-	version := ref.APIVersion
-	if strings.Contains(ref.APIVersion, "/") {
-		gv, err := schema.ParseGroupVersion(ref.APIVersion)
-		if err != nil {
-			return nil
-		}
-		group = gv.Group
-		version = gv.Version
+	return idx.resolveObjectReference(string(ref.UID), namespace, ref.APIVersion, ref.Kind, ref.Name)
+}
+
+// An explicit UID pins the relationship to one instance, even after
+// a different object takes its name.
+func (idx *objectMapIndex) resolveObjectReference(uid, namespace, apiVersion, kind, name string) *objectMapRecord {
+	if uid != "" {
+		return idx.recordByUID(uid)
 	}
-	return idx.recordByIdentity(namespace, group, version, ref.Kind, ref.Name)
+	gv, err := schema.ParseGroupVersion(apiVersion)
+	if err != nil {
+		return nil
+	}
+	return idx.recordByIdentity(namespace, gv.Group, gv.Version, kind, name)
 }
 
 // recordForScaleTarget finds an HPA's target. The HPA controller ignores the version

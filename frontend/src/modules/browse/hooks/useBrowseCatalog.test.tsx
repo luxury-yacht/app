@@ -1037,12 +1037,38 @@ describe('useBrowseCatalog paging', () => {
     expect(app.streams.active().some((key) => key.includes('catalog'))).toBe(false);
   });
 
-  it('realigns a backward cursor after an equal-count replacement while Browse is paused', async () => {
-    vi.useFakeTimers();
+  it('realigns a denied Browse page after a replacement keeps its total unchanged', async () => {
+    const replaceLastWithFirst = serveMovingMiddlePage();
+    await show();
+    await run(() => catalogNow().handleLoadMore());
+    expect(names()).toEqual(['c', 'd']);
+
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await ringCatalog();
+    app.errors.take((record) => record.context?.domain === 'catalog');
+    expect(catalogNow().error).toMatchObject({ status: { reason: 'Forbidden' } });
+    expect(shown()).toBe('');
+    expect(catalogNow().totalCount).toBe(0);
+    expect(catalogNow().previousToken).toBeNull();
+    expect(catalogNow().continueToken).toBeNull();
+
+    replaceLastWithFirst();
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(names()).toEqual(['b', 'c']);
+    expect(pageReads().filter((query) => query.get('startRank') === '2')).toHaveLength(1);
+  });
+
+  // Before a counted repair the old keyset cursor still serves c,d even
+  // after a leading insert and a trailing deletion move b onto page two.
+  function serveMovingMiddlePage() {
     catalog.items = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => item(name));
     let shifted = false;
     let stale = true;
-    catalog.override = (query) => {
+    const answer = (query: URLSearchParams) => {
       if (query.get('startRank') === '2') {
         stale = false;
       }
@@ -1061,12 +1087,22 @@ describe('useBrowseCatalog paging', () => {
         orderRevision,
       };
     };
+    catalog.override = answer;
+    return () => {
+      shifted = true;
+      catalog.items.pop();
+      catalog.items.unshift(item('0'));
+      catalog.override = answer;
+    };
+  }
+
+  it('realigns a backward cursor after an equal-count replacement while Browse is paused', async () => {
+    vi.useFakeTimers();
+    const replaceLastWithFirst = serveMovingMiddlePage();
     await show();
     await run(() => catalogNow().pagination.onJumpToPage(3));
     await run(() => setAutoRefresh(false));
-    shifted = true;
-    catalog.items.pop();
-    catalog.items.unshift(item('0'));
+    replaceLastWithFirst();
     await run(() => catalogNow().handleLoadPrevious());
     expect(catalogNow().pageIndex).toBe(2);
     expect(names()).toEqual(['b', 'c']);

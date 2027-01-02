@@ -24,6 +24,7 @@ export const podOwnerReference = (pod: PodSnapshotEntry) => {
       version: version ?? '',
       kind: pod.ownerKind,
       name: pod.ownerName,
+      uid: pod.ownerUid,
     },
   });
 };

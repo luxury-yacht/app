@@ -172,6 +172,15 @@ func TestMapHelmReleaseCarriesCanonicalRef(t *testing.T) {
 	}, row.Ref)
 }
 
+func TestHelmReleaseCannotMoveOutOfItsStorageNamespace(t *testing.T) {
+	secret := helmReleaseSecret(t, newHelmRelease("app", "dev", 1, releasecommon.StatusDeployed, time.Now()))
+	secret.Namespace = "prod"
+	builder := syncedHelmBuilder(t, secret)
+	snap, err := builder.Build(t.Context(), "namespace:dev")
+	require.NoError(t, err)
+	require.Empty(t, snap.Payload.(NamespaceHelmSnapshot).Rows)
+}
+
 func TestNamespaceHelmBuilderAllNamespaces(t *testing.T) {
 	now := time.Now()
 

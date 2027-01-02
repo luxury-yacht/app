@@ -15,6 +15,7 @@ import (
 
 type namedWorkspaceCapture struct {
 	id      string
+	pages   map[string]int64
 	waiting map[string]bool
 	replies chan namedWorkspaceCaptureReply
 }
@@ -57,17 +58,24 @@ func (r *Registry) CaptureNamedWorkspace(ctx context.Context, source string) (pa
 	if r.clusterViewMoving() {
 		return panelwindow.NamedWorkspace{}, panelwindow.WorkspaceConflict("a cluster view moved while the workspace was being saved")
 	}
-	return r.assembleNamedWorkspace(apps, panels, views)
+	return r.assembleNamedWorkspace(capture, apps, panels, views)
 }
 
 func (r *Registry) beginNamedWorkspaceCapture(windows []string) (*namedWorkspaceCapture, error) {
-	r.workspaceCaptureMu.Lock()
-	defer r.workspaceCaptureMu.Unlock()
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
 	if r.workspaceCapture != nil {
 		return nil, panelwindow.WorkspaceConflict("a workspace capture is already in progress")
 	}
-	capture := &namedWorkspaceCapture{id: uuid.NewString(), waiting: make(map[string]bool), replies: make(chan namedWorkspaceCaptureReply, len(windows))}
+	capture := &namedWorkspaceCapture{
+		id: uuid.NewString(), pages: make(map[string]int64, len(windows)),
+		waiting: make(map[string]bool), replies: make(chan namedWorkspaceCaptureReply, len(windows)),
+	}
 	for _, window := range windows {
+		if _, ready := r.panelWorkspaceReady[window]; !ready {
+			return nil, panelwindow.WorkspaceConflict("a window stopped responding before capture")
+		}
+		capture.pages[window] = r.rendererPage[window]
 		capture.waiting[window] = true
 	}
 	r.workspaceCapture = capture
@@ -75,8 +83,8 @@ func (r *Registry) beginNamedWorkspaceCapture(windows []string) (*namedWorkspace
 }
 
 func (r *Registry) endNamedWorkspaceCapture() {
-	r.workspaceCaptureMu.Lock()
-	defer r.workspaceCaptureMu.Unlock()
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
 	r.workspaceCapture = nil
 }
 
@@ -118,8 +126,8 @@ func (r *Registry) clusterViewMoving() bool {
 // no longer answer: the registry is closing it (closeAuthorizedWindow, which
 // covers every close of a participant), or its renderer is gone (rendererLost).
 func (r *Registry) failCaptureOfClosedWindow(name string) {
-	r.workspaceCaptureMu.Lock()
-	defer r.workspaceCaptureMu.Unlock()
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
 	capture := r.workspaceCapture
 	if capture == nil || !capture.waiting[name] {
 		return
@@ -131,8 +139,8 @@ func (r *Registry) failCaptureOfClosedWindow(name string) {
 // SubmitNamedWorkspaceCapture is a window's one reply to a capture request: its
 // view, or the reason it could not report one.
 func (r *Registry) SubmitNamedWorkspaceCapture(window, id string, view panelwindow.NamedWorkspaceAppView, failure string, cursor panelwindow.WorkspaceCursor) error {
-	r.workspaceCaptureMu.Lock()
-	defer r.workspaceCaptureMu.Unlock()
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
 	capture := r.workspaceCapture
 	if capture == nil || capture.id != id || !capture.waiting[window] {
 		return fmt.Errorf("window %q has no matching capture request", window)
@@ -146,7 +154,20 @@ func (r *Registry) SubmitNamedWorkspaceCapture(window, id string, view panelwind
 	return nil
 }
 
-func (r *Registry) assembleNamedWorkspace(apps, panels []string, views map[string]namedWorkspaceCaptureReply) (panelwindow.NamedWorkspace, error) {
+// A page can reload after its reply was checked while another window's
+// geometry is read. Reload leaves the directory contents unchanged.
+func (r *Registry) captureRenderersReady(capture *namedWorkspaceCapture) bool {
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
+	for name, page := range capture.pages {
+		if _, ready := r.panelWorkspaceReady[name]; !ready || r.rendererPage[name] != page {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Registry) assembleNamedWorkspace(capture *namedWorkspaceCapture, apps, panels []string, views map[string]namedWorkspaceCaptureReply) (panelwindow.NamedWorkspace, error) {
 	revision, err := r.workspace.LogicalCaptureRevision()
 	if err != nil {
 		return panelwindow.NamedWorkspace{}, err
@@ -162,7 +183,7 @@ func (r *Registry) assembleNamedWorkspace(apps, panels []string, views map[strin
 	if err != nil {
 		return panelwindow.NamedWorkspace{}, err
 	}
-	if revision != finalRevision {
+	if revision != finalRevision || !r.captureRenderersReady(capture) {
 		return panelwindow.NamedWorkspace{}, panelwindow.WorkspaceConflict("workspace changed during capture")
 	}
 	workspace.ClusterLabels = r.savedClusterLabels(workspace)

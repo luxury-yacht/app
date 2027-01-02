@@ -1948,3 +1948,44 @@ func TestCaptureNamedWorkspaceRejectsAnEarlierRendererReplyAfterNewerEdits(t *te
 	var conflict panelwindow.WorkspaceConflict
 	require.ErrorAs(t, err, &conflict)
 }
+
+func TestCaptureRequiresTheSameReadyRenderersThroughAssembly(t *testing.T) {
+	for _, change := range []string{"app reloads", "app stops responding", "panel reloads"} {
+		t.Run(change, func(t *testing.T) {
+			r, panel := liveNativeWindow(t, validPanelGroupSnapshot())
+			r.backend = &recordingLifecycleBackend{windowClusters: map[string][]string{}}
+			app := r.lifecycle.Add()
+			for _, name := range []string{app, panel} {
+				require.NoError(t, r.AcknowledgePanelWorkspaceReady(name, 1))
+			}
+			r.emitWindowEvent = func(name, _ string, payload any) bool {
+				request := payload.(panelwindow.NamedWorkspaceCaptureRequest)
+				require.NoError(t, r.SubmitNamedWorkspaceCapture(name, request.ID, panelwindow.NamedWorkspaceAppView{}, "", r.workspace.WorkspaceCursor(name)))
+				return true
+			}
+			// Both replies are in and the app's cursor has been checked.
+			interrupt := sync.OnceFunc(func() {
+				switch change {
+				case "app reloads":
+					require.NoError(t, r.AcknowledgePanelWorkspaceReady(app, 2))
+				case "app stops responding":
+					require.NoError(t, r.WithdrawRendererReady(app, 1))
+				case "panel reloads":
+					require.NoError(t, r.AcknowledgePanelWorkspaceReady(panel, 2))
+				}
+			})
+			r.windowGeometry = func(name string) (geometry, bool) {
+				if name == panel {
+					interrupt()
+				}
+				return geometry{Width: 1200, Height: 800}, true
+			}
+			_, err := r.CaptureNamedWorkspace(t.Context(), app)
+			var conflict panelwindow.WorkspaceConflict
+			require.ErrorAs(t, err, &conflict)
+			require.NoError(t, r.AcknowledgePanelWorkspaceReady(app, 2))
+			_, err = r.CaptureNamedWorkspace(t.Context(), app)
+			require.NoError(t, err)
+		})
+	}
+}

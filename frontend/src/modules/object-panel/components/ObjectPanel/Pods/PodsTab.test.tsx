@@ -22,6 +22,7 @@ import {
 } from '@shared/components/tables/persistence/gridTablePersistence';
 import { act, type ComponentProps, isValidElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { requestContextRefresh } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import { objectPanelTabSnapshot } from '@/core/panel-windows/tabTransfer';
 import {
@@ -47,6 +48,7 @@ import {
   type TestObject,
 } from '@/test-utils/appState/harness';
 import { type SnapshotAnswer, snapshotResponse } from '@/test-utils/appState/transport';
+import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { objectDetailOf } from '@/test-utils/objectDetail';
 import { requireReactElement } from '@/test-utils/requireReactElement';
 import { requireValue } from '@/test-utils/requireValue';
@@ -354,6 +356,75 @@ describe('PodsTab', () => {
     expect(workloadQueries()).toContainEqual(
       expect.objectContaining({ query: expect.stringContaining('predicate.parentUid=current') })
     );
+  });
+
+  it.each([false, true])(
+    'shows a denied workload read until Refresh Now obtains the missing UID (paused=%s)',
+    async (paused) => {
+      startCluster();
+      app.preferences({ autoRefreshEnabled: !paused });
+      const panel = serveDeployment();
+      const scope = requireValue(panel.scopes.detailScope, 'expected a workload detail scope');
+      app.snapshots.fail(
+        'object-details',
+        scope,
+        makeErrorStatus('Forbidden', 'deployment denied')
+      );
+      const refresh = async () => {
+        await act(async () => {
+          await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+        });
+        await app.settle();
+      };
+
+      await openPodsTab(() => podsPage([createPod()]), panel);
+      if (paused) {
+        expect(app.snapshots.reads('object-details')).toHaveLength(0);
+        await refresh();
+      }
+      app.errors.take((record) => record.context?.domain === 'object-details');
+      expect(workloadQueries()).toEqual([]);
+      const alert = () => view.container.querySelector('.object-panel-content [role="alert"]');
+      expect(alert()?.textContent).toContain('deployment denied');
+
+      serveDeployment();
+      await refresh();
+      expect(alert()).toBeNull();
+      expect(
+        workloadQueries().map(({ query }) => new URLSearchParams(query).get('predicate.parentUid'))
+      ).toEqual(['deployment-uid']);
+      expect(firstRow().ref.name).toBe('api');
+    }
+  );
+
+  it('reports an unavailable workload identity when successful details omit its UID', async () => {
+    startCluster();
+    const panel = servePanel(
+      deployment,
+      objectDetailOf('deployment', {
+        name: deployment.name,
+        namespace: deployment.namespace,
+      })
+    );
+    await openPodsTab(() => podsPage([]), panel);
+    expect(workloadQueries()).toEqual([]);
+    expect(view.container.querySelector('.object-panel-content [role="alert"]')).not.toBeNull();
+  });
+
+  it('can list pods using a known workload UID even when its details are denied', async () => {
+    startCluster();
+    const panel = serveDeployment();
+    const scope = requireValue(panel.scopes.detailScope, 'expected a workload detail scope');
+    app.snapshots.fail('object-details', scope, makeErrorStatus('Forbidden', 'deployment denied'));
+    await openPodsTab(() => podsPage([createPod()]), {
+      ...panel,
+      ref: { ...panel.ref, uid: 'row-uid' },
+    });
+    app.errors.take((record) => record.context?.domain === 'object-details');
+    expect(workloadQueries()).toContainEqual(
+      expect.objectContaining({ query: expect.stringContaining('predicate.parentUid=row-uid') })
+    );
+    expect(firstRow().ref.name).toBe('api');
   });
 
   it('follows the UID in refreshed workload details while the Pods tab stays open', async () => {

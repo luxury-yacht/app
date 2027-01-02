@@ -79,7 +79,7 @@ func TestHelmReleaseRowRevertsWhenItsLatestRevisionIsDeleted(t *testing.T) {
 
 func helmRevisions(builder *NamespaceHelmBuilder) []int {
 	var revisions []int
-	for _, row := range builder.maintained.rows("", helmAvailableKinds) {
+	for _, row := range builder.maintained.rowsInNamespace("") {
 		revisions = append(revisions, row.Revision)
 	}
 	return revisions

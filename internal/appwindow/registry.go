@@ -42,8 +42,6 @@ type Registry struct {
 	namedWorkspaceSwitch    sync.Mutex
 	// admissionMu orders new windows against workspace switches and cluster removals.
 	admissionMu            sync.Mutex
-	workspaceCaptureMu     sync.Mutex
-	workspaceCapture       *namedWorkspaceCapture
 	normalWorkspaceBounds  sync.Map
 	clusterTransfers       transferLifecycle[clusterViewTransfer]
 	application            *application.App
@@ -69,6 +67,7 @@ type Registry struct {
 	namedWorkspaceRestoreTimeout time.Duration
 	screenWorkAreas              func() []application.Rect
 	closeMu                      sync.Mutex
+	workspaceCapture             *namedWorkspaceCapture
 	nextClusterClose             uint64
 	clusterPanelCloses           map[string]*clusterPanelClose
 	authorizedClose              map[string]struct{}

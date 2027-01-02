@@ -582,6 +582,7 @@ func maintainedQueryFacetValues[T any](counts map[string]map[string]int, facets 
 type maintainedQueryScope struct {
 	availableKinds map[string]bool
 	namespace      string
+	visible        rowVisibility
 }
 
 // Required scope filters differ from optional UI filters: an empty allowed
@@ -593,13 +594,6 @@ func maintainedScopeEmpty(filters map[string][]string) bool {
 		}
 	}
 	return false
-}
-
-func maintainedScopeCounts[T any](store *querypage.Store[T], filters map[string][]string, search string, includeMetadata, matchNone bool) (map[string]map[string]int, int) {
-	if matchNone {
-		return nil, 0
-	}
-	return store.Scope(filters, search, includeMetadata)
 }
 
 type typedSnapshotPageConfig[T any] struct {
@@ -646,14 +640,21 @@ func resolveMaintainedDirect[T any](store *querypage.Store[T], query typedTableQ
 	engineQuery.IncludeMetadata = query.Request.IncludeMetadata
 	engineQuery.Filters = pageBase
 	engineQuery.MatchNone = matchNone
+	if scope.visible != nil {
+		engineQuery.Visible = func(row querypage.RowFacets) bool {
+			return scope.visible(row.Value("kind"), row.Value("namespace"))
+		}
+	}
 	page, anchorResult := executeTypedEngineQuery(store, engineQuery, query.Request, typedAnchorKey(adapter, query.Request.Anchor))
 
 	// Facets + Total are over the user-matched set (page query's scope). UnfilteredTotal
 	// is over the scope-only set (available kinds + namespace, NO user filters/search) —
 	// the count of in-scope rows the list path passed in as `items`.
-	matchedFacets, matchedTotal := maintainedScopeCounts(store, pageBase, strings.ToLower(strings.TrimSpace(query.Request.Search)), query.Request.IncludeMetadata, matchNone)
+	matchedFacets, matchedTotal := store.QueryScope(engineQuery)
 	scopeOnlyBase := maintainedScopeBase(scope.availableKinds, scope.namespace, nil, nil, false)
-	scopeOnlyFacets, unfilteredTotal := maintainedScopeCounts(store, scopeOnlyBase, "", false, maintainedScopeEmpty(scopeOnlyBase))
+	scopeOnlyFacets, unfilteredTotal := store.QueryScope(querypage.Query{
+		Filters: scopeOnlyBase, Visible: engineQuery.Visible, MatchNone: maintainedScopeEmpty(scopeOnlyBase),
+	})
 
 	// availableKinds keys are the original-cased Kind the rows carry (the descriptor
 	// identity), so lowered facet value -> original casing for the kind facet list.
@@ -1032,10 +1033,14 @@ func (m *typedMaintainedStore[T]) snapshotVersion() uint64 {
 // to the kinds available for THIS request — mirroring the list path's per-request
 // runtimeResourceAllowed gating so the two produce the same set.
 func (m *typedMaintainedStore[T]) rows(namespace string, availableKinds map[string]bool) []T {
+	return m.visibleRows(namespace, func(kind, _ string) bool { return availableKinds[kind] })
+}
+
+func (m *typedMaintainedStore[T]) visibleRows(namespace string, visible rowVisibility) []T {
 	all := m.store.Snapshot()
 	out := make([]T, 0, len(all))
 	for _, row := range all {
-		if !availableKinds[m.adapter.Kind(row)] {
+		if !visible(m.adapter.Kind(row), m.adapter.Namespace(row)) {
 			continue
 		}
 		if namespace != "" && m.adapter.Namespace(row) != namespace {

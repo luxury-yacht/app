@@ -56,12 +56,27 @@ func TestRuntimeAccessRequiresAllPolicyRequirements(t *testing.T) {
 func TestRuntimeAccessAllowsAnyPolicyRequirement(t *testing.T) {
 	access := NewRuntimeAccess()
 	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(ctx context.Context, group, resource, verb, _ string) (bool, error) {
-		return resource == "secrets" && verb == "list", nil
+		return resource == "secrets" && (verb == "list" || verb == "watch"), nil
 	})
 
 	decision, err := access.Check(context.Background(), "namespace-config", checker)
 	require.NoError(t, err)
 	require.True(t, decision.Allowed)
+}
+
+func TestMaintainedTablesCannotServeRetainedRowsWithOnlyListAccess(t *testing.T) {
+	access := NewRuntimeAccess()
+	checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, verb, _ string) (bool, error) {
+		return verb == "list", nil
+	})
+	for _, name := range []string{
+		"namespace-config", "namespace-storage", "namespace-autoscaling", "namespace-quotas", "namespace-rbac",
+		"namespace-helm", "cluster-storage", "cluster-config", "cluster-rbac",
+	} {
+		decision, err := access.Check(t.Context(), name, checker)
+		require.NoError(t, err)
+		require.False(t, decision.Allowed, name)
+	}
 }
 
 func TestRuntimeAccessDeniesAnyPolicyWhenNoRequirementsAllowed(t *testing.T) {
