@@ -37,9 +37,13 @@ handling of a denial:
   source and namespace before resolving anchors, rows, totals and facets.
   This also applies to retained rows during a rebuild. A Helm release
   inherits access from its storage Secret in that Secret's namespace.
-- An `Optional` source never denies the domain or delays its initial read.
-  Its grant and partition readiness still reach the builder and partition the
-  cache. A builder must declare each source it checks in its policy.
+- An `Optional` source cannot deny the domain. Optional checks share one
+  five-second budget that starts alongside the primary checks for each read.
+  Unconfirmed sources contribute no data. Their grants and partition readiness
+  still reach the builder and partition the cache. A builder must declare each
+  source it checks in its policy.
+- Concurrent readers of the same permission share a review. The checker
+  caches the answer before releasing waiters so a delayed reader can reuse it.
 - `namespaces` fails fast on purpose, with no degraded fallback. A denied build still
   completes the cluster's Ready transition.
 - Resource-stream permissions must match the snapshot runtime contract.

@@ -552,7 +552,21 @@ func (s *Subsystem) CancelInFlightSnapshots() {
 // once every subsystem does. The doorbell path reads it lock-free; unset is
 // a no-op.
 type NamespacesDoorbellObserver struct {
-	fn atomic.Pointer[func(version, reason string)]
+	fn           atomic.Pointer[func(version, reason string)]
+	retryPending atomic.Bool
+}
+
+// RetryNamespaceReadiness coalesces failures from concurrent startup reads.
+// The generation's doorbell cancels the retry on cooling or retirement.
+func (s *Subsystem) RetryNamespaceReadiness() {
+	o := s.NamespacesDoorbell
+	if o == nil || s.ResourceStream == nil || !o.retryPending.CompareAndSwap(false, true) {
+		return
+	}
+	s.ResourceStream.AfterFunc(config.ClusterReconnectInterval, func() {
+		o.retryPending.Store(false)
+		o.Invoke("", "retry namespace readiness")
+	})
 }
 
 // Set installs (or replaces) the hook.

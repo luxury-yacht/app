@@ -102,12 +102,12 @@ func (bridge *Bridge) FailClusterTabTransfer(windowName, transferID string) erro
 	return registry.FailClusterTabTransfer(windowName, transferID)
 }
 
-func (bridge *Bridge) CloseClusterView(ctx context.Context, windowName, clusterID string) (bool, error) {
+func (bridge *Bridge) CloseClusterView(ctx context.Context, windowName, clusterID string, page int64) (bool, error) {
 	registry, err := bridge.registryOrError()
 	if err != nil {
 		return false, err
 	}
-	return registry.CloseClusterView(ctx, windowName, clusterID)
+	return registry.CloseClusterView(ctx, windowName, clusterID, page)
 }
 
 func (bridge *Bridge) AcknowledgeClusterPanelClose(windowName, transactionID string, allowed bool) error {

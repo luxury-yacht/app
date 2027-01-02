@@ -597,6 +597,49 @@ describe('Overview cluster switch', () => {
 });
 
 describe('hidden document', () => {
+  it('waits for visibility and auto-refresh before reading a new passive namespace lease', async () => {
+    const clusterId = 'hidden-namespaces';
+    const namespaces = { domain: 'namespaces', scope: testScope(clusterId, '') } as const;
+    markClusterReady(clusterId);
+    eventBus.emit('app:visibility-hidden');
+    acquireRefreshDomainLease(namespaces);
+    await requestRefreshDomain({ ...namespaces, reason: 'startup' });
+    await settle();
+
+    setAutoRefresh(false);
+    eventBus.emit('app:visibility-visible');
+    await settle();
+    expect(reads()).toEqual([]);
+
+    setAutoRefresh(true);
+    await settle();
+    expect(readsOf(namespaces.domain, namespaces.scope)).toBe(1);
+    releaseRefreshDomainLease(namespaces);
+  });
+
+  it('defers passive discovery until shown when the cluster becomes ready while hidden', async () => {
+    const clusterId = 'hidden-startup';
+    const discovery = { domain: 'catalog', scope: testScope(clusterId, 'limit=1') } as const;
+    const foreground = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+    acquireRefreshDomainLease(discovery);
+    acquireRefreshDomainLease(foreground);
+    await requestRefreshDomain({ ...discovery, reason: 'startup' });
+    await requestRefreshDomain({ ...foreground, reason: 'foreground' });
+
+    eventBus.emit('app:visibility-hidden');
+    markClusterReady(clusterId);
+    await settle();
+    const hiddenReads = reads();
+
+    eventBus.emit('app:visibility-visible');
+    await settle();
+    expect(hiddenReads).toEqual([streamKey(foreground.domain, foreground.scope)]);
+    expect(readsOf(discovery.domain, discovery.scope)).toBe(1);
+    expect(app.streams.active()).toContain(streamKey(discovery.domain, discovery.scope));
+    releaseRefreshDomainLease(discovery);
+    releaseRefreshDomainLease(foreground);
+  });
+
   it('stops passive work while hidden and opens one fresh query when shown', async () => {
     markClusterReady('hidden-a');
     const scope = yamlScope('hidden-a');
@@ -643,6 +686,220 @@ describe('hidden document', () => {
 });
 
 describe('manual refresh', () => {
+  it('retries only the fresh read when a paused YAML refresh loses readiness after its job', async () => {
+    const clusterId = 'manual-reconnecting';
+    const lease = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+    markClusterReady(clusterId);
+    setAutoRefresh(false);
+    acquireRefreshDomainLease(lease);
+    app.snapshots.respond(() => {
+      eventBus.emit('cluster:lifecycle', { clusterId, state: 'reconnecting' });
+      return statusResponse(makeErrorStatus('ClusterNotReady'));
+    });
+    const pending = requestContextRefresh({ reason: 'user', clusterId });
+    await advance(2000);
+    await pending;
+    const resumed: SnapshotRequest[] = [];
+    app.snapshots.respond((request) => {
+      resumed.push(request);
+      return answerRead(request);
+    });
+    markClusterReady(clusterId);
+    await settle();
+    expect(resumed.map((request) => request.fresh)).toEqual([true]);
+    expect(getScopedDomainState(lease.domain, lease.scope).status).toBe('ready');
+    expect(
+      app.snapshots.requests().filter((r) => r === 'POST /api/v2/refresh/object-yaml')
+    ).toHaveLength(1);
+    releaseRefreshDomainLease(lease);
+  });
+
+  it('retries only the page if cluster selection changes after a paused manual job', async () => {
+    const clusterId = 'manual-selection';
+    const lease = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+    markClusterReady(clusterId);
+    setAutoRefresh(false);
+    acquireRefreshDomainLease(lease);
+    const fresh: boolean[] = [];
+    app.snapshots.respond((request) => {
+      fresh.push(Boolean(request.fresh));
+      if (fresh.length === 1) {
+        eventBus.emit('kubeconfig:selection-changed');
+      }
+      return answerRead(request);
+    });
+    await requestContextRefresh({ reason: 'user', clusterId });
+    expect(fresh).toEqual([true, true]);
+    expect(
+      app.snapshots.requests().filter((r) => r === 'POST /api/v2/refresh/object-yaml')
+    ).toHaveLength(1);
+    releaseRefreshDomainLease(lease);
+  });
+
+  it.each(['before job', 'live delivery', 'finite delivery'])(
+    'finishes one Refresh Now after activation interrupts %s and auto-refresh stays off',
+    async (step) => {
+      const clusterId = 'manual-activation';
+      const lease = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+      markClusterReady(clusterId);
+      acquireRefreshDomainLease(lease);
+      await settle();
+      const initial = resultVersion(getScopedDomainState(lease.domain, lease.scope));
+      if (step === 'finite delivery') {
+        setAutoRefresh(false);
+      }
+      app.snapshots.respond(({ signal }) => stalledRead(signal));
+      const refresh = requestContextRefresh({ reason: 'user', clusterId });
+      if (step !== 'before job') {
+        await settle();
+        expect(readsOf(lease.domain, lease.scope)).toBe(2);
+      }
+      clusterReadiness.beginForegroundActivation(clusterId);
+      setAutoRefresh(false);
+      await refresh;
+      const replacements: SnapshotRequest[] = [];
+      app.snapshots.respond((request) => {
+        replacements.push(request);
+        return answerRead(request);
+      });
+      clusterReadiness.endForegroundActivation(clusterId);
+      await settle();
+      expect(replacements.map((request) => request.fresh)).toEqual([true]);
+      const page = getScopedDomainState(lease.domain, lease.scope);
+      expect(page.version).toBeGreaterThan(initial);
+      expect(page.isManual).toBe(true);
+      expect(
+        app.snapshots.requests().filter((r) => r === 'POST /api/v2/refresh/object-yaml')
+      ).toHaveLength(1);
+      releaseRefreshDomainLease(lease);
+    }
+  );
+
+  it.each(['resume', 'show'])(
+    'finishes a finite Refresh Now before reopening the watch on %s',
+    async (step) => {
+      const clusterId = 'manual-resuming';
+      const lease = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+      const state = () => getScopedDomainState(lease.domain, lease.scope);
+      markClusterReady(clusterId);
+      acquireRefreshDomainLease(lease);
+      await settle();
+      const initial = resultVersion(state());
+      if (step === 'resume') {
+        setAutoRefresh(false);
+      } else {
+        eventBus.emit('app:visibility-hidden');
+      }
+      let finish!: (response: Response) => void;
+      const page = new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+      app.snapshots.respond(() => page);
+      const done = vi.fn();
+      const refresh = requestContextRefresh({ reason: 'user', clusterId }).then(done);
+      await settle();
+      expect(readsOf(lease.domain, lease.scope)).toBe(2);
+      // The backend has accepted the job but has not delivered the fresh page.
+      app.snapshots.respond(({ signal }) => stalledRead(signal));
+      if (step === 'resume') {
+        setAutoRefresh(true);
+      } else {
+        eventBus.emit('app:visibility-visible');
+      }
+      await settle();
+      expect(done).not.toHaveBeenCalled();
+      expect(app.streams.active()).toEqual([]);
+      finish(snapshotResponse({ ...lease, payload: {}, version: initial + 1 }));
+      await refresh;
+      await settle();
+      expect(state().version).toBe(initial + 1);
+      expect(state().lastManualRefresh).toBeGreaterThan(0);
+      expect(
+        app.snapshots.requests().filter((r) => r === 'POST /api/v2/refresh/object-yaml')
+      ).toHaveLength(1);
+      expect(app.streams.active()).toEqual([streamKey(lease.domain, lease.scope)]);
+      releaseRefreshDomainLease(lease);
+    }
+  );
+
+  it.each(['pause during job', 'pause during delivery', 'hide during delivery'])(
+    'finishes Refresh Now with a fresh page and a single job on %s',
+    async (step) => {
+      const clusterId = 'manual-interrupted';
+      const lease = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+      const state = () => getScopedDomainState(lease.domain, lease.scope);
+      markClusterReady(clusterId);
+      acquireRefreshDomainLease(lease);
+      await settle();
+      const initial = resultVersion(state());
+      app.snapshots.respond(({ signal }) => stalledRead(signal));
+      const done = vi.fn();
+      const refresh = requestContextRefresh({ reason: 'user', clusterId }).then(done);
+      if (step !== 'pause during job') {
+        await settle();
+        expect(app.streams.requests().slice(-1)[0]?.fresh).toBe(true);
+      }
+      let finish!: (response: Response) => void;
+      let request: SnapshotRequest | undefined;
+      app.snapshots.respond((read) => {
+        request = read;
+        return new Promise<Response>((resolve) => {
+          finish = resolve;
+        });
+      });
+      if (step === 'hide during delivery') {
+        eventBus.emit('app:visibility-hidden');
+      } else {
+        setAutoRefresh(false);
+      }
+      await settle();
+      expect(app.streams.active()).toEqual([]);
+      expect(done).not.toHaveBeenCalled();
+      expect(state().lastManualRefresh).toBeUndefined();
+      expect(request?.fresh).toBe(true);
+      finish(snapshotResponse({ ...lease, payload: {}, version: initial + 1 }));
+      await refresh;
+      expect(state()).toMatchObject({ version: initial + 1, isManual: true });
+      expect(state().lastManualRefresh).toBeGreaterThan(0);
+      expect(
+        app.snapshots.requests().filter((r) => r === 'POST /api/v2/refresh/object-yaml')
+      ).toHaveLength(1);
+      releaseRefreshDomainLease(lease);
+      eventBus.emit('app:visibility-visible');
+    }
+  );
+
+  it.each(['release and reopen', 'access change'])(
+    'does not attribute an interrupted manual watch to a replacement lease after %s',
+    async (step) => {
+      const clusterId = 'manual-retired';
+      const lease = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+      markClusterReady(clusterId);
+      acquireRefreshDomainLease(lease);
+      await settle();
+      app.snapshots.respond(({ signal }) => stalledRead(signal));
+      const refresh = requestContextRefresh({ reason: 'user', clusterId });
+      await settle();
+      const replacements: SnapshotRequest[] = [];
+      app.snapshots.respond((read) => {
+        replacements.push(read);
+        return answerRead(read);
+      });
+      setAutoRefresh(false);
+      if (step === 'access change') {
+        eventBus.emit('cluster:permissions-changed', { clusterId });
+      } else {
+        releaseRefreshDomainLease(lease);
+        acquireRefreshDomainLease(lease);
+      }
+      await refresh;
+      await settle();
+      expect(replacements.filter((request) => request.fresh)).toHaveLength(0);
+      expect(getScopedDomainState(lease.domain, lease.scope).lastManualRefresh).toBeUndefined();
+      releaseRefreshDomainLease(lease);
+    }
+  );
+
   it('signals a completed manual page read even when the server confirms the cached version', async () => {
     setAutoRefresh(false);
     const clusterId = 'cached-page';
@@ -783,6 +1040,46 @@ describe('request intent survives deferral', () => {
     expect(readsOf(view.domain, view.scope)).toBe(1);
     releaseRefreshDomainLease(view);
   });
+
+  it.each(['last viewer closed', 'access changed'])(
+    'retires a suspended Refresh Now when the %s before service returns',
+    async (step) => {
+      const clusterId = 'suspended-manual';
+      const lease = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+      const query = { ...lease, demand: 'query' } as const;
+      markClusterReady(clusterId);
+      acquireRefreshDomainLease(lease);
+      await settle();
+      app.snapshots.respond(({ signal }) => stalledRead(signal));
+      const refresh = requestContextRefresh({ reason: 'user', clusterId });
+      await settle();
+      clusterReadiness.beginForegroundActivation(clusterId);
+      setAutoRefresh(false);
+      await refresh;
+      if (step === 'last viewer closed') {
+        // An export can still hold this address after the viewer leaves.
+        acquireRefreshDomainLease(query);
+        releaseRefreshDomainLease(lease);
+        acquireRefreshDomainLease(lease);
+        releaseRefreshDomainLease(query);
+      } else {
+        eventBus.emit('cluster:permissions-changed', { clusterId });
+      }
+      await settle();
+      const replacements: SnapshotRequest[] = [];
+      app.snapshots.respond((request) => {
+        replacements.push(request);
+        return answerRead(request);
+      });
+      clusterReadiness.endForegroundActivation(clusterId);
+      await settle();
+      expect(replacements.map((request) => request.fresh)).toEqual(
+        step === 'last viewer closed' ? [] : [false]
+      );
+      expect(getScopedDomainState(lease.domain, lease.scope).lastManualRefresh).toBeUndefined();
+      releaseRefreshDomainLease(lease);
+    }
+  );
 
   it('runs a deferred foreground read while paused and holds deferred passive reads', async () => {
     const foregroundScope = yamlScope('defer-a');

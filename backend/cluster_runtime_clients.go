@@ -81,13 +81,6 @@ func (m *ClusterRuntimeManager) setClusterLifecycleState(clusterID string, state
 	}
 }
 
-func (m *ClusterRuntimeManager) buildNamespacesReadiness(service *aggregateSnapshotService, clusterID string) {
-	if m == nil {
-		return
-	}
-	runNamespacesReadinessSelfBuild(m.clusterLifecycle, service, clusterID)
-}
-
 func (a *ClusterRuntimeManager) desiredClusterClientSelections(selections []kubeconfigSelection) map[string]kubeconfigSelection {
 	desired := make(map[string]kubeconfigSelection, len(selections))
 	for _, selection := range selections {
@@ -360,7 +353,7 @@ func (m *ClusterRuntimeManager) createClusterAuthManager(meta ClusterMeta) *auth
 			m.handleClusterAuthStateChange(meta.ID, manager, state, diag)
 		},
 		OnRecoveryProgress: func(progress authstate.RecoveryProgress) {
-			m.handleClusterAuthRecoveryProgress(meta.ID, progress)
+			m.handleClusterAuthRecoveryProgress(meta.ID, manager, progress)
 		},
 		OnSnapshotChange: m.projection.markClusterWorkspaceChanged,
 	})

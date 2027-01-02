@@ -180,6 +180,80 @@ func TestClusterClientsAuthInvalid(t *testing.T) {
 	require.True(t, clusterClientsAuthInvalid(&clusterClients{authManager: manager}))
 }
 
+func TestQuickLoginWaitsForTheReplacementRouteBeforeResumingReads(t *testing.T) {
+	const id = "cluster-a"
+	app := newWorkspaceCoordinatorTestFixture(t)
+	setTestAppRuntimeReady(t, app.signals, context.Background())
+	runtime := app.ClusterRuntime
+	runtime.initializeClusterLifecycle()
+	meta := ClusterMeta{ID: id, Name: "Cluster A"}
+	manager := runtime.createClusterAuthManager(meta)
+	defer manager.Shutdown()
+	login, finishLogin := context.WithCancel(context.Background())
+	defer finishLogin()
+	manager.SetRecoveryTest(func() error {
+		<-login.Done()
+		return nil
+	})
+	clients := &clusterClients{meta: meta, authManager: manager}
+	runtime.sessions.seedClient(id, clients)
+	runtime.setClusterLifecycleState(id, ClusterStateReady)
+	runtime.setClusterLifecycleState("other", ClusterStateReady)
+	setRefreshServiceReadyForTest(app.Refresh)
+	service := stubSnapshotService{build: func(context.Context, string, string) (*refresh.Snapshot, error) {
+		return &refresh.Snapshot{Domain: "namespaces"}, nil
+	}}
+	old := &system.Subsystem{SnapshotService: service}
+	app.Refresh.setRefreshSubsystem(id, old)
+	aggregate := newAggregateSnapshotService(map[string]*system.Subsystem{id: old})
+	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
+
+	// The first probe succeeds, so no permanent failure or kubeconfig edit
+	// will tell a window to try its previously denied reads again.
+	recovered := make(chan ClusterLifecycleState, 1)
+	var published *system.Subsystem
+	runtime.emitEvent = func(name string, data ...any) {
+		switch name {
+		case clusterAuthRecoveredEventName:
+			recovered <- runtime.clusterLifecycleState(id)
+		case clusterLifecycleEventName:
+			if data[0].(ClusterLifecycleEvent).State == ClusterStateLoading {
+				published = aggregate.snapshotConfig()[id]
+			}
+		}
+	}
+	reportTestAuthFailure(manager, "token expired")
+	require.Equal(t, ClusterStateReconnecting, runtime.clusterLifecycleState(id))
+	// A manager can report the rejection as it starts, before that
+	// generation finishes publishing and queued teardown gets its turn.
+	app.Refresh.startPublishedClusterReadiness(id)
+	pending := runtime.intents.Drain()
+	require.Len(t, pending, 1)
+	app.Workspace.consumeClusterRuntimeIntent(pending[0])
+	require.True(t, app.Workspace.waitForSelectionMutationIdle(time.Second))
+	require.NotContains(t, aggregate.snapshotConfig(), id)
+	require.Nil(t, published)
+	finishLogin()
+	select {
+	case state := <-recovered:
+		require.Equal(t, ClusterStateReconnecting, state)
+	case <-time.After(time.Second):
+		t.Fatal("the automatic login did not finish")
+	}
+	require.Equal(t, ClusterStateReady, runtime.clusterLifecycleState("other"))
+	require.Nil(t, published)
+
+	next := &system.Subsystem{
+		Manager:         refresh.NewManager(nil, nil, nil, nil, nil),
+		SnapshotService: service,
+	}
+	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: id, clusterName: meta.Name, oldClients: clients}
+	require.NoError(t, rebuild.activateSubsystem(&clusterClients{meta: meta, authManager: manager}, next))
+	defer func() { app.Refresh.detachRefreshRuntimeContext()() }()
+	defer app.Refresh.stopRefreshGeneration(id, next)
+	require.Same(t, next, published)
+}
+
 // When the first selected cluster fails authentication, refresh setup never
 // runs and the refresh lifetime remains absent. Recovery must create that runtime before it
 // starts the rebuilt manager; otherwise the HTTP/catalog shell comes up around

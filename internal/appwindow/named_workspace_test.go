@@ -1546,7 +1546,7 @@ func TestPresentedWorkspaceAcceptsActionsWhilePreviousClustersRelease(t *testing
 		require.NoError(t, err)
 		require.NoError(t, r.FailPanelWindowTransfer(restored, floating.WindowName, panel.TransferID))
 		require.ErrorIs(t, r.OpenNamedWorkspace(context.Background(), restored, oneAppWindowWorkspace(cluster)), panelwindow.WorkspaceConflict("another workspace operation is in progress"))
-		closed, err := r.CloseClusterView(context.Background(), restored, cluster)
+		closed, err := r.closeTestView(context.Background(), restored, cluster)
 		require.NoError(t, err)
 		require.True(t, closed)
 		require.ErrorIs(t, r.CreateWorkspaceWindow(), panelwindow.ErrWorkspaceSwitching)
@@ -1950,7 +1950,7 @@ func TestCaptureNamedWorkspaceRejectsAnEarlierRendererReplyAfterNewerEdits(t *te
 }
 
 func TestCaptureRequiresTheSameReadyRenderersThroughAssembly(t *testing.T) {
-	for _, change := range []string{"app reloads", "app stops responding", "panel reloads"} {
+	for _, change := range []string{"app reloads", "app stops responding", "panel reloads", "panel remounts on the same page"} {
 		t.Run(change, func(t *testing.T) {
 			r, panel := liveNativeWindow(t, validPanelGroupSnapshot())
 			r.backend = &recordingLifecycleBackend{windowClusters: map[string][]string{}}
@@ -1972,6 +1972,9 @@ func TestCaptureRequiresTheSameReadyRenderersThroughAssembly(t *testing.T) {
 					require.NoError(t, r.WithdrawRendererReady(app, 1))
 				case "panel reloads":
 					require.NoError(t, r.AcknowledgePanelWorkspaceReady(panel, 2))
+				case "panel remounts on the same page":
+					require.NoError(t, r.WithdrawRendererReady(panel, 1))
+					require.NoError(t, r.AcknowledgePanelWorkspaceReady(panel, 1))
 				}
 			})
 			r.windowGeometry = func(name string) (geometry, bool) {

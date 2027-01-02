@@ -64,12 +64,12 @@ func TestSharedWorkspaceBridgePreservesIdentityAndReportsUnboundRegistry(t *test
 		want []any
 	}{
 		{"CloseClusterView", func(bridge *Bridge) error {
-			allowed, err := bridge.CloseClusterView(context.Background(), "workspace-1", "production")
+			allowed, err := bridge.CloseClusterView(context.Background(), "workspace-1", "production", 7)
 			if err == nil {
 				require.True(t, allowed)
 			}
 			return err
-		}, []any{"workspace-1", "production"}},
+		}, []any{"workspace-1", "production", int64(7)}},
 		{"AcknowledgeClusterPanelClose", func(bridge *Bridge) error {
 			return bridge.AcknowledgeClusterPanelClose("workspace-1", "close-1", false)
 		}, []any{"workspace-1", "close-1", false}},
@@ -132,8 +132,8 @@ func TestSharedWorkspaceBridgePreservesIdentityAndReportsUnboundRegistry(t *test
 	}
 }
 
-func (r *sharedWorkspaceBridgeRecorder) CloseClusterView(ctx context.Context, windowName, clusterID string) (bool, error) {
-	return true, r.record(windowName, clusterID)
+func (r *sharedWorkspaceBridgeRecorder) CloseClusterView(ctx context.Context, windowName, clusterID string, page int64) (bool, error) {
+	return true, r.record(windowName, clusterID, page)
 }
 func (r *sharedWorkspaceBridgeRecorder) AcknowledgeClusterPanelClose(windowName, transactionID string, allowed bool) error {
 	return r.record(windowName, transactionID, allowed)

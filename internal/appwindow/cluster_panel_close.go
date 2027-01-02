@@ -25,7 +25,7 @@ type clusterPanelClose struct {
 
 // CloseClusterView runs after the app renderer guards and flushes its
 // docked panels. A duplicate app view retains the shared panel workspace.
-func (r *Registry) CloseClusterView(ctx context.Context, caller, clusterID string) (bool, error) {
+func (r *Registry) CloseClusterView(ctx context.Context, caller, clusterID string, page int64) (bool, error) {
 	if caller == "" {
 		return false, fmt.Errorf("cluster close source is missing")
 	}
@@ -36,6 +36,9 @@ func (r *Registry) CloseClusterView(ctx context.Context, caller, clusterID strin
 		return false, err
 	}
 	defer r.finishClusterPanelClose(pending)
+	if !r.workspace.IsWorkspacePage(caller, page) {
+		return false, panelwindow.ErrStaleWorkspaceEdit
+	}
 	allowed, err := r.awaitClusterPanelClose(ctx, pending)
 	if errors.Is(err, errClusterRendererChanged) {
 		return false, nil
@@ -43,7 +46,7 @@ func (r *Registry) CloseClusterView(ctx context.Context, caller, clusterID strin
 	if err != nil || !allowed {
 		return false, err
 	}
-	return r.commitClusterPanelClose(ctx, pending)
+	return r.commitClusterPanelClose(ctx, pending, page)
 }
 
 // Search path edits and Factory Reset remove every view of a cluster.
@@ -203,7 +206,7 @@ func (r *Registry) revokeClusterPanelClosesLocked(windowName string) {
 	}
 }
 
-func (r *Registry) commitClusterPanelClose(ctx context.Context, pending *clusterPanelClose) (bool, error) {
+func (r *Registry) commitClusterPanelClose(ctx context.Context, pending *clusterPanelClose, page int64) (bool, error) {
 	// A workspace switch has taken over the windows and the panel directory.
 	// Removing the cluster now would delete what the switch placed for it.
 	if r.replacingWorkspaceLayout() {
@@ -220,28 +223,39 @@ func (r *Registry) commitClusterPanelClose(ctx context.Context, pending *cluster
 	if ctx.Err() != nil {
 		return false, nil
 	}
-	if shared {
-		return true, r.backend.CloseClusterView(pending.caller, pending.clusterID)
-	}
-	if !slices.Equal(current, pending.windows) {
+	if !shared && !slices.Equal(current, pending.windows) {
 		return false, fmt.Errorf("cluster panel windows changed during close")
 	}
+	// Join the selection queue before releasing any panel or reference.
+	// The queued commit checks this page and the still-mounted approvals.
+	request := panelwindow.ClusterViewClose{WindowName: pending.caller, ClusterID: pending.clusterID, Page: page, Shared: shared}
+	if err := r.backend.CloseClusterView(ctx, request); err != nil {
+		if errors.Is(err, panelwindow.ErrStaleWorkspaceEdit) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !shared {
+		r.closeLastViewPanels(pending)
+	}
+	return true, nil
+}
+
+func (r *Registry) closeLastViewPanels(pending *clusterPanelClose) {
 	// Native destruction can synchronously enter lifecycle hooks. Hold neither
 	// the workspace mutex nor the acknowledgement mutex while closing windows.
 	// A window whose renderer cannot answer can be closed by its own close
 	// button meanwhile; it is then one fewer to close, not a failure that
 	// leaves the cluster half closed.
 	for _, name := range pending.windows {
-		if _, err := r.closePanelWindow(name); err != nil {
-			return false, err
-		}
+		_, err := r.closePanelWindow(name)
+		r.reportPanelLifecycleError(err, "close panel for removed cluster view")
 	}
 	r.workspaceMu.Lock()
 	r.workspace.RemoveCluster(pending.clusterID)
 	r.workspaceMu.Unlock()
 	r.releaseUnusedPanelWorkspace(pending.clusterID)
 	r.emitWorkspaceChanged(pending.clusterID)
-	return true, r.backend.CloseClusterView(pending.caller, pending.clusterID)
 }
 
 func (r *Registry) finishClusterPanelClose(pending *clusterPanelClose) {

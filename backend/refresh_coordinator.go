@@ -22,7 +22,6 @@ import (
 type refreshClusterRuntime interface {
 	applyNamespaceReadiness(string, *system.Subsystem, snapshot.NamespaceWorkloadReadiness)
 	buildClusterClientsWithManager(context.Context, kubeconfigReading, ClusterMeta, *authstate.Manager) (*clusterClients, error)
-	buildNamespacesReadiness(*aggregateSnapshotService, string)
 	clientsAreOutdated(string, *clusterClients) bool
 	clusterClientsForID(string) *clusterClients
 	clusterLifecycleState(string) ClusterLifecycleState

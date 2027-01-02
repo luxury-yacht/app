@@ -12,7 +12,7 @@ import { requestData } from './dataAccess';
 import { readClusterCostReport } from './readers';
 import type { DataRequestReason } from './types';
 
-// `report` on a state other than loaded is the last ready report, kept on screen.
+// Keep the last priced or empty report so its inputs remain observed during a read.
 export type ClusterCostReportState =
   | { status: 'idle' | 'loading' | 'paused'; report?: backend.ClusterCostReport }
   | {
@@ -45,9 +45,10 @@ const ReportStatus = backend.ClusterCostReportStatus;
 const emptyState: ClusterCostReportState = { status: 'idle' };
 const reports = new Map<string, CostReportEntry>();
 const listeners = new Map<string, Set<() => void>>();
-let inputWatch: { clusterId: string; scope: string; release: () => void } | undefined;
-// Reads held until their cluster serves, as the refresh orchestrator holds
-// domain reads: a cluster still activating answers ClusterNotReady.
+let inputWatch:
+  | ({ clusterId: string } & ReturnType<typeof resourceStreamManager.observeInputs>)
+  | undefined;
+// A read waits for its cluster to serve. Automatic reads also wait for visibility.
 const heldReads = new Map<string, { scopeRevision: number; reason: DataRequestReason }>();
 const CLUSTER_NOT_READY = 'cluster-not-ready';
 const PRICES_PENDING = 'prices-pending';
@@ -56,32 +57,64 @@ const PRICES_PENDING = 'prices-pending';
 const readRetries = new Map<string, number>();
 const READ_RETRY_MAX_MS = 60_000;
 
+const canReadReport = (clusterId: string) =>
+  clusterReadiness.isServiceable(clusterId) && !clusterWorkspaceStore.getAuth(clusterId).hasError;
+
+const canStartRead = (clusterId: string, reason: DataRequestReason) =>
+  canReadReport(clusterId) && (reason === 'user' || !document.hidden);
+
 function watchCostInputs(clusterId?: string) {
   if (clusterId === inputWatch?.clusterId) {
     return;
   }
-  inputWatch?.release();
-  inputWatch = undefined;
+  if (inputWatch) {
+    const entry = reports.get(inputWatch.clusterId);
+    inputWatch.release();
+    inputWatch = undefined;
+    // The next subscription cannot replay changes missed while suspended.
+    if (entry && needsCostInputs(entry)) {
+      entry.inputsChanged = true;
+    }
+  }
   if (clusterId) {
     const scope = buildClusterRefreshScope('nodes', clusterId);
-    const release = resourceStreamManager.observeInputs('nodes', scope, (source) => {
+    const observer = resourceStreamManager.observeInputs('nodes', scope, (source) => {
       if (!source || source === 'object') {
         handleCostInputSignal(clusterId);
       }
     });
-    inputWatch = { clusterId, scope, release };
+    inputWatch = { clusterId, ...observer };
+    if (reports.get(clusterId)?.inputsChanged) {
+      handleCostInputSignal(clusterId);
+    }
   }
 }
 
+// The Nodes object clock also advances when the pod store changes a scheduled pod.
+// Only a priced or empty cluster changes its report when nodes or pods change.
+const tracksCostInputs = (report?: backend.ClusterCostReport) =>
+  report?.status === ReportStatus.ClusterCostReportStatusReady ||
+  report?.status === ReportStatus.ClusterCostReportStatusEmpty;
+
+// The backend lists nodes before it prices them. Start observing before even
+// the first read, then drop the observer if that report cannot use changes.
+const needsCostInputs = (entry: CostReportEntry) =>
+  entry.state.status === 'loading' || tracksCostInputs(entry.state.report);
+
 function reconcileCostInputWatch() {
   const { visibleClusterId } = clusterWorkspaceStore.getSnapshot();
-  const status = reports.get(visibleClusterId)?.state.report?.status;
-  // The Nodes object clock also advances when the pod store changes a scheduled pod.
-  // Only a priced or empty cluster changes its report when nodes or pods change.
-  const canWatch =
-    status === ReportStatus.ClusterCostReportStatusReady ||
-    status === ReportStatus.ClusterCostReportStatusEmpty;
-  watchCostInputs(canWatch ? visibleClusterId : undefined);
+  const entry = reports.get(visibleClusterId);
+  if (!entry || !needsCostInputs(entry)) {
+    watchCostInputs();
+    return;
+  }
+  if (canRefreshAutomatically() && canReadReport(visibleClusterId)) {
+    watchCostInputs(visibleClusterId);
+    return;
+  }
+  // A manual read can replace the report while the observer is still paused.
+  entry.inputsChanged = true;
+  watchCostInputs();
 }
 
 export function getClusterCostReportState(
@@ -162,7 +195,7 @@ function handleCostInputSignal(clusterId: string) {
   }
   entry.inputsChanged = true;
   // A read in flight schedules the recalculation when it settles.
-  if (entry.state.status !== 'loading') {
+  if (entry.state.status !== 'loading' && !entry.userRetry) {
     scheduleFallback(watch.clusterId, entry, changeDelay(entry));
   }
 }
@@ -173,7 +206,7 @@ const currentScopeRevision = (clusterId: string) =>
 
 // A held user read keeps its intent, so it still bypasses the reuse window and
 // runs while auto-refresh is paused.
-function holdUntilServiceable(clusterId: string, scopeRevision: number, reason: DataRequestReason) {
+function holdRead(clusterId: string, scopeRevision: number, reason: DataRequestReason) {
   const held = heldReads.get(clusterId);
   const keepsUser = held?.scopeRevision === scopeRevision && held.reason === 'user';
   heldReads.set(clusterId, { scopeRevision, reason: keepsUser ? 'user' : reason });
@@ -188,13 +221,12 @@ function takeHeldRead(clusterId: string, reason: DataRequestReason): DataRequest
 
 function replayHeldRead(clusterId: string) {
   const held = heldReads.get(clusterId);
-  // A hidden window holds an automatic read until it shows again.
-  if (!held || (held.reason !== 'user' && document.hidden)) {
+  if (!held || !canStartRead(clusterId, held.reason)) {
     return;
   }
   heldReads.delete(clusterId);
   // A read for a scope the workspace has since replaced would overwrite its report.
-  if (held && listeners.has(clusterId) && held.scopeRevision === currentScopeRevision(clusterId)) {
+  if (listeners.has(clusterId) && held.scopeRevision === currentScopeRevision(clusterId)) {
     void loadClusterCostReport(clusterId, held.scopeRevision, held.reason);
   }
 }
@@ -238,8 +270,8 @@ function holdNotReadyRead(
 ) {
   entry.state = { status: 'idle', report: retained };
   publish(clusterId);
-  holdUntilServiceable(clusterId, entry.scopeRevision, reason);
-  if (clusterReadiness.isServiceable(clusterId)) {
+  holdRead(clusterId, entry.scopeRevision, reason);
+  if (canReadReport(clusterId)) {
     const held = heldReads.get(clusterId)?.reason ?? reason;
     scheduleRetry(clusterId, entry, held, () => replayHeldRead(clusterId));
   }
@@ -269,10 +301,11 @@ function handleManualRefresh({ clusterId, isManual }: AppEvents['refresh:start']
   }
 }
 
-// Showing the window replays the automatic reads it held for clusters that serve.
+// Only automatic reads waited for visibility. User reads already have
+// their own retry timer or are waiting for the cluster to serve.
 function handleWindowShown() {
-  for (const clusterId of heldReads.keys()) {
-    if (clusterReadiness.isServiceable(clusterId)) {
+  for (const [clusterId, held] of heldReads) {
+    if (held.reason !== 'user') {
       replayHeldRead(clusterId);
     }
   }
@@ -280,10 +313,14 @@ function handleWindowShown() {
 }
 
 function handleAutoRefresh(enabled: boolean) {
+  reconcileCostInputWatch();
   for (const [clusterId, entry] of reports) {
+    if (entry.userRetry) {
+      continue;
+    }
     if (enabled && !document.hidden && listeners.has(clusterId)) {
       void loadClusterCostReport(clusterId, entry.scopeRevision, 'background');
-    } else if (!entry.userRetry) {
+    } else {
       cancelFallback(entry);
     }
   }
@@ -328,8 +365,8 @@ export async function loadClusterCostReport(
   scopeRevision: number,
   reason: DataRequestReason
 ): Promise<void> {
-  if (!clusterReadiness.isServiceable(clusterId)) {
-    holdUntilServiceable(clusterId, scopeRevision, reason);
+  if (!canStartRead(clusterId, reason)) {
+    holdRead(clusterId, scopeRevision, reason);
     return;
   }
   const intent = takeHeldRead(clusterId, reason);
@@ -350,8 +387,7 @@ export async function loadClusterCostReport(
     cancelFallback(currentEntry);
   }
   const report = previous?.state.report;
-  const retained =
-    report?.status === ReportStatus.ClusterCostReportStatusReady ? report : undefined;
+  const retained = tracksCostInputs(report) ? report : undefined;
   const entry: CostReportEntry = {
     scopeRevision,
     inputsChanged: false,
@@ -360,6 +396,25 @@ export async function loadClusterCostReport(
   };
   reports.set(clusterId, entry);
   publish(clusterId);
+  return readObservedReport(clusterId, entry, intent, retained);
+}
+
+async function readObservedReport(
+  clusterId: string,
+  entry: CostReportEntry,
+  intent: DataRequestReason,
+  retained?: backend.ClusterCostReport
+) {
+  if (inputWatch?.clusterId === clusterId) {
+    await inputWatch.admission;
+    if (reports.get(clusterId) !== entry) {
+      return;
+    }
+    if (!canStartRead(clusterId, intent)) {
+      holdNotReadyRead(clusterId, entry, entry.trailingUserRead ? 'user' : intent, retained);
+      return;
+    }
+  }
   const state = await readReport(clusterId, intent, retained);
   // A scope, credential, or permission change can retire this request before it resolves.
   if (reports.get(clusterId) === entry) {
@@ -386,6 +441,7 @@ function settleRead(
   }
   readRetries.delete(clusterId);
   entry.state = state;
+  entry.inputsChanged &&= tracksCostInputs(state.report);
   entry.checkedAt = Date.now();
   publish(clusterId);
   if (entry.trailingUserRead) {
@@ -434,9 +490,13 @@ export function attachClusterCostReportLifecycle(): () => void {
     subscribePreference('autoRefreshEnabled', handleAutoRefresh),
     eventBus.on('app:visibility-hidden', () => handleAutoRefresh(false)),
     eventBus.on('app:visibility-visible', handleWindowShown),
-
     eventBus.on('refresh:start', handleManualRefresh),
-    clusterReadiness.onBecameServiceable(replayHeldRead),
+    eventBus.on('cluster:auth:recovered', ({ clusterId }) => replayHeldRead(clusterId)),
+    clusterReadiness.onForegroundActivationStarted(reconcileCostInputWatch),
+    clusterReadiness.onBecameServiceable((clusterId) => {
+      reconcileCostInputWatch();
+      replayHeldRead(clusterId);
+    }),
     onCostProvidersChanged(() => invalidateCostReports('', true)),
     eventBus.on('cluster:scope-changed', ({ clusterId }) => invalidateCostReports(clusterId)),
     eventBus.on('cluster:permissions-changed', ({ clusterId }) =>

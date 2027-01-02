@@ -56,6 +56,9 @@ with its guard and flush order under [Close ordering](../frontend/dockable-panel
   bootstrap. The selection coordinator rechecks the page after queueing and
   commits membership in the directory. A renderer cannot add members with a
   navigation edit or a panel arrangement.
+- A new selection waits for all in-flight closes in its window, including
+  those started while it waited. Resume queued selections in request order.
+  An activation reply cannot restore membership removed by a later request.
 - `ApplyWorkspaceCommand` checks the Wails caller, admitted page and increasing
   sequence. An invalid field rejects the whole edit. A cluster transfer
   validates both participants and commits panels, route, layout and source
@@ -122,11 +125,18 @@ plugins enforce both.
 - **App window:** closing releases that view's cluster tabs. Docked panels stay
   in the directory and floating panels stay open.
 - **Cluster tab:** closing the last view asks every ready panel window of the
-  cluster first. Any denial or changed participant cancels the close.
+  cluster first. Any denial or changed participant cancels the close. After
+  waiting in the selection queue, recheck the initiating page, approvals
+  and whether a peer still owns the cluster. The last view releases its
+  approved panel references with the tab. Acknowledge that selection before
+  slow runtime cleanup so another window cannot inherit a closing panel.
 - **Panel window:** the native close is cancelled and routed through its
   renderer's guard, then removes its panels from the directory.
 - **Quit:** every ready window must approve one preflight before anything
-  closes. Never quit by closing views one at a time, because each close gives up
+  closes. Approval belongs to that registration of the window's guards.
+  Recheck the ready participants before committing quit or replacing the
+  current workspace. A late arrival, withdrawal or replacement invalidates
+  the approvals. Never quit by closing views one at a time, because each close gives up
   part of the selection the next launch restores.
 - A window is asked only while its renderer has announced readiness since its
   last page load. One that cannot answer, such as a crash screen, is closed

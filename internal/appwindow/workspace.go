@@ -79,8 +79,8 @@ func (r *Registry) announceRendererReady(windowName string, page int64) (bool, b
 	}
 	if _, ready := r.panelWorkspaceReady[windowName]; reloaded || !ready {
 		r.revokeClusterPanelClosesLocked(windowName)
+		r.markRendererReadyLocked(windowName)
 	}
-	r.markRendererReadyLocked(windowName)
 	queued := r.queuedWorkspaceEvents[windowName]
 	delete(r.queuedWorkspaceEvents, windowName)
 	return reloaded, revoked, queued
@@ -343,7 +343,6 @@ func (r *Registry) releaseNativePanelReference(windowName string) error {
 	if r.backend == nil {
 		return nil
 	}
-	r.backend.ReleaseWorkspaceWindow(windowName)
 	return r.backend.ReleasePanelCluster(windowName)
 }
 

@@ -150,7 +150,8 @@ func (b *NamespaceEventsBuilder) collectNamespaceEventSummaries(parsedScope Name
 	if !parsedScope.AllNamespaces {
 		ns = parsedScope.Namespace
 	}
-	return b.maintained.rowsInNamespace(ns), b.maintained.snapshotVersion(), nil
+	rows, version := b.maintained.snapshotRows()
+	return b.maintained.filterRows(rows, ns, nil), version, nil
 }
 
 func sortNamespaceEventSummaries(summaries []EventSummary) {

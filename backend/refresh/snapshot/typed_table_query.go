@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -230,8 +231,13 @@ func typedWindowEnvelope(table string, total int, exact bool, kinds []string, fa
 func (e ResourceQueryEnvelope) withDegraded(exact bool, issues []ResourceQueryIssue) ResourceQueryEnvelope {
 	e.TotalIsExact = e.TotalIsExact && exact
 	e.FacetsExact = e.FacetsExact && exact
-	for index := range e.FacetValues {
-		e.FacetValues[index].Exact = e.FacetValues[index].Exact && exact
+	if !exact {
+		// Other pages can still be encoding these cached facets. Only the
+		// exactness flags change here, so the options can stay shared.
+		e.FacetValues = slices.Clone(e.FacetValues)
+		for index := range e.FacetValues {
+			e.FacetValues[index].Exact = false
+		}
 	}
 	e.Completeness = resourceQueryCompleteness(exact)
 	// Append: the envelope may already carry issues (e.g. an unsupported sort).

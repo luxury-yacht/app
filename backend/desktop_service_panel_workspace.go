@@ -100,11 +100,11 @@ func (s *DesktopService) FailClusterTabTransfer(ctx context.Context, windowName,
 	return s.panelWindows.FailClusterTabTransfer(windowName, transferID)
 }
 
-func (s *DesktopService) CloseClusterView(ctx context.Context, windowName, clusterID string) (bool, error) {
+func (s *DesktopService) CloseClusterView(ctx context.Context, windowName, clusterID string, page int64) (bool, error) {
 	if err := validatePanelCommandCaller(ctx, windowName); err != nil {
 		return false, err
 	}
-	return s.panelWindows.CloseClusterView(ctx, windowName, clusterID)
+	return s.panelWindows.CloseClusterView(ctx, windowName, clusterID, page)
 }
 
 func (s *DesktopService) AcknowledgeClusterPanelClose(ctx context.Context, windowName, transactionID string, allowed bool) error {

@@ -349,10 +349,16 @@ describe('query transport recovery', () => {
 
   it('invalidates changes-only inputs once when a replacement watch covers a delivery gap', async () => {
     const report = vi.fn();
-    const release = manager.observeInputs(domain, alpha, report);
+    const { release, admission } = manager.observeInputs(domain, alpha, report);
+    const admitted = vi.fn();
+    void admission.then(admitted);
     const socket = connect();
     const [first] = socket.watches(alpha);
+    await Promise.resolve();
+    expect(admitted).not.toHaveBeenCalled();
     socket.answer(first, 'ACK');
+    await admission;
+    expect(admitted).toHaveBeenCalledWith(true);
     expect(report).not.toHaveBeenCalled();
     socket.onclose?.();
     await vi.advanceTimersByTimeAsync(2000);
@@ -369,13 +375,43 @@ describe('query transport recovery', () => {
     release();
   });
 
+  it.each(['timeout', 'disconnection', 'release'])(
+    'lets an input reader proceed if its first acknowledgement is interrupted by %s',
+    async (reason) => {
+      const report = vi.fn();
+      const { release, admission } = manager.observeInputs(domain, alpha, report);
+      const socket = connect();
+      if (reason === 'timeout') {
+        await vi.advanceTimersByTimeAsync(10_000);
+      } else if (reason === 'disconnection') {
+        socket.onclose?.();
+      } else {
+        release();
+      }
+      await expect(admission).resolves.toBe(false);
+      expect(report).not.toHaveBeenCalled();
+      release();
+    }
+  );
+
+  it('lets one input reader leave before the shared observation is acknowledged', async () => {
+    const first = manager.observeInputs(domain, alpha, vi.fn());
+    const second = manager.observeInputs(domain, alpha, vi.fn());
+    const socket = connect();
+    first.release();
+    socket.answer(socket.watches(alpha)[0], 'ACK');
+    await expect(first.admission).resolves.toBe(false);
+    await expect(second.admission).resolves.toBe(true);
+    second.release();
+  });
+
   it('does not let an input-only subscription replace, fail or cancel a full-page watch', async () => {
     const scope = 'alpha|';
     const socket = connect(scope);
     const [data] = socket.watches(scope);
     socket.answer(data, 'ACK');
     const report = vi.fn();
-    const release = manager.observeInputs(domain, scope, report);
+    const { release } = manager.observeInputs(domain, scope, report);
     const [inputs] = socket.watches(scope).filter((w) => w.changesOnly);
     socket.answer(inputs, 'ACK');
     socket.answer(inputs, 'MODIFIED', { signal: 'changed', source: 'object', version: 'object:2' });
@@ -461,7 +497,7 @@ describe('query wire guarantees', () => {
 it('counts initial answers outstanding for the exact cluster without including input-only watches', async () => {
   const socket = connect(alpha, beta);
   const [watch] = socket.watches(alpha);
-  const release = manager.observeInputs(domain, 'alpha|', vi.fn());
+  const { release } = manager.observeInputs(domain, 'alpha|', vi.fn());
   socket.answer(watch, 'ACK');
   expect(manager.pendingResults('alpha')).toBe(1);
   socket.answer(watch, 'RESULT', { sequence: '1', result: await result(alpha) });

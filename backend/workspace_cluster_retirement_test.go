@@ -98,7 +98,7 @@ func TestClusterTabCloseRetiresAPIClientsAndDiagnostics(t *testing.T) {
 			require.Len(t, diagnostics, len(selections))
 
 			closed := make(chan error, 1)
-			go func() { closed <- w.CloseClusterView("app-a", closingID) }()
+			go func() { closed <- w.closeTestView("app-a", closingID) }()
 			select {
 			case err := <-closed:
 				require.NoError(t, err)

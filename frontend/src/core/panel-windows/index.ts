@@ -230,8 +230,11 @@ export const onPanelWindowTransferFailed = (
   handler: (event: panelwindow.WindowTransferFailedEvent) => void
 ) => onEvent('panel-window:transfer-failed', handler);
 
-export const closeClusterView = (windowName: string, clusterId: string): Promise<boolean> =>
-  CloseClusterView(windowName, clusterId);
+export const closeClusterView = (
+  windowName: string,
+  clusterId: string,
+  page: number
+): Promise<boolean> => CloseClusterView(windowName, clusterId, page);
 export const acknowledgeClusterPanelClose = (
   windowName: string,
   transactionId: string,

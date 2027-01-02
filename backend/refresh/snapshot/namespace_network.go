@@ -34,10 +34,15 @@ const (
 	namespaceNetworkDiscoveryGroup   = "discovery.k8s.io"
 )
 
+type networkSource interface {
+	Snapshot(namespace string) ingest.Counts
+	ReadPublication(gvr schema.GroupVersionResource, copySinks func()) uint64
+}
+
 // NamespaceNetworkBuilder serves maintained rows joined with the same
 // per-Service counts Attention consumes.
 type NamespaceNetworkBuilder struct {
-	networkIngest         countSource
+	networkIngest         networkSource
 	includeServices       bool
 	includeEndpointSlices bool
 
@@ -126,7 +131,7 @@ func RegisterNamespaceNetworkDomain(
 		available:  available,
 		maintained: maintained,
 	}
-	if ingestManager != nil {
+	if ingestManager != nil && endpoints != nil && builder.includeEndpointSlices {
 		builder.networkIngest = indexedSource{ingestManager, endpoints}
 	}
 	return reg.Register(refresh.DomainConfig{
@@ -150,19 +155,12 @@ func (b *NamespaceNetworkBuilder) Build(ctx context.Context, scope string) (*ref
 	}
 	namespace := parsedScope.Namespace
 
-	// Sample the source revisions before reading the view. Both sink updates
-	// and the view's committed count precede the end of a store write.
-	version := ingestStoreRevision(b.networkIngest, EndpointSliceGVR)
-	if b.maintained != nil {
-		version += b.maintained.snapshotVersion()
-	}
-
 	sources := withTypedTableResourceReadiness(ctx, namespaceNetworkDomainName, []typedTableResourceSource{
 		{Kind: service.Identity.Kind, Group: ServiceGVR.Group, Resource: ServiceGVR.Resource, State: typedTableSourceState(b.includeServices)},
 		{Kind: endpointslice.Identity.Kind, Group: EndpointSliceGVR.Group, Resource: EndpointSliceGVR.Resource, State: typedTableSourceState(b.includeEndpointSlices), QueryKinds: []string{endpointslice.Identity.Kind, service.Identity.Kind}},
 	})
 	sources = append(sources, collectDescriptorSources(ctx, namespaceNetworkDomainName, b.available)...)
-	resources := b.rows(ctx, namespace, sources)
+	resources, version := b.rows(ctx, namespace, sources)
 	sortNetworkSummaries(resources)
 
 	issues := typedTableQueryResourceIssues(ctx, namespaceNetworkDomainName, query, sources)
@@ -196,28 +194,37 @@ func (b *NamespaceNetworkBuilder) Build(ctx context.Context, scope string) (*ref
 
 // A single visibility decision governs an EndpointSlice row and its
 // contribution to the owning Service, including a retained row after denial.
-func (b *NamespaceNetworkBuilder) rows(ctx context.Context, namespace string, sources []typedTableResourceSource) []NetworkSummary {
+func (b *NamespaceNetworkBuilder) rows(ctx context.Context, namespace string, sources []typedTableResourceSource) ([]NetworkSummary, uint64) {
 	if b.maintained == nil {
-		return nil
+		return nil, 0
 	}
 	visible := tableVisibility(ctx, namespaceNetworkDomainName, sources)
-	var endpoints ingest.Counts
-	if b.networkIngest != nil {
-		endpoints = b.networkIngest.Snapshot(namespace)
-	}
-	rows := b.maintained.rowsInNamespace(namespace)
-	result := rows[:0]
-	for _, row := range rows {
+	rows, endpoints, version := b.snapshotRows(namespace)
+	result := b.maintained.filterRows(rows, namespace, visible)
+	for i, row := range result {
 		ref := row.Ref
-		if !visible(ref.Kind, ref.Namespace) {
-			continue
-		}
 		if ref.Kind == service.Identity.Kind && visible(endpointslice.Identity.Kind, ref.Namespace) {
-			row = reaggregateServiceSummary(row, endpoints[ref.Namespace][ref.Name])
+			result[i] = reaggregateServiceSummary(row, endpoints[ref.Namespace][ref.Name])
 		}
-		result = append(result, row)
 	}
-	return result
+	return result, version
+}
+
+// EndpointSlice feeds both the count view and the table. Copy them under
+// the source lock, then release it before filtering, joining and sorting.
+func (b *NamespaceNetworkBuilder) snapshotRows(namespace string) ([]NetworkSummary, ingest.Counts, uint64) {
+	if b.networkIngest == nil {
+		rows, version := b.maintained.snapshotRows()
+		return rows, nil, version
+	}
+	var rows []NetworkSummary
+	var endpoints ingest.Counts
+	var version uint64
+	endpointVersion := b.networkIngest.ReadPublication(EndpointSliceGVR, func() {
+		endpoints = b.networkIngest.Snapshot(namespace)
+		rows, version = b.maintained.snapshotRows()
+	})
+	return rows, endpoints, version + endpointVersion
 }
 
 func sortNetworkSummaries(resources []NetworkSummary) {

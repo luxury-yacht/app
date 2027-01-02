@@ -22,36 +22,27 @@ import (
 type aggregateResourceStreamHandler struct {
 	mux *streammux.Handler
 
-	topologyMu   sync.RWMutex
-	builders     map[string]refresh.SnapshotBuilder
-	managers     map[string]*resourcestream.Manager
-	clusterNames map[string]string
+	topologyMu          sync.RWMutex
+	sources             map[string]*system.Subsystem
+	onNamespaceSnapshot namespaceSettlement
 }
 
 func (h *aggregateResourceStreamHandler) setTopology(subsystems map[string]*system.Subsystem) []string {
-	builders := make(map[string]refresh.SnapshotBuilder)
-	managers := make(map[string]*resourcestream.Manager)
-	clusterNames := make(map[string]string)
+	sources := make(map[string]*system.Subsystem)
 	for id, subsystem := range subsystems {
 		if subsystem == nil || subsystem.ResourceStream == nil {
 			continue
 		}
-		managers[id] = subsystem.ResourceStream
-		builders[id] = subsystem.SnapshotService
-		if subsystem.ClusterMeta.ClusterName != "" {
-			clusterNames[id] = subsystem.ClusterMeta.ClusterName
-		}
+		sources[id] = subsystem
 	}
 	h.topologyMu.Lock()
-	previousManagers := h.managers
-	h.builders = builders
-	h.managers = managers
-	h.clusterNames = clusterNames
+	previous := h.sources
+	h.sources = sources
 	h.topologyMu.Unlock()
 
 	replacedClusterIDs := make([]string, 0)
-	for clusterID, previousManager := range previousManagers {
-		if previousManager != nil && managers[clusterID] != previousManager {
+	for clusterID, old := range previous {
+		if sources[clusterID] != old {
 			replacedClusterIDs = append(replacedClusterIDs, clusterID)
 		}
 	}
@@ -61,13 +52,19 @@ func (h *aggregateResourceStreamHandler) setTopology(subsystems map[string]*syst
 func (h *aggregateResourceStreamHandler) managerFor(clusterID string) *resourcestream.Manager {
 	h.topologyMu.RLock()
 	defer h.topologyMu.RUnlock()
-	return h.managers[clusterID]
+	if source := h.sources[clusterID]; source != nil {
+		return source.ResourceStream
+	}
+	return nil
 }
 
 func (h *aggregateResourceStreamHandler) clusterNameFor(clusterID string) string {
 	h.topologyMu.RLock()
 	defer h.topologyMu.RUnlock()
-	return h.clusterNames[clusterID]
+	if source := h.sources[clusterID]; source != nil {
+		return source.ClusterMeta.ClusterName
+	}
+	return ""
 }
 
 // newAggregateResourceStreamHandler builds a multiplexed resource stream handler for all clusters.
@@ -132,11 +129,15 @@ func (h *aggregateResourceStreamHandler) watchQuery(ctx context.Context, name, s
 	id, _ := refresh.SplitClusterScope(scope)
 	h.topologyMu.RLock()
 	defer h.topologyMu.RUnlock()
-	manager := h.managers[id]
-	if manager == nil {
+	source := h.sources[id]
+	if source == nil {
 		return nil, errorstatus.ClusterNotReady(errors.New("resource stream unavailable for cluster"))
 	}
-	return manager.WatchQuery(ctx, h.builders[id], name, scope)
+	if source.SnapshotService == nil {
+		return nil, errorstatus.ClusterNotReady(errors.New("query service unavailable"))
+	}
+	builder := generationSnapshotBuilder{id, source, h.onNamespaceSnapshot}
+	return source.ResourceStream.WatchQuery(ctx, builder, name, scope)
 }
 
 // Only cost reports need a change notification without the input rows.

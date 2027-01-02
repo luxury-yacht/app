@@ -40,7 +40,9 @@ Kubernetes API work. Mechanics and transport:
 
 - Activation reads come from the lease. `NamespaceContext` keeps a passive
   startup lease for each open, ready cluster. It also holds the visible
-  cluster's lease. Restoring a window's initial cluster is passive.
+  cluster's lease. Restoring a window's initial cluster is passive. Readiness
+  during a hidden interval cannot start a passive finite read. When visibility
+  and automatic refresh return, the active leases reconcile once.
   Opening or moving a cluster into a new window marks its first page as a
   foreground visit. Opening in an empty window, switching tabs, returning
   from Global and following a namespace favorite also read namespaces,
@@ -62,7 +64,13 @@ Kubernetes API work. Mechanics and transport:
   This also applies while automatic refresh is paused. After cursor owners
   release invalid pages, surviving snapshot leases get one foreground read.
   Pausing during an active first load also lets the page finish with a finite
-  read. Neither case restarts passive subscriptions.
+  read. A manual refresh interrupted by a pause or hidden window also finishes
+  with a finite read if the same lease still owns it. Releasing a watch cannot
+  count as receiving fresh data. If automatic refresh resumes during a
+  manual read, finish that read before reopening its watch.
+  A readiness interruption preserves an unanswered foreground or manual read
+  only for its current lease. A previously submitted manual job needs a
+  fresh result on recovery, without another submission.
 - An interrupted foreground read can resume once the cluster both accepts
   credentials and serves requests. A released lease leaves no deferred
   request for the next visit. The runtime drops inactive page addresses
@@ -73,7 +81,9 @@ Kubernetes API work. Mechanics and transport:
 - Live Logs keeps lines across ordinary pauses and reconnects. A change in
   cluster access discards both retained lines and resume points. A forbidden
   stream also drops its lines. A per-container denial removes that target's
-  history and resume point, leaving its peers intact. Previous logs are a
+  history and resume point on both ends, leaving its peers intact. A CronJob
+  stops following a Pod when it loses its Job controller. A failed lookup
+  alone cannot establish that loss. Previous logs are a
   separate finite read and recheck access before publishing a replacement.
 - Disabling or switching a scope keeps its last data (`preserveState: true`).
 - A view across clusters holds one lease per cluster and touches only the leases
@@ -90,10 +100,19 @@ Kubernetes API work. Mechanics and transport:
   data.
 - **Cost report:** the Cost views and the Overview card share one store and its
   reuse window. Overview reads it only once the cluster serves. Retries run only
-  while a view shows it. The active cluster's report observes changes to the `nodes` object clock, so
-  a later visit knows what changed, and recalculates at most once a minute. While its
-  inputs are unchanged, a loaded report costs at most one node LIST per 15 minutes, even
-  without a price provider. A failed or unavailable report is read on each visit.
+  while a view shows it. The active cluster's report observes changes to the
+  `nodes` object clock while the cluster serves and passive work is enabled.
+  Observation starts before the first node read so a change during pricing
+  schedules a recalculation. A known outage allows the read to proceed.
+  Only priced or empty reports keep the observer after the read.
+  Resuming accounts for changes missed during a pause or disconnection, even
+  if observation began offline. A permission change clears the report at once.
+  A hidden window waits for visibility to replace it. Automatic recalculation
+  for input changes runs at most once a minute. A manual retry survives pauses
+  and input changes.
+  With unchanged inputs, a loaded report costs at most one node LIST per
+  15 minutes, even without a price provider. A failed or unavailable report
+  is read on each visit.
 
 ## Signals and source clocks
 
@@ -156,7 +175,8 @@ Payload and presentation: [resource-metrics.md](resource-metrics.md).
   permission change, or an auth recovery for that cluster. Browse and typed
   tables clear the denied answer and paging controls while keeping the
   requested address leased. Refresh Now can retry the same page and restore
-  its position. A change to cluster access invalidates the address too.
+  its position. A transient failure on retry follows normal recovery while
+  revoked rows stay absent. A change to cluster access invalidates the address too.
 - A failure notifies once per scope until it clears. Reselecting the scope does not
   notify again.
 - After 45 seconds without any frame on an open resource stream, the renderer

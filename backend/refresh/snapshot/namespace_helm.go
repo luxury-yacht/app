@@ -115,8 +115,8 @@ func (b *NamespaceHelmBuilder) Build(ctx context.Context, scope string) (*refres
 	sources := withTypedTableResourceReadiness(ctx, namespaceHelmDomainName, []typedTableResourceSource{{
 		Kind: resourcemodel.HelmReleaseGVK.Kind, Group: secret.Identity.Group, Resource: secret.Identity.Resource,
 	}})
-	summaries := b.maintained.visibleRows(namespaceFilter, tableVisibility(ctx, namespaceHelmDomainName, sources))
-	version := b.maintained.snapshotVersion()
+	rows, version := b.maintained.snapshotRows()
+	summaries := b.maintained.filterRows(rows, namespaceFilter, tableVisibility(ctx, namespaceHelmDomainName, sources))
 	// Builds must be deterministic for stable snapshot checksums.
 	sort.Slice(summaries, func(i, j int) bool {
 		if summaries[i].Ref.Namespace == summaries[j].Ref.Namespace {

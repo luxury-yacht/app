@@ -99,8 +99,10 @@ export const requestedPageToken = (
 
 // Both query adapters publish one page at a time. Their request and failure
 // policies differ, but cursors and the footer position have one owner.
-export function useCursorPageSession(hasPage: boolean) {
+export function useCursorPageSession(hasPage: boolean, failed: boolean) {
   const [page, setPage] = useState(initialPage);
+  const [navigating, setNavigating] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const currentPageRef = useRef(initialPage);
   const position = useRef<CursorPosition>({});
 
@@ -156,39 +158,67 @@ export function useCursorPageSession(hasPage: boolean) {
       pageIndex: reason === 'restart' ? 1 : currentPageRef.current.pageIndex,
     };
     currentPageRef.current = next;
+    setRecovering(false);
     setPage(next);
+  }, []);
+
+  // The next read can restart at page one, but the visible rows still
+  // belong to their old footer until a replacement actually lands.
+  const beginRecovery = useCallback((rank: number) => {
+    if (rank === 0) {
+      currentPageRef.current = initialPage;
+      position.current = {};
+    }
+    setRecovering(true);
   }, []);
 
   const publishPage = useCallback(
     (tokens: Omit<CursorPageState, 'pageIndex'>, bounds: PageBounds, landing?: PageLanding) => {
-      const total = settledTotal(bounds);
+      const counted = landing?.startRank !== undefined;
+      // The first read after a seek cannot prove the cursor still starts at
+      // that rank. Keep the counted position for the next ordinary update.
+      const handoff = position.current.counted && !counted && landing?.direction === 'current';
+      const total = handoff ? undefined : settledTotal(bounds);
       position.current = {
         total: total ?? position.current.total,
         orderRevision:
           total === undefined
             ? (position.current.orderRevision ?? bounds.orderRevision)
             : bounds.orderRevision,
-        counted: landing?.startRank !== undefined,
+        counted,
       };
       const pageIndex = landingPageIndex(currentPageRef.current.pageIndex, landing);
       const next = { ...tokens, pageIndex };
-      const previous = currentPageRef.current;
-      if (
-        previous.pageIndex !== pageIndex ||
-        previous.continueToken !== next.continueToken ||
-        previous.previousToken !== next.previousToken
-      ) {
-        currentPageRef.current = next;
-        setPage(next);
-      }
+      currentPageRef.current = next;
+      setRecovering(false);
+      setPage((previous) =>
+        previous.pageIndex === pageIndex &&
+        previous.continueToken === next.continueToken &&
+        previous.previousToken === next.previousToken
+          ? previous
+          : next
+      );
       return pageIndex;
     },
     []
   );
 
-  // A cluster switch discards the answer before the next lease starts.
-  // Retained rows must never expose the previous cluster's page controls.
-  return { ...(hasPage ? page : initialPage), resetPage, publishPage, recoveryRank };
+  // A failed recovery leaves the last page visible but its cursors unusable.
+  // An access or cluster change also withdraws the page itself.
+  const visible = hasPage ? page : initialPage;
+  const controls = recovering && failed ? initialPage : visible;
+  return {
+    pageIndex: visible.pageIndex,
+    continueToken: controls.continueToken,
+    previousToken: controls.previousToken,
+    isRequestingMore: navigating || (hasPage && recovering && !failed),
+    pageStale: navigating || recovering,
+    setNavigating,
+    beginRecovery,
+    resetPage,
+    publishPage,
+    recoveryRank,
+  };
 }
 
 // Only typing into an enabled query is delayed. A search set while the query

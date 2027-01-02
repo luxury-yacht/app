@@ -355,15 +355,21 @@ export class ClusterWorkspaceStore {
 
   async reconcileCommand<T extends { state: ClusterWorkspaceWireState }>(
     request: () => Promise<T>,
-    accept: () => boolean
+    accept: () => boolean,
+    kind: 'selection' | 'visibility' = 'selection'
   ): Promise<T> {
     const generation = this.generation;
+    // Activations only read membership. Order their snapshots with discovery
+    // reads so a delayed tab switch cannot restore a removed selection.
+    const acceptRead = kind === 'visibility' ? this.beginMembershipRead() : null;
     const liveFields = new Map<string, Set<LiveWorkspaceField>>();
     this.pendingHydrationFields.add(liveFields);
     try {
       const result = await request();
-      if (generation === this.generation && accept()) {
-        this.authoritativeGeneration++;
+      if (generation === this.generation && accept() && (!acceptRead || acceptRead())) {
+        if (kind === 'selection') {
+          this.authoritativeGeneration++;
+        }
         this.mergeWireState(result.state, liveFields);
       }
       return result;
@@ -395,21 +401,28 @@ export class ClusterWorkspaceStore {
     return this.readAndMerge();
   }
 
-  private readAndMerge(): Promise<ClusterWorkspaceWireState> {
-    const generation = this.generation;
+  private beginMembershipRead(): () => boolean {
     const authoritativeGeneration = this.authoritativeGeneration;
     const readSequence = ++this.nextReadSequence;
+    return () => {
+      if (
+        authoritativeGeneration !== this.authoritativeGeneration ||
+        readSequence < this.appliedReadSequence
+      ) {
+        return false;
+      }
+      this.appliedReadSequence = readSequence;
+      return true;
+    };
+  }
+
+  private readAndMerge(): Promise<ClusterWorkspaceWireState> {
+    const generation = this.generation;
+    const acceptRead = this.beginMembershipRead();
     const liveFields = new Map<string, Set<LiveWorkspaceField>>();
     this.pendingHydrationFields.add(liveFields);
     const pending = this.options.read().then((wire) => {
-      if (
-        this.references > 0 &&
-        generation === this.generation &&
-        authoritativeGeneration === this.authoritativeGeneration &&
-        readSequence >= this.appliedReadSequence &&
-        wire
-      ) {
-        this.appliedReadSequence = readSequence;
+      if (this.references > 0 && generation === this.generation && wire && acceptRead()) {
         this.mergeWireState(wire, liveFields);
       }
       return wire;
@@ -576,6 +589,7 @@ export class ClusterWorkspaceStore {
       ...current,
       auth: recoveringAuthState(current.auth, payload),
     }));
+    eventBus.emit('cluster:auth:recovering', { clusterId: payload.clusterId });
   }
 
   private handleAuthProgress(payload: DesktopEventPayload<'cluster:auth:progress'>): void {

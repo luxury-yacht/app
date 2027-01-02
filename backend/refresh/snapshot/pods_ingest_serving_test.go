@@ -2,15 +2,58 @@ package snapshot
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/testsupport"
 )
+
+func TestPodPagesUseTheObjectClockOfTheRowsTheyRead(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "c"}
+	ctx := WithClusterMeta(t.Context(), meta)
+	source := ingest.NewProjectingStore(NewPodIngestProjector(meta))
+	source.SetRetainTable(true)
+	maintained := newTypedMaintainedStore(meta, podQuerypageSchema(), podTableQueryAdapter())
+	source.AddSink(unpublishedSink(maintained, ""))
+	builder := &PodBuilder{maintained: maintained, perBuild: &perBuildStoreCache[PodSummary]{}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "web", ResourceVersion: "1"}}
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "web"}}
+	require.NoError(t, source.Add(pod))
+	// Record what each published clock actually contained. An export can
+	// race the watch between sampling the clock and copying a Pod row.
+	published := map[uint64]int32{maintained.snapshotVersion(): 0}
+	done := make(chan error, 1)
+	go func() {
+		for i := 2; i < 500; i++ {
+			pod.ResourceVersion = strconv.Itoa(i)
+			pod.Status.ContainerStatuses[0].RestartCount++
+			if err := source.Update(pod); err != nil {
+				done <- err
+				return
+			}
+			published[maintained.snapshotVersion()] = pod.Status.ContainerStatuses[0].RestartCount
+		}
+		done <- nil
+	}()
+	var pages []*refresh.Snapshot
+	for range 100 {
+		page, err := builder.Build(ctx, "c|namespace:team?limit=10")
+		require.NoError(t, err)
+		pages = append(pages, page)
+	}
+	require.NoError(t, <-done)
+	for _, page := range pages {
+		rows := page.Payload.(PodSnapshot).Rows
+		require.Len(t, rows, 1)
+		require.Equal(t, published[page.Version], rows[0].Restarts)
+	}
+}
 
 func TestPodBuilderReusesIngestedRowsAcrossBuildsAndPublishesUpdates(t *testing.T) {
 	meta := ClusterMeta{ClusterID: "cluster-a"}

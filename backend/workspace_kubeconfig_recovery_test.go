@@ -291,10 +291,10 @@ func TestSlowConnectionHoldsUpNoClusterEvents(t *testing.T) {
 func TestTabCommandsDoNotWaitForASlowConnection(t *testing.T) {
 	for name, command := range map[string]func(*kubeconfigRecoveryFixture){
 		"close the slow tab": func(f *kubeconfigRecoveryFixture) {
-			require.NoError(f.t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("slow"))))
+			require.NoError(f.t, f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("slow"))))
 		},
 		"close another tab": func(f *kubeconfigRecoveryFixture) {
-			require.NoError(f.t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("open"))))
+			require.NoError(f.t, f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("open"))))
 		},
 		"open a tab": func(f *kubeconfigRecoveryFixture) { require.Nil(f.t, f.open("open", "slow", "added")) },
 	} {
@@ -494,7 +494,7 @@ func TestTabWithoutKubeconfigDoesNotBlockOtherTabs(t *testing.T) {
 			f.settle()
 			f.requireConnected("c")
 			require.Len(t, f.Workspace.catalogTargets(), 3, "one lost kubeconfig must not stop the catalog of every cluster")
-			require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("b"))))
+			require.NoError(t, f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("b"))))
 			f.settle()
 			require.Equal(t, []string{f.tab("lost"), f.tab("c")}, f.Workspace.GetSelectedKubeconfigs())
 			require.NotNil(t, f.open("lost", "c", "never-existed"), "a tab that is not open yet still needs a kubeconfig")
@@ -730,7 +730,7 @@ func TestObsoleteConnectionWorkIsContinued(t *testing.T) {
 func TestCommandsIssuedTogetherDoNotWaitForASlowConnection(t *testing.T) {
 	for name, second := range map[string]func(*kubeconfigRecoveryFixture) error{
 		"close another tab": func(f *kubeconfigRecoveryFixture) error {
-			return f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("b")))
+			return f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("b")))
 		},
 		"save the folders": func(f *kubeconfigRecoveryFixture) error {
 			return f.Workspace.SetKubeconfigSearchPaths([]string{f.dir, f.t.TempDir()})
@@ -765,7 +765,7 @@ func TestCommandsIssuedTogetherDoNotWaitForASlowConnection(t *testing.T) {
 				require.Eventually(t, func() bool { return f.Workspace.selectionWaiting.Load() == count }, 2*time.Second, time.Millisecond)
 			}
 			requireWaiting(1) // The connection the holder cancelled.
-			go func() { results <- f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("a"))) }()
+			go func() { results <- f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("a"))) }()
 			requireWaiting(2)
 			go func() { results <- second(f) }()
 			requireWaiting(3)

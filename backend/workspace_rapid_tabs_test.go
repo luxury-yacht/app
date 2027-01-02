@@ -51,7 +51,7 @@ func TestWorkspaceTabAdmissionAndCloseDoNotWaitForConnection(t *testing.T) {
 		t.Fatal("opening the tab waited for the cluster connection")
 	}
 	closed := make(chan error, 1)
-	go func() { closed <- w.CloseClusterView("app-a", clusterIDOf("/tmp/config:slow")) }()
+	go func() { closed <- w.closeTestView("app-a", clusterIDOf("/tmp/config:slow")) }()
 	select {
 	case err := <-closed:
 		require.NoError(t, err)

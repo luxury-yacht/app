@@ -47,6 +47,7 @@ export interface AppEvents {
 
   // Auth events — bridged from the Wails runtime by ClusterWorkspaceStore.
   'cluster:auth:failed': { clusterId: string };
+  'cluster:auth:recovering': { clusterId: string };
   'cluster:auth:recovered': { clusterId: string };
 
   // A cluster's namespace scope changed and its refresh subsystem finished

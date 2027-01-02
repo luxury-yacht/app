@@ -184,7 +184,9 @@ describe('GlobalShortcuts', () => {
 
     await menu('menu:close');
 
-    expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, prod.clusterId]]);
+    expect(app.backend.calls('CloseClusterView')).toEqual([
+      [app.windowName, prod.clusterId, expect.any(Number)],
+    ]);
     expect(view.owners().kubeconfig.selectedKubeconfigs).toEqual([dev.selection]);
     expect(view.owners().kubeconfig.selectedClusterId).toBe(dev.clusterId);
     expect(WailsWindow.Close).not.toHaveBeenCalled();
@@ -196,7 +198,9 @@ describe('GlobalShortcuts', () => {
 
     await press('w', primary());
 
-    expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, dev.clusterId]]);
+    expect(app.backend.calls('CloseClusterView')).toEqual([
+      [app.windowName, dev.clusterId, expect.any(Number)],
+    ]);
     expect(view.owners().kubeconfig.selectedKubeconfigs).toEqual([]);
     expect(WailsWindow.Close).not.toHaveBeenCalled();
   });

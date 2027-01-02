@@ -630,7 +630,15 @@ func (r *containerLogRun) applyPodEvent(ctx context.Context, event podEvent) {
 	if unchanged {
 		return
 	}
-	if !r.ownsPod(ctx, event.pod) {
+	owned, err := r.podWatch.Owns(ctx, event.pod)
+	if err != nil {
+		// Keep an existing follower while the next update can retry the lookup.
+		r.streamer.logger.Debug(fmt.Sprintf("containerlogsstream: pod ownership lookup failed: %v", err), logsources.ContainerLogsStream)
+		return
+	}
+	if !owned || !r.opts.Selection.MatchPod(event.pod.Name) {
+		// An orphaned Pod can still match the informer's label selector.
+		r.removePod(ctx, event.pod.Name)
 		return
 	}
 	r.mu.Lock()
@@ -645,14 +653,6 @@ func (r *containerLogRun) applyPodEvent(ctx context.Context, event podEvent) {
 func (r *containerLogRun) holdsVersionLocked(pod *corev1.Pod) bool {
 	held, ok := r.currentPods[pod.Name]
 	return ok && pod.ResourceVersion != "" && held.ResourceVersion == pod.ResourceVersion
-}
-
-func (r *containerLogRun) ownsPod(ctx context.Context, pod *corev1.Pod) bool {
-	owned, err := r.podWatch.Owns(ctx, pod)
-	if err != nil {
-		r.streamer.logger.Debug(fmt.Sprintf("containerlogsstream: pod ownership lookup failed: %v", err), logsources.ContainerLogsStream)
-	}
-	return owned && r.opts.Selection.MatchPod(pod.Name)
 }
 
 // removeUnlistedSeeds removes the resolved pods the informer's first list did
@@ -674,7 +674,10 @@ func (r *containerLogRun) removeUnlistedSeeds(ctx context.Context) {
 // pod recreated with the same name starts fresh.
 func (r *containerLogRun) removePod(ctx context.Context, name string) {
 	r.mu.Lock()
-	_, known := r.currentPods[name]
+	if _, known := r.currentPods[name]; !known {
+		r.mu.Unlock()
+		return
+	}
 	delete(r.currentPods, name)
 	prefix := r.opts.Namespace + "/" + name + "/"
 	for key := range r.cursors {
@@ -688,10 +691,8 @@ func (r *containerLogRun) removePod(ctx context.Context, name string) {
 		}
 	}
 	r.mu.Unlock()
-	if known {
-		r.scheduleRemoval(ctx, name)
-		r.reconcileTargets(ctx)
-	}
+	r.scheduleRemoval(ctx, name)
+	r.reconcileTargets(ctx)
 }
 
 // scheduleRemoval names the pod to the client once the grace has passed, so it
@@ -879,6 +880,12 @@ func (s *containerFollowSession) handleOpenFailure(ctx context.Context, err erro
 
 func (s *containerFollowSession) reportOpenFailure(err error) {
 	issue := containerlogs.NewTargetIssue(s.target.pod, s.target.ref(), err)
+	if issue.State == containerlogs.IssueForbidden {
+		// The client drops this target's history on denial. A later grant
+		// must replay its bounded tail, including the previous cursor line.
+		s.cursor = containerlogs.ResumeCursor{}
+		s.target.historySince = time.Time{}
+	}
 	if issue.State != containerlogs.IssueUnavailable {
 		s.streamer.logger.Warn(fmt.Sprintf(
 			"containerlogsstream: follow failed for %s/%s/%s: %v",

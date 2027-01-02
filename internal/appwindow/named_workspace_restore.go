@@ -213,7 +213,7 @@ func (r *Registry) replaceNamedWorkspace(ctx context.Context, source string, sna
 		return err
 	}
 	defer r.activeRestore.Store(nil)
-	replacedClusters, err := r.handOverPanelDirectory(ctx, restore, snapshot)
+	replacedClusters, err := r.handOverPanelDirectory(ctx, restore, snapshot, guard.readyRenderers)
 	if err != nil {
 		return err
 	}
@@ -305,7 +305,7 @@ func (r *Registry) keepPreviousWindows(restore *namedWorkspaceRestore) error {
 // the directory rejects the hand-over if anything changed it since the windows
 // approved, a removed cluster included. It returns the clusters whose panel
 // workspaces the previous windows held.
-func (r *Registry) handOverPanelDirectory(ctx context.Context, restore *namedWorkspaceRestore, snapshot panelwindow.NamedWorkspace) ([]string, error) {
+func (r *Registry) handOverPanelDirectory(ctx context.Context, restore *namedWorkspaceRestore, snapshot panelwindow.NamedWorkspace, approved readyRenderers) ([]string, error) {
 	revision, err := r.workspace.WorkspaceCaptureRevision()
 	if err != nil {
 		return nil, err
@@ -325,7 +325,7 @@ func (r *Registry) handOverPanelDirectory(ctx context.Context, restore *namedWor
 	}
 	replacedClusters := r.workspace.PanelClusters()
 	if err == nil {
-		err = r.workspace.ClearForNamedWorkspace(revision)
+		err = r.clearApprovedWorkspace(revision, approved)
 	}
 	if err != nil {
 		// A seed that failed part-way can still have recorded its claim.
@@ -334,6 +334,17 @@ func (r *Registry) handOverPanelDirectory(ctx context.Context, restore *namedWor
 		return nil, err
 	}
 	return replacedClusters, nil
+}
+
+// Claiming the saved clusters can wait on selection work. Keep readiness
+// stable across the final consent check and the directory handover.
+func (r *Registry) clearApprovedWorkspace(revision uint64, approved readyRenderers) error {
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
+	if !r.sameRenderersLocked(approved) {
+		return panelwindow.WorkspaceConflict("a window changed while switching workspace; try again")
+	}
+	return r.workspace.ClearForNamedWorkspace(revision)
 }
 
 // quitWithoutWindows finishes what closing the last window means. The windows
@@ -439,7 +450,8 @@ func (r *Registry) restoredWindowOpen(target namedWorkspaceTarget) bool {
 }
 
 func (r *Registry) beginWorkspaceReplacement(source string, participants []string) (*applicationQuitPreflight, error) {
-	if !slices.Contains(participants, source) || !slices.Equal(participants, r.readyWorkspaceNames()) || r.clusterViewMoving() {
+	ready := r.readyRenderers()
+	if !slices.Contains(participants, source) || !slices.Equal(participants, ready.participants) || r.clusterViewMoving() {
 		return nil, panelwindow.WorkspaceConflict("wait for all windows to finish opening or moving before switching")
 	}
 	r.quitMu.Lock()
@@ -447,13 +459,13 @@ func (r *Registry) beginWorkspaceReplacement(source string, participants []strin
 	if r.pendingQuit != nil {
 		return nil, panelwindow.WorkspaceConflict("another window close or workspace switch is in progress")
 	}
-	pending := r.beginApplicationQuitPreflightLocked(participants)
+	pending := r.beginApplicationQuitPreflightLocked(ready)
 	pending.replacement = make(chan error, 1)
 	return pending, nil
 }
 
 func (r *Registry) waitForWorkspaceReplacement(ctx context.Context, guard *applicationQuitPreflight) error {
-	r.emitApplicationQuitPreflight(guard, guard.participants)
+	r.emitApplicationQuitPreflight(guard)
 	select {
 	case err := <-guard.replacement:
 		return err

@@ -63,7 +63,7 @@ type Watch = {
   readonly domain: DoorbellDomain;
   readonly scope: string;
   readonly inputs?: Set<InputListener>;
-  readonly waiters: Set<() => void>;
+  readonly waiters: Set<(answered: boolean) => void>;
   state: QueryState;
   fresh: boolean;
   correlationId?: string;
@@ -161,11 +161,22 @@ export class ResourceStreamManager {
   observeInputs(domain: DoorbellDomain, scope: string, invalidated: InputListener) {
     const watch = this.open(domain, scope, { inputs: true });
     watch.inputs?.add(invalidated);
-    return () => {
+    // An input observer has no initial result. Its ACK is the point after
+    // which a separate read cannot miss a change. A known outage must not
+    // block that read, since the reconnect will invalidate its inputs.
+    const { state } = watch;
+    const controller = new AbortController();
+    const admission =
+      state.phase === 'live' || (state.phase === 'queued' && !state.reason)
+        ? this.waitForAnswer(watch, controller.signal)
+        : Promise.resolve(false);
+    const release = () => {
+      controller.abort();
       if (watch.inputs?.delete(invalidated) && !watch.inputs.size) {
         this.release(watch);
       }
     };
+    return { release, admission };
   }
 
   start(domain: DoorbellDomain, scope: string, correlationId?: string) {
@@ -198,7 +209,9 @@ export class ResourceStreamManager {
       scope,
       inputs: inputs ? new Set() : undefined,
       waiters: new Set(),
-      state: initial ?? { phase: 'queued' },
+      // A changes-only observer created during backoff also missed changes
+      // before its first ACK, even if the next connection succeeds.
+      state: initial ?? { phase: 'queued', reason: this.connectionFailure },
       fresh: false,
       correlationId,
     };
@@ -256,6 +269,9 @@ export class ResourceStreamManager {
     clearTimeout(watch.timer);
     const { state, domain, scope, clusterId } = watch;
     watch.state = next;
+    if (watch.inputs) {
+      this.settle(watch, false);
+    }
     if (state.phase === 'disconnected') {
       state.controller.abort();
     } else if (state.phase === 'live') {
@@ -428,19 +444,28 @@ export class ResourceStreamManager {
     }
   }
 
+  private acknowledge(watch: Watch, query: LiveQuery) {
+    clearTimeout(watch.timer);
+    this.report(watch, 'healthy', 'confirmed');
+    // Full watches replay a page. Changes-only consumers must recheck
+    // their inputs once after any gap, even if the source is now quiet.
+    if (!watch.inputs) {
+      return;
+    }
+    query.answered = true;
+    this.settle(watch);
+    if (query.missedChanges) {
+      query.missedChanges = false;
+      for (const notify of watch.inputs) {
+        notify();
+      }
+    }
+  }
+
   private accept(watch: Watch, query: LiveQuery, message: ResourceStreamServerMessage) {
     switch (message.type) {
       case 'ACK':
-        clearTimeout(watch.timer);
-        this.report(watch, 'healthy', 'confirmed');
-        // Full watches replay a page. Changes-only consumers must recheck
-        // their inputs once after any gap, even if the source is now quiet.
-        if (query.missedChanges) {
-          query.missedChanges = false;
-          watch.inputs?.forEach((notify) => {
-            notify();
-          });
-        }
+        this.acknowledge(watch, query);
         return;
       case 'COMPLETE':
         this.retry(watch, 'generation retired');
@@ -537,29 +562,34 @@ export class ResourceStreamManager {
     }
   }
 
-  private settle(watch: Watch) {
+  private settle(watch: Watch, answered = true) {
     for (const done of watch.waiters) {
-      done();
+      done(answered);
     }
   }
 
   // Readers can leave independently. Only releasing the lease cancels the query.
   wait(domain: DoorbellDomain, scope: string, signal?: AbortSignal) {
     const watch = this.watches.get(key(domain, scope));
-    if (!watch || signal?.aborted || watch.state.phase === 'rejected') {
-      return Promise.resolve();
+    if (!watch || signal?.aborted) {
+      return Promise.resolve(false);
     }
-    if ('answered' in watch.state && watch.state.answered) {
-      return Promise.resolve();
+    return this.waitForAnswer(watch, signal);
+  }
+
+  private waitForAnswer(watch: Watch, signal?: AbortSignal) {
+    if (watch.state.phase === 'rejected' || ('answered' in watch.state && watch.state.answered)) {
+      return Promise.resolve(true);
     }
-    return new Promise<void>((resolve) => {
-      const done = () => {
+    return new Promise<boolean>((resolve) => {
+      const abort = () => done(false);
+      const done = (answered: boolean) => {
         watch.waiters.delete(done);
-        signal?.removeEventListener('abort', done);
-        resolve();
+        signal?.removeEventListener('abort', abort);
+        resolve(answered);
       };
       watch.waiters.add(done);
-      signal?.addEventListener('abort', done, { once: true });
+      signal?.addEventListener('abort', abort, { once: true });
     });
   }
 
@@ -600,7 +630,7 @@ export class ResourceStreamManager {
     }
     this.watches.delete(watch.address);
     this.retire(watch, { phase: 'queued' });
-    this.settle(watch);
+    this.settle(watch, false);
     if (!this.watches.size) {
       this.connected = false;
       this.connectionFailure = undefined;

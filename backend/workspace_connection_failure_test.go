@@ -86,7 +86,7 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 			case "close":
 				w.selectedKubeconfigs = append(append([]string{}, selections...), "/tmp/config:closing")
 				w.GetClusterWorkspaceStateForWindow("app-a")
-				require.NoError(t, w.CloseClusterView("app-a", clusterIDOf("/tmp/config:closing")))
+				require.NoError(t, w.closeTestView("app-a", clusterIDOf("/tmp/config:closing")))
 			case "startup":
 				w.selectedKubeconfigs = selections
 				require.ErrorContains(t, w.connectSelectedClustersAtStartup(context.Background()), "construction failed")
@@ -101,7 +101,7 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 			// Closing the only serving tab must retire its routes even when every
 			// remaining client build fails again.
 			w.GetClusterWorkspaceStateForWindow("app-a")
-			require.NoError(t, w.CloseClusterView("app-a", clusterIDOf("/tmp/config:good")))
+			require.NoError(t, w.closeTestView("app-a", clusterIDOf("/tmp/config:good")))
 			require.True(t, w.waitForSelectionMutationIdle(time.Second))
 			require.Equal(t, []string{"/tmp/config:bad"}, w.GetSelectedKubeconfigs())
 			require.Nil(t, app.Refresh.getRefreshSubsystem(clusterIDOf("/tmp/config:good")))

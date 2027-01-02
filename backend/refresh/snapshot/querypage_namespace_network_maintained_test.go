@@ -18,12 +18,129 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/kindregistry"
 	"github.com/luxury-yacht/app/backend/kind/streamspec"
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/service"
 )
+
+type changingNetworkSource struct {
+	networkSource
+	onRead func()
+}
+
+func (s changingNetworkSource) Snapshot(namespace string) ingest.Counts {
+	s.onRead()
+	return s.networkSource.Snapshot(namespace)
+}
+
+// A watch add publishes the Service count before notifying the table sink.
+// A page racing that add must return both changes or neither, with the
+// corresponding object clock for an export that spans several pages.
+func TestNetworkPagePublishesEndpointCountAndSliceTogether(t *testing.T) {
+	t.Parallel()
+	meta := testClusterMeta()
+	manager := ingestManagerForTest(t)
+	require.True(t, manager.RegisterReflector(EndpointSliceGVR, EndpointSliceGVK, NewEndpointSliceIngestProjector(meta), false))
+	views, err := RegisterRelationshipViews(manager, meta.ClusterID)
+	require.NoError(t, err)
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "team", ResourceVersion: "1"}}
+	builder := &NamespaceNetworkBuilder{networkIngest: newFakeNetworkIngestSource(meta, svc), includeServices: true, includeEndpointSlices: true}
+	seedNetworkMaintained(builder, meta, networkCollectIndexer(networkIndexers{}))
+	require.True(t, manager.AddBundleSink(EndpointSliceGVR, unpublishedSink(builder.maintained, "EndpointSlice")))
+	source := indexedSource{manager, views.ServiceEndpoints}
+	builder.networkIngest = source
+	read := func() *refresh.Snapshot {
+		t.Helper()
+		page, err := builder.Build(WithClusterMeta(t.Context(), meta), meta.ClusterID+"|namespace:team?limit=10")
+		require.NoError(t, err)
+		return page
+	}
+	before := read()
+	slice := &discoveryv1.EndpointSlice{
+		ObjectMeta:  metav1.ObjectMeta{Name: "web-a", Namespace: "team", ResourceVersion: "2", Labels: map[string]string{discoveryv1.LabelServiceName: "web"}},
+		AddressType: discoveryv1.AddressTypeIPv4,
+		Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{"10.1.0.1"}, Conditions: discoveryv1.EndpointConditions{Ready: new(true)}}},
+	}
+	counted, resume := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	views.ServiceEndpoints.Observe(func(string, string) {
+		close(counted)
+		<-resume
+	})
+	store := manager.StoreFor(EndpointSliceGVR)
+	builder.networkIngest = changingNetworkSource{source, func() {
+		go func() { done <- store.Add(slice) }()
+		// An in-progress read can hold the watch back until its copy is complete.
+		select {
+		case <-counted:
+		case <-time.After(50 * time.Millisecond):
+		}
+	}}
+	during := read()
+	close(resume)
+	require.NoError(t, <-done)
+	builder.networkIngest = source
+	after := read()
+	require.Greater(t, after.Version, before.Version)
+	require.Len(t, before.Payload.(NamespaceNetworkSnapshot).Rows, 1)
+	rows := after.Payload.(NamespaceNetworkSnapshot).Rows
+	require.Len(t, rows, 2)
+	web, ok := findNetworkSummary(rows, "Service", "web")
+	require.True(t, ok)
+	require.Contains(t, resourcemodel.DetailSegmentsText(web.Details), "Endpoints: 1")
+	published := map[uint64]any{before.Version: before.Payload, after.Version: after.Payload}
+	require.Equal(t, published[during.Version], during.Payload)
+}
+
+func TestNetworkWithoutEndpointCountsStillServesServices(t *testing.T) {
+	meta := testClusterMeta()
+	manager := ingestManagerForTest(t)
+	require.True(t, manager.RegisterReflector(ServiceGVR, ServiceGVK, NewServiceIngestProjector(meta), false))
+	reg := domain.New()
+	allowed := domainpermissions.AllowedResources{permissions.ResourceKey("", "services"): true}
+	require.NoError(t, RegisterNamespaceNetworkDomain(reg, allowed, meta, manager, nil, nil))
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "team", ResourceVersion: "1"}}
+	require.NoError(t, manager.StoreFor(ServiceGVR).Add(svc))
+	page, err := reg.Build(WithClusterMeta(t.Context(), meta), namespaceNetworkDomainName, meta.ClusterID+"|namespace:team?limit=10&kinds=Service")
+	require.NoError(t, err)
+	result := page.Payload.(NamespaceNetworkSnapshot)
+	require.Len(t, result.Rows, 1)
+	require.Equal(t, "web", result.Rows[0].Ref.Name)
+	require.False(t, result.TotalIsExact)
+}
+
+// A Service can disappear while the table reads its EndpointSlice counts.
+// Two export pages with the same object clock must see the same Services.
+func TestNetworkPageKeepsTheServiceClockDuringAnEndpointJoin(t *testing.T) {
+	meta := testClusterMeta()
+	ctx := WithClusterMeta(t.Context(), meta)
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "team", ResourceVersion: "1"}}
+	source := newFakeNetworkIngestSource(meta, svc)
+	builder := &NamespaceNetworkBuilder{networkIngest: source, includeServices: true, includeEndpointSlices: true}
+	seedNetworkMaintained(builder, meta, networkCollectIndexer(networkIndexers{}))
+	read := func() (int, uint64) {
+		t.Helper()
+		page, err := builder.Build(ctx, meta.ClusterID+"|namespace:team?limit=10")
+		require.NoError(t, err)
+		return len(page.Payload.(NamespaceNetworkSnapshot).Rows), page.Version
+	}
+	before, old := read()
+	require.Equal(t, 1, before)
+	builder.networkIngest = changingNetworkSource{source, func() {
+		unpublishedSink(builder.maintained, "Service").DeleteBundle(source.bundles[ServiceGVR][0])
+	}}
+	during, current := read()
+	builder.networkIngest = source
+	after, next := read()
+	require.Zero(t, after)
+	require.Greater(t, next, old)
+	published := map[uint64]int{old: before, next: after}
+	require.Contains(t, published, current)
+	require.Equal(t, published[current], during)
+}
 
 // seedNetworkMaintained wires a fresh Sink-fed maintained store onto the builder and feeds it
 // the domain's OWN-rows the builder's own test sources carry — exactly the production wiring:

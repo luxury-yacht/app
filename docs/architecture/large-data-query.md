@@ -31,6 +31,17 @@ Shared rules and table modes live in [large data](large-data.md).
   resource) and no flat identity copies, plus stable projected fields; the
   envelope carries backend predicates, facets, exactness flags,
   partial/degraded issues, and an object revision reference.
+- A maintained table reads the rows, cursor or anchor, order revision,
+  totals, filter choices and source version from one publication. Concurrent
+  readers share the index. A watch update waits until the page and its metadata
+  are complete. A namespace relist publishes its deletes and upserts together,
+  leaving sibling namespaces intact.
+- The Network table copies Service endpoint counts, the EndpointSlice source
+  revision and table rows under the source read lock. Release it before
+  filtering or sorting. The copy must never read another source.
+- Cached results stay immutable through delivery. A page that downgrades
+  facet accuracy owns the descriptors it changes, even if another page
+  uses the same cached rows and filter choices.
 - CPU/memory usage is joined at serve, with no metric-domain query contracts
   ([resource metrics](resource-metrics.md)); metric sorts (`usageSortValue`)
   use the same keyset cursor as every sort.
@@ -133,8 +144,9 @@ treats each published result as immutable.
   while its position changes. After page one, a changed exact total or
   `orderRevision` triggers one seek to the intended position unless the
   last page still lines up. This can cost one seek for changes entirely
-  after the page. A change during the handoff to the new cursor cannot
-  trigger another seek. A failed correction during navigation restores
+  after the page. During the handoff to the new cursor, keep the counted
+  position for comparison on the next ordinary update. This defers a second
+  correction without starting a seek loop. A failed correction during navigation restores
   the previous page. Approximate totals never trigger a seek.
 - A denied page clears the rows and controls. A retry at the same address
   compares the last exact total and order revision to repair a moved cursor.

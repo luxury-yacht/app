@@ -8,7 +8,7 @@ import (
 )
 
 func TestQuitSettlementKeepsApprovalFrozenUntilProcessHandoff(t *testing.T) {
-	for _, outcome := range []string{"denied", "collection-timeout", "delivery-failed", "quit-unavailable", "handoff-timeout", "persistence-denied", "approved"} {
+	for _, outcome := range []string{"denied", "approved-window-withdrew", "collection-timeout", "delivery-failed", "quit-unavailable", "handoff-timeout", "persistence-denied", "approved"} {
 		t.Run(outcome, func(t *testing.T) {
 			registry, backend, source, panels := clusterCloseFixture(t)
 			readyAppWindow(registry, source)
@@ -50,6 +50,13 @@ func TestQuitSettlementKeepsApprovalFrozenUntilProcessHandoff(t *testing.T) {
 					registry.expireApplicationQuitPreflight(collecting)
 				case "denied":
 					require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(panels[0], id, false))
+				case "approved-window-withdrew":
+					require.NoError(t, registry.WithdrawRendererReady(source, 2))
+					require.NoError(t, registry.AcknowledgePanelWorkspaceReady(source, 2))
+					for _, panel := range panels {
+						require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(panel, id, true))
+					}
+					require.Zero(t, quitRequests, "the new renderer never approved this quit")
 				default:
 					for i, panel := range panels {
 						err := registry.AcknowledgeApplicationQuitPreflight(panel, id, true)
@@ -95,6 +102,99 @@ func TestQuitSettlementKeepsApprovalFrozenUntilProcessHandoff(t *testing.T) {
 			}
 			require.False(t, registry.PrepareApplicationQuit())
 			require.NotEqual(t, previousID, id, "a rejected handoff permits a fresh quit attempt")
+		})
+	}
+}
+
+func TestWorkspaceSwitchAbortsWhenAnApprovedRendererReloadsWhileAPeerDecides(t *testing.T) {
+	backend := &recordingLifecycleBackend{windowClusters: map[string][]string{}}
+	registry, source := switchRegistry(t, backend, new([]panelwindow.NamedWorkspaceWarningsEvent))
+	peer := registry.Create(false).Name()
+	approve := registry.emitWindowEvent
+	var approved string
+	registry.emitWindowEvent = func(window, event string, data any) bool {
+		if event == panelwindow.ApplicationQuitPreflightRequestedEventName {
+			if approved != "" {
+				// A new page can announce without the old page first withdrawing.
+				require.NoError(t, registry.AcknowledgePanelWorkspaceReady(approved, 2))
+			}
+			approved = window
+		}
+		return approve(window, event, data)
+	}
+
+	err := registry.OpenNamedWorkspace(t.Context(), source, oneAppWindowWorkspace())
+	var conflict panelwindow.WorkspaceConflict
+	require.ErrorAs(t, err, &conflict)
+	require.ElementsMatch(t, []string{source, peer}, registry.lifecycle.Names())
+	registry.emitWindowEvent = approve
+	require.NoError(t, registry.OpenNamedWorkspace(t.Context(), source, oneAppWindowWorkspace()))
+}
+
+func TestWorkspaceSwitchRechecksConsentAfterClaimingTheSavedClusters(t *testing.T) {
+	backend := &recordingLifecycleBackend{windowClusters: map[string][]string{}, availableWorkspaceClusters: []string{"cluster-a"}}
+	registry, source := switchRegistry(t, backend, new([]panelwindow.NamedWorkspaceWarningsEvent))
+	require.NoError(t, registry.AcknowledgePanelWorkspaceReady(source, 1))
+	backend.onSeed = func(string) {
+		backend.onSeed = nil
+		require.NoError(t, registry.WithdrawRendererReady(source, 2))
+		require.NoError(t, registry.AcknowledgePanelWorkspaceReady(source, 2))
+	}
+	saved := oneAppWindowWorkspace("cluster-a")
+	err := registry.OpenNamedWorkspace(t.Context(), source, saved)
+	var conflict panelwindow.WorkspaceConflict
+	require.ErrorAs(t, err, &conflict)
+	requireSwitchRefused(t, registry, source)
+	require.Len(t, backend.released, 1, "only the temporary claim is released")
+	require.Equal(t, backend.restartSelectionHolds, backend.restartSelectionsPersisted)
+	require.NoError(t, registry.OpenNamedWorkspace(t.Context(), source, saved))
+}
+
+func TestQuitRequiresTheCurrentReadyWindowsAtHandoff(t *testing.T) {
+	for _, change := range []string{"peer finishes loading", "approved panel reloads", "guards remount on the same page"} {
+		t.Run(change, func(t *testing.T) {
+			registry, backend, source, panels := clusterCloseFixture(t)
+			backend.allowQuit = true
+			registry.quitPreflightTimeout = 0
+			require.NoError(t, registry.AcknowledgePanelWorkspaceReady(source, 1))
+			peer := registry.Create(false).Name()
+			var id string
+			var asked, released []string
+			registry.emitWindowEvent = func(target, event string, data any) bool {
+				switch event {
+				case panelwindow.ApplicationQuitPreflightRequestedEventName:
+					id = data.(panelwindow.ApplicationQuitPreflightRequestedEvent).TransactionID
+					asked = append(asked, target)
+				case panelwindow.ApplicationQuitPreflightSettledEventName:
+					released = append(released, target)
+				}
+				return true
+			}
+			registry.requestApplicationQuit = func() {
+				// Wails reenters the quit hook after all the replies have arrived.
+				switch change {
+				case "approved panel reloads":
+					require.NoError(t, registry.AcknowledgePanelWorkspaceReady(panels[0], 2))
+				case "guards remount on the same page":
+					require.NoError(t, registry.WithdrawRendererReady(source, 1))
+					require.NoError(t, registry.AcknowledgePanelWorkspaceReady(source, 1))
+				}
+				require.False(t, registry.PrepareApplicationQuit())
+			}
+			require.False(t, registry.PrepareApplicationQuit())
+			require.ElementsMatch(t, append([]string{source}, panels...), asked)
+			if change == "peer finishes loading" {
+				require.NoError(t, registry.AcknowledgePanelWorkspaceReady(peer, 1))
+			}
+			for _, name := range asked {
+				require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(name, id, true))
+			}
+			require.Empty(t, backend.preparedWindow)
+			require.ElementsMatch(t, asked, released)
+			asked = nil
+			require.False(t, registry.PrepareApplicationQuit())
+			require.ElementsMatch(t, registry.readyWorkspaceNames(), asked)
+			require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(source, id, false))
 		})
 	}
 }

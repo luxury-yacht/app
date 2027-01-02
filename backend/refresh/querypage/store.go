@@ -361,6 +361,10 @@ func (s *Store[R]) DeleteReturning(uid string) (removed R, existed bool) {
 	if s.readOnly {
 		return removed, false
 	}
+	return s.deleteLocked(uid)
+}
+
+func (s *Store[R]) deleteLocked(uid string) (removed R, existed bool) {
 	old, ok := s.rows.get(uid)
 	if !ok {
 		return removed, false
@@ -373,6 +377,37 @@ func (s *Store[R]) DeleteReturning(uid string) (removed R, existed bool) {
 		s.tri.remove(rowID)
 	}
 	return old, true
+}
+
+// RowChange describes an applied mutation. An add has no Before row and a
+// delete has no After row.
+type RowChange[R any] struct {
+	Before, After *R
+}
+
+// ApplyDelta publishes one partition's deletes and upserts atomically, without
+// rebuilding indexes for sibling partitions. The caller can invalidate scopes
+// from both sides of each change after the index lock has been released.
+func (s *Store[R]) ApplyDelta(deletes []string, rows []R) []RowChange[R] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readOnly {
+		return nil
+	}
+	changes := make([]RowChange[R], 0, len(deletes)+len(rows))
+	for _, uid := range deletes {
+		if old, ok := s.deleteLocked(uid); ok {
+			changes = append(changes, RowChange[R]{Before: &old})
+		}
+	}
+	for i := range rows {
+		change := RowChange[R]{After: &rows[i]}
+		if old, ok := s.upsertLocked(rows[i]); ok {
+			change.Before = &old
+		}
+		changes = append(changes, change)
+	}
+	return changes
 }
 
 // Len reports the number of stored rows.

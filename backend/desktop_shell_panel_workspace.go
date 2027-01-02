@@ -92,11 +92,11 @@ func (s *DesktopShell) FailClusterTabTransfer(windowName, transferID string) err
 	return s.panelWorkspace.FailClusterTabTransfer(windowName, transferID)
 }
 
-func (s *DesktopShell) CloseClusterView(ctx context.Context, windowName, clusterID string) (bool, error) {
+func (s *DesktopShell) CloseClusterView(ctx context.Context, windowName, clusterID string, page int64) (bool, error) {
 	if s.panelWorkspace == nil {
 		return false, fmt.Errorf("panel workspace registry is not available")
 	}
-	return s.panelWorkspace.CloseClusterView(ctx, windowName, clusterID)
+	return s.panelWorkspace.CloseClusterView(ctx, windowName, clusterID, page)
 }
 
 func (s *DesktopShell) AcknowledgeClusterPanelClose(windowName, transactionID string, allowed bool) error {

@@ -17,11 +17,7 @@ import {
 import { ChevronDownIcon, ChevronUpIcon, DeleteIcon } from '@shared/components/icons/SharedIcons';
 import { useKeyboardSurface } from '@ui/shortcuts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  favoriteMatchesCluster,
-  favoriteNamespaceMissing,
-  isClusterSpecificFavorite,
-} from '@/core/navigation/favoriteRoute';
+import { canOpenFavorite, isClusterSpecificFavorite } from '@/core/navigation/favoriteRoute';
 import type { Favorite } from '@/core/persistence/favorites';
 import { navigateToFavorite } from './navigateToFavorite';
 import './FavMenuDropdown.css';
@@ -129,14 +125,6 @@ const FavMenuDropdown: React.FC = () => {
     [kubeconfigCtx, closeDropdown, setPendingFavorite]
   );
 
-  // Only the target cluster can confirm that the namespace is missing.
-  const isDisabled = useCallback(
-    (fav: Favorite): boolean =>
-      favoriteMatchesCluster(fav, kubeconfigCtx) &&
-      favoriteNamespaceMissing(fav, namespaceCtx.namespaces),
-    [kubeconfigCtx, namespaceCtx.namespaces]
-  );
-
   return (
     <div className="fav-dropdown-anchor" ref={anchorRef}>
       <button
@@ -161,7 +149,7 @@ const FavMenuDropdown: React.FC = () => {
               </div>
             ) : (
               favorites.map((fav, idx) => {
-                const disabled = isDisabled(fav);
+                const disabled = !canOpenFavorite(fav, kubeconfigCtx, namespaceCtx.namespaces);
 
                 return (
                   <div

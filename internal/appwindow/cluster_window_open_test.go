@@ -94,13 +94,13 @@ func TestOpenClusterWindowExcludesCloseWhileCreatingTarget(t *testing.T) {
 	backend.windowClusters[source] = []string{"cluster-1"}
 	create := registry.newWindow
 	registry.newWindow = func(options application.WebviewWindowOptions) *application.WebviewWindow {
-		allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+		allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 		require.ErrorContains(t, err, "pending view transfer")
 		require.False(t, allowed)
 		return create(options)
 	}
 	require.NoError(t, registry.OpenClusterWindow(source, "cluster-1"))
-	allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+	allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 	require.NoError(t, err)
 	require.True(t, allowed, "close admission must resume after creation")
 }
@@ -221,7 +221,7 @@ func TestOpenClusterWindowKeepsRealWorkspaceSelectionAndPanelOwnership(t *testin
 	after := runtime.Workspace.PanelWorkspaceDirectory().Snapshot(clusterID)
 	require.Equal(t, before.Panels, after.Panels)
 	require.Greater(t, after.Revision, before.Revision)
-	allowed, err := registry.CloseClusterView(context.Background(), target, clusterID)
+	allowed, err := registry.closeTestView(context.Background(), target, clusterID)
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.Empty(t, runtime.Workspace.WindowClusterIDs(target))

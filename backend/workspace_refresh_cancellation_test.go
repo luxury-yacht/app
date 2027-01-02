@@ -120,11 +120,11 @@ func TestClosingTabCancelsRefreshPermissionStartup(t *testing.T) {
 				}
 				closed := make(chan error, 1)
 				go func() {
-					if err := w.ReleasePanelCluster("panel-workspace:" + meta.ID); err != nil {
+					if err := w.closeTestView("app-a", meta.ID); err != nil {
 						closed <- err
 						return
 					}
-					closed <- w.CloseClusterView("app-a", meta.ID)
+					closed <- w.ReleasePanelCluster(sharedPanelReference + meta.ID)
 				}()
 				select {
 				case err := <-closed:

@@ -105,7 +105,7 @@ func TestPanelRetentionCannotOvertakeLastOwnerRemoval(t *testing.T) {
 	closing := make(chan error, 1)
 	go func() {
 		closing <- w.runOrderedSelectionMutation("close-cluster-view", func(mutation *selectionMutation) error {
-			intent, err := w.removeClusterView(mutation, "workspace-1", clusterID)
+			intent, err := w.removeClusterView(t.Context(), mutation, w.testViewClose("workspace-1", clusterID))
 			if err != nil {
 				return err
 			}

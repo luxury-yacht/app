@@ -57,6 +57,97 @@ func newNamespaceIndexer() cache.Indexer {
 	})
 }
 
+// A live page can race a relist or watch delivery. Its rows, exact counts,
+// namespace choices and cursor position must describe one published set.
+func TestConfigPageStaysConsistentDuringWatchAndRelist(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "c", ClusterName: "cluster"}
+	ctx := WithClusterMeta(t.Context(), meta)
+	builder := namespaceConfigBuilderFor(meta, configCollectIndexer(emptyIndexer, emptyIndexer))
+	sink := builder.maintained.sinkFor("ConfigMap", rowPublication[ConfigSummary]{})
+	a := configmap.BuildStreamSummary(meta, cmObj("first", "a", "1", nil))
+	b := configmap.BuildStreamSummary(meta, cmObj("second", "b", "2", nil))
+	sink.Upsert(a)
+
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				sink.Upsert(b)
+				sink.Delete(b)
+				sink.Replace([]any{a, b})
+				sink.Replace([]any{a})
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-done
+	}()
+
+	for range 50 {
+		for _, address := range []string{"", "&startRank=0", "&anchor.clusterId=c&anchor.version=v1&anchor.kind=ConfigMap&anchor.namespace=second&anchor.name=b"} {
+			snap, err := builder.Build(ctx, "c|namespace:all?limit=10"+address)
+			require.NoError(t, err)
+			page := snap.Payload.(NamespaceConfigSnapshot)
+			require.True(t, page.TotalIsExact)
+			require.Len(t, page.Rows, page.Total)
+			require.Equal(t, page.Total, page.UnfilteredTotal)
+			require.Len(t, page.Namespaces, page.Total)
+			if page.Anchor != nil {
+				require.Equal(t, len(page.Rows) == 2, page.Anchor.Found)
+			}
+		}
+	}
+}
+
+// ReplacePartition sends deletes before upserts. A page admitted just before
+// that LIST started must not report a transient empty or partial namespace.
+func TestConfigPageKeepsPreviousNamespaceUntilRelistCommits(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "c"}
+	ctx := WithClusterMeta(t.Context(), meta)
+	builder := namespaceConfigBuilderFor(meta, configCollectIndexer(emptyIndexer, emptyIndexer))
+	sink := builder.maintained.sinkFor("ConfigMap", rowPublication[ConfigSummary]{})
+	project := objectcatalog.SummaryProjector(meta.ClusterID, configmap.Identity)
+	bundle := func(name, version string) ingest.Bundle {
+		cm := cmObj("team", name, version, nil)
+		return ingest.Bundle{Table: configmap.BuildStreamSummary(meta, cm), Catalog: project(cm)}
+	}
+	read := func() (NamespaceConfigSnapshot, uint64) {
+		t.Helper()
+		snap, err := builder.Build(ctx, "c|namespace:team?limit=10")
+		require.NoError(t, err)
+		return snap.Payload.(NamespaceConfigSnapshot), snap.Version
+	}
+
+	old := bundle("old", "1")
+	sink.UpsertBundle(old)
+	before, version := read()
+	require.Len(t, before.Rows, 1)
+	sink.BeginRelist("team")
+	sink.DeleteBundle(old)
+	during, current := read()
+	require.Equal(t, before, during)
+	require.Equal(t, version, current)
+	sink.UpsertBundle(bundle("first", "2"))
+	during, current = read()
+	require.Equal(t, before, during)
+	require.Equal(t, version, current)
+	sink.UpsertBundle(bundle("second", "3"))
+	sink.EndRelist("team")
+
+	after, current := read()
+	require.NotEqual(t, version, current)
+	require.True(t, after.TotalIsExact)
+	require.Equal(t, 2, after.Total)
+	require.Len(t, after.Rows, 2)
+	require.NotNil(t, findConfigRow(after.Rows, "ConfigMap", "team", "first"))
+	require.NotNil(t, findConfigRow(after.Rows, "ConfigMap", "team", "second"))
+}
+
 // TestConfigMaintainedStoreIngestion proves the reflector-fed store reflects
 // Add/Update/Delete (incl. tombstone), tracks the max resourceVersion, and projects
 // rows identically to a direct BuildStreamSummary.

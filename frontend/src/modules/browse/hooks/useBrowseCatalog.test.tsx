@@ -452,6 +452,29 @@ describe('useBrowseCatalog queries', () => {
     expect(catalogNow().pageIndex).toBe(2);
   });
 
+  it('recovers the denied Browse destination after a transient Refresh Now failure', async () => {
+    catalog.items = ['a', 'b', 'c', 'd'].map((name) => item(name));
+    await show();
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await run(() => catalogNow().handleLoadMore());
+    app.errors.take(() => true);
+    expect(catalogNow().error).toMatchObject({ status: { reason: 'Forbidden' } });
+
+    catalog.override = (query) =>
+      query.has('continue') ? makeErrorStatus('InternalError') : undefined;
+    await run(() => requestContextRefresh({ reason: 'user', clusterId: dev.clusterId }));
+    app.errors.take(() => true);
+    expect(catalogNow().error).toMatchObject({ status: { reason: 'InternalError' } });
+    expect(shown()).toBe('');
+    expect(catalogNow().isRequestingMore).toBe(false);
+
+    catalog.override = null;
+    await ringCatalog();
+    expect(catalogNow().error).toBeNull();
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(shown()).toBe('c,d');
+  });
+
   it('keeps the rows marked stale when the new query fails', async () => {
     catalog.items = [item('api'), item('web', { kind: 'Deployment' })];
     await show();
@@ -611,6 +634,10 @@ describe('useBrowseCatalog loading and scope switches', () => {
     });
     await app.settle();
     expect(names()).toEqual(['old']);
+    const jobs = () =>
+      app.snapshots.requests().filter((request) => request === 'POST /api/v2/refresh/catalog');
+    const submitted = jobs().length;
+    expect(submitted).toBeGreaterThan(0);
     catalog.items = [item('fresh')];
     catalog.override = null;
     await act(async () => {
@@ -618,6 +645,7 @@ describe('useBrowseCatalog loading and scope switches', () => {
     });
     await app.settle();
     expect(names()).toEqual(['fresh']);
+    expect(jobs()).toHaveLength(submitted);
     expect(app.streams.active().some((key) => key.includes('catalog'))).toBe(false);
   });
 
@@ -980,6 +1008,32 @@ describe('useBrowseCatalog paging', () => {
     expect(pageReads().slice(-1)[0]?.get('continue')).toBeNull();
   });
 
+  it('keeps the old rows but retires the invalid cursor on a failed restart until access is denied', async () => {
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show();
+    catalog.override = (query) => {
+      if (query.has('continue')) {
+        return { items: [], cursorInvalid: true, total: 2 };
+      }
+      return makeErrorStatus('InternalError');
+    };
+    await run(() => catalogNow().handleLoadMore());
+    app.errors.take(() => true);
+    expect(shown()).toBe('a,b');
+    expect(catalogNow()).toMatchObject({
+      error: { status: { reason: 'InternalError' } },
+      pageStale: true,
+      isRequestingMore: false,
+      continueToken: null,
+    });
+
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await ringCatalog();
+    app.errors.take(() => true);
+    expect(shown()).toBe('');
+    expect(catalogNow().totalCount).toBe(0);
+  });
+
   it('restores the original page if a changed total makes Next require a seek that fails', async () => {
     catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
     await show();
@@ -1148,7 +1202,22 @@ describe('useBrowseCatalog paging', () => {
       query.get('continue') === '4'
         ? { items: [item('e')], total: 4, totalIsExact: true, previous: 'back' }
         : undefined;
+    catalog.hold = (query) => query.get('limit') === '2' && !query.has('continue');
     await ringCatalog();
+    expect(shown()).toBe('e');
+    expect(catalogNow()).toMatchObject({
+      pageIndex: 3,
+      totalCount: 5,
+      pageStale: true,
+      isRequestingMore: true,
+      loading: false,
+    });
+    await releaseHeld();
+    expect(catalogNow()).toMatchObject({
+      totalCount: 4,
+      pageStale: false,
+      isRequestingMore: false,
+    });
     expect(names()).toEqual(['b', 'c']);
     expect(catalogNow().pageIndex).toBe(1);
     expect(pageAddresses().slice(-1)).toEqual([null]);

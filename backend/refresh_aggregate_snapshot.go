@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"time"
 
 	"k8s.io/klog/v2"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
@@ -22,7 +22,7 @@ type aggregateSnapshotService struct {
 
 	// onNamespaceSnapshot is called when a namespace snapshot reaches a settled workload state.
 	// Used by the lifecycle module to transition loading -> degraded -> ready.
-	onNamespaceSnapshot func(clusterID string, source *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness)
+	onNamespaceSnapshot namespaceSettlement
 }
 
 // newAggregateSnapshotService builds an aggregator for the provided cluster snapshot services.
@@ -42,53 +42,45 @@ func newAggregateSnapshotService(subsystems map[string]*system.Subsystem) *aggre
 func (s *aggregateSnapshotService) Build(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 	target, scopeValue := refresh.SplitClusterScope(scope)
 	scoped := refresh.JoinClusterScope(target, scopeValue)
-	var source *system.Subsystem
-	snapshotData, err := refresh.ReadAcrossClusterChange(ctx, func() (*refresh.Snapshot, error) {
-		data, current, err := s.buildOnCurrentService(ctx, domain, target, scoped)
-		source = current
-		return data, err
+	return refresh.ReadAcrossClusterChange(ctx, func() (*refresh.Snapshot, error) {
+		services := s.snapshotConfig()
+		if err := requireActiveTarget(domain, target, services); err != nil {
+			return nil, err
+		}
+		return generationSnapshotBuilder{target, services[target], s.onNamespaceSnapshot}.Build(ctx, domain, scoped)
 	})
-	if err != nil {
-		// A permission-denied namespaces domain is a SETTLED answer to "is the
-		// cluster's data loaded" — there is no namespace list this user may
-		// load. The Ready transition only ever fires from the namespaces
-		// domain, so without this signal a restricted-RBAC cluster wedges in
-		// "loading" forever. The error still propagates: the client renders
-		// the permission message instead of a namespace list.
-		if domain == "namespaces" && errorstatus.IsPermissionDenied(err) {
-			s.notifyNamespaceSnapshot(target, source, snapshot.NamespaceWorkloadReady)
-		}
-		return nil, err
-	}
-
-	// Notify the lifecycle module only once workload startup is settled. Deadline settlement
-	// produces Degraded (usable but incomplete); actual sync or an explicit permission skip
-	// produces Ready. Pending snapshots still serve the fast namespace paint without claiming
-	// either settled state. Later builds carry Degraded -> Ready recovery through the same callback.
-	if domain == "namespaces" {
-		readiness := namespaceSnapshotWorkloadReadiness(snapshotData)
-		if readiness != snapshot.NamespaceWorkloadPending {
-			s.notifyNamespaceSnapshot(target, source, readiness)
-		}
-	}
-	return snapshotData, nil
 }
 
-// buildOnCurrentService reads from the service that serves the cluster now.
-func (s *aggregateSnapshotService) buildOnCurrentService(
-	ctx context.Context,
-	domain, target, scoped string,
-) (*refresh.Snapshot, *system.Subsystem, error) {
-	services := s.snapshotConfig()
-	if err := requireActiveTarget(domain, target, services); err != nil {
-		return nil, nil, err
+type namespaceSettlement func(clusterID string, source *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness)
+
+// Both watched pages and finite reads can be the first settled answer after
+// a timeout. Keep the issuing generation attached through the lifecycle update.
+type generationSnapshotBuilder struct {
+	clusterID string
+	source    *system.Subsystem
+	settle    namespaceSettlement
+}
+
+func (b generationSnapshotBuilder) Build(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
+	if b.source == nil || b.source.SnapshotService == nil {
+		return nil, errorstatus.ClusterNotReady(errors.New("the snapshot service is unavailable for the cluster"))
 	}
-	source := services[target]
-	if source == nil || source.SnapshotService == nil {
-		return nil, nil, errorstatus.ClusterNotReady(errors.New("the snapshot service is unavailable for the cluster"))
+	data, err := b.source.SnapshotService.Build(ctx, domain, scope)
+	if domain == "namespaces" && b.settle != nil {
+		b.settleNamespaces(data, err)
 	}
-	data, err := source.SnapshotService.Build(ctx, domain, scoped)
-	return data, source, err
+	return data, err
+}
+
+func (b generationSnapshotBuilder) settleNamespaces(data *refresh.Snapshot, err error) {
+	// A denied list is settled, but its error must still reach the reader.
+	if errorstatus.IsPermissionDenied(err) {
+		b.settle(b.clusterID, b.source, snapshot.NamespaceWorkloadReady)
+		return
+	}
+	if ready := namespaceSnapshotWorkloadReadiness(data); err == nil && ready != snapshot.NamespaceWorkloadPending {
+		b.settle(b.clusterID, b.source, ready)
+	}
 }
 
 // namespaceSnapshotWorkloadReadiness reads the typed backend-only workload startup state. A
@@ -135,43 +127,23 @@ func (s *aggregateSnapshotService) Update(subsystems map[string]*system.Subsyste
 	s.mu.Unlock()
 }
 
-// notifyNamespaceSnapshot fires the lifecycle callback for a successful namespace snapshot.
-func (s *aggregateSnapshotService) notifyNamespaceSnapshot(clusterID string, source *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) {
-	if s.onNamespaceSnapshot == nil {
-		return
-	}
-	s.onNamespaceSnapshot(clusterID, source, readiness)
+func (s *aggregateSnapshotService) generation(id string) generationSnapshotBuilder {
+	return generationSnapshotBuilder{id, s.snapshotConfig()[id], s.onNamespaceSnapshot}
 }
 
-// runNamespacesReadinessSelfBuild closes the cluster workload-readiness loop server-side.
-// Settled and Ready transitions only ever fire from a namespaces snapshot build
-// (Build → notifyNamespaceSnapshot above), and historically that build was
-// requested by the FRONTEND — a chain of lifecycle-event relays, scope
-// derivation, and fetch machinery whose failure wedged clusters in
-// loading/loading_slow with no retry (observed in the field: app opened on
-// the Overview view, zero namespaces requests, status stuck until a view
-// switch). The namespaces doorbell notifier re-arms until a post-settle
-// build lands, so self-building here on each pending/degraded doorbell converges
-// without frontend involvement — and pre-warms the cache the doorbell just
-// invalidated. In steady state (ready) it is a no-op.
-func runNamespacesReadinessSelfBuild(
-	lifecycle *clusterLifecycle,
-	aggregate *aggregateSnapshotService,
-	clusterID string,
-) {
-	if lifecycle == nil || aggregate == nil || clusterID == "" {
-		return
-	}
-	state := lifecycle.GetState(clusterID)
+// The backend settles startup even when no window requests namespace rows.
+// The notifier stops ringing once its sources settle, so a failed last read
+// needs a retry of its own. Pending and degraded answers still follow the notifier.
+func runNamespacesReadinessSelfBuild(state ClusterLifecycleState, builder generationSnapshotBuilder) {
+	clusterID := builder.clusterID
 	if state != ClusterStateLoading && state != ClusterStateLoadingSlow && state != ClusterStateDegraded {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), config.RefreshSyncTimeout)
 	defer cancel()
-	if _, err := aggregate.Build(ctx, "namespaces", refresh.JoinClusterScope(clusterID, "")); err != nil {
-		// The doorbell re-arms until a settled build lands; the next ring
-		// retries. Permission-denied namespaces flip readiness via the
-		// error path inside Build.
+	_, err := builder.Build(ctx, "namespaces", refresh.JoinClusterScope(clusterID, ""))
+	if err != nil && !errorstatus.IsPermissionDenied(err) {
 		klog.V(2).Infof("namespaces readiness self-build for %s: %v", clusterID, err)
+		builder.source.RetryNamespaceReadiness()
 	}
 }

@@ -196,11 +196,13 @@ type eventTableSink[T any] struct {
 	row      func(EventSummary) (T, bool)
 	summary  func(T) EventSummary
 	notifier *EventTableChangeNotifier
+	batch    *maintainedRelist[T]
 }
 
 var (
 	_ ingest.BundleReplacer    = (*eventTableSink[EventSummary])(nil)
 	_ ingest.PartitionRetainer = (*eventTableSink[EventSummary])(nil)
+	_ ingest.RelistBoundary    = (*eventTableSink[EventSummary])(nil)
 )
 
 func (s *eventTableSink[T]) HasRestoredBaseline() bool { return s.store.restored }
@@ -232,8 +234,11 @@ func (s *eventTableSink[T]) UpsertBundle(bundle ingest.Bundle) {
 		s.DeleteBundle(bundle)
 		return
 	}
-	s.store.store.Upsert(row)
-	s.store.bumpSinkVersion()
+	if s.batch != nil {
+		s.batch.rows = append(s.batch.rows, row)
+		return
+	}
+	s.store.upsert(row)
 	s.notifier.changed(summary.ObjectNamespace)
 }
 
@@ -242,12 +247,47 @@ func (s *eventTableSink[T]) DeleteBundle(bundle ingest.Bundle) {
 	if catalog == nil {
 		return
 	}
-	removed, existed := s.store.store.DeleteReturning(keyFromCatalog(*catalog))
+	key := keyFromCatalog(*catalog)
+	if s.batch != nil {
+		s.batch.deletes = append(s.batch.deletes, key)
+		return
+	}
+	removed, existed := s.store.remove(key)
 	if !existed {
 		return
 	}
-	s.store.bumpSinkVersion()
 	s.notifier.changed(s.summary(removed).ObjectNamespace)
+}
+
+// Full lists use ReplaceBundles. Scoped lists deliver per-Event deletes
+// and upserts, including unchanged rows and Events for the other table.
+func (s *eventTableSink[T]) BeginRelist(namespace string) {
+	if namespace != "" {
+		s.batch = &maintainedRelist[T]{}
+	}
+}
+
+func (s *eventTableSink[T]) EndRelist(string) {
+	batch := s.batch
+	s.batch = nil
+	if batch == nil {
+		return
+	}
+	changed := make(map[string]struct{})
+	for _, change := range s.store.applyDelta(batch.deletes, batch.rows) {
+		if change.Before != nil && change.After != nil && s.summary(*change.Before).ResourceVersion == s.summary(*change.After).ResourceVersion {
+			continue
+		}
+		if change.Before != nil {
+			changed[s.summary(*change.Before).ObjectNamespace] = struct{}{}
+		}
+		if change.After != nil {
+			changed[s.summary(*change.After).ObjectNamespace] = struct{}{}
+		}
+	}
+	for namespace := range changed {
+		s.notifier.changed(namespace)
+	}
 }
 
 // ReplaceBundles installs a relist and rings only the namespaces whose rows
@@ -280,8 +320,7 @@ func (s *eventTableSink[T]) ReplaceBundles(bundles []ingest.Bundle) {
 	for _, removed := range previous {
 		changed[removed.ObjectNamespace] = struct{}{}
 	}
-	s.store.store.ReplaceWhere(rows, func(T) bool { return true })
-	s.store.bumpSinkVersion()
+	s.store.replaceWhere(rows, func(T) bool { return true })
 	for namespace := range changed {
 		s.notifier.changed(namespace)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
@@ -75,6 +76,63 @@ func TestWorkloadsReportMissingReplicaSetWatchOnlyForDeploymentFigures(t *testin
 	require.Equal(t, ResourceQueryPartial, deployments.Completeness)
 	require.Equal(t, []string{"ReplicaSet"}, issueKinds(deployments.Issues))
 	require.Empty(t, read("Pod").Issues)
+}
+
+func TestWorkloadsBoundSlowOptionalReviewsAndRetryUnknownAutoscalerOwnership(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := domain.New()
+		builder := hpaWorkloadsBuilder(t, fakeHPASource{parts: readyEverywhere()})
+		builder.includePods = true
+		const name = namespaceWorkloadsDomainName
+		const scope = "cluster-a|namespace:default?kinds=Deployment&limit=50"
+		require.NoError(t, reg.Register(refresh.DomainConfig{Name: name, BuildSnapshot: builder.Build}))
+		var slow atomic.Bool
+		slow.Store(true)
+		checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(ctx context.Context, _, resource, verb, _ string) (bool, error) {
+			if resource == DeploymentGVR.Resource && verb == "list" {
+				time.Sleep(time.Second)
+			}
+			if slow.Load() && (resource == HPAGVR.Resource || resource == ReplicaSetGVR.Resource) {
+				// Each verb can finish within its individual timeout, but the pair
+				// must not hold up a readable deployment for two review periods.
+				select {
+				case <-ctx.Done():
+					return false, ctx.Err()
+				case <-time.After(config.PermissionCheckTimeout - time.Second):
+				}
+			}
+			return true, nil
+		})
+		service := NewServiceWithPermissions(reg, nil, testClusterMeta(), checker)
+		key := (livequery.Request{Domain: name, Scope: scope}).SelectorKey()
+		var generation doorbell.Generation
+		defer generation.Stop()
+		updates := make(chan livequery.Key, 1)
+		service.Queries.Observe(key, livequery.Delivery{
+			After: generation.AfterFunc, Publish: func(o *livequery.Observation) { updates <- o.Key },
+		})
+		defer service.Queries.Release(key)
+		read := func() NamespaceWorkloadsSnapshot {
+			page, err := service.Build(livequery.WithReadTimeout(t.Context(), name), name, scope)
+			require.NoError(t, err)
+			result := page.Payload.(NamespaceWorkloadsSnapshot)
+			require.Len(t, result.Rows, 1)
+			return result
+		}
+		start := time.Now()
+		partial := read()
+		require.LessOrEqual(t, time.Since(start), config.PermissionCheckTimeout)
+		require.Nil(t, partial.Rows[0].HPAManaged)
+		require.Equal(t, []string{"ReplicaSet"}, issueKinds(partial.Issues))
+		slow.Store(false)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Len(t, updates, 1)
+		require.Equal(t, key, <-updates)
+		recovered := read()
+		require.Empty(t, recovered.Issues)
+		require.Equal(t, ptrTo(false), recovered.Rows[0].HPAManaged)
+	})
 }
 
 func TestWorkloadsRetryAnUnansweredReviewWithoutServingRetainedRows(t *testing.T) {

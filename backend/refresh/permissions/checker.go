@@ -337,18 +337,11 @@ func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, nam
 		return entry.decision(DecisionSourceStale), nil
 	}
 
-	allowed, err := c.reviewOnce(ctx, key, group, resource, verb, namespace)
-
-	if err == nil {
-		entry = c.storeEntry(key, allowed, now)
-		return entry.decision(DecisionSourceFresh), nil
-	}
-
-	if allowStale && ok && isTransientPermissionError(err) {
+	decision, err := c.reviewOnce(ctx, key, group, resource, verb, namespace)
+	if err != nil && allowStale && ok && isTransientPermissionError(err) {
 		return entry.decision(DecisionSourceFallback), nil
 	}
-
-	return Decision{}, err
+	return decision, err
 }
 
 // triggerBackgroundRefresh fires an async SSAR call (deduplicated via singleflight)
@@ -360,40 +353,40 @@ func (c *Checker) triggerBackgroundRefresh(ctx context.Context, key, group, reso
 	go func() {
 		bgCtx, cancel := context.WithTimeout(refreshParentCtx, config.PermissionCheckTimeout)
 		defer cancel()
-		c.doBackgroundRefresh(bgCtx, key, group, resource, verb, namespace)
+		_, _ = c.reviewOnce(bgCtx, key, group, resource, verb, namespace)
 	}()
 }
 
-// doBackgroundRefresh executes the SSAR call and stores the result via singleflight.
-func (c *Checker) doBackgroundRefresh(ctx context.Context, key, group, resource, verb, namespace string) {
-	allowed, err := c.reviewOnce(ctx, key, group, resource, verb, namespace)
-	if err == nil {
-		c.storeEntry(key, allowed, c.now())
-	}
-}
-
-// Foreground and background callers share both the flight and its result type.
-func (c *Checker) reviewOnce(ctx context.Context, key, group, resource, verb, namespace string) (bool, error) {
+// Foreground and background callers share one review and one cache publication.
+func (c *Checker) reviewOnce(ctx context.Context, key, group, resource, verb, namespace string) (Decision, error) {
 	ctx = ensureContext(ctx)
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return Decision{}, err
 	}
 	// The first caller's context owns the shared review. A caller that
 	// joins it can stop waiting independently, including during restore.
 	done := c.sfGroup.DoChan(key, func() (interface{}, error) {
+		// A peer can finish between the initial cache miss and joining the flight.
+		if entry, ok := c.getEntry(key); ok && !c.now().After(entry.expiresAt) {
+			return entry.decision(DecisionSourceCache), nil
+		}
 		// A single grant can fan out to many namespaces. Limit real reviews
 		// here, after cache hits and callers sharing a flight are accounted for.
 		if err := c.reviewSlots.Acquire(ctx, 1); err != nil {
-			return false, err
+			return Decision{}, err
 		}
 		defer c.reviewSlots.Release(1)
-		return c.review(ctx, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
+		allowed, err := c.review(ctx, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
+		if err != nil {
+			return Decision{}, err
+		}
+		return c.storeEntry(key, allowed, c.now()).decision(DecisionSourceFresh), nil
 	})
 	select {
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return Decision{}, ctx.Err()
 	case result := <-done:
-		return result.Val.(bool), result.Err
+		return result.Val.(Decision), result.Err
 	}
 }
 

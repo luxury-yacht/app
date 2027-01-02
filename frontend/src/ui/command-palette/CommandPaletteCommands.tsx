@@ -54,6 +54,7 @@ import { backend, type panelwindow } from '@/core/backend-api/models';
 import { requestContextRefresh } from '@/core/data-access';
 import { getWindowIdentity } from '@/core/desktop-runtime';
 import { eventBus } from '@/core/events';
+import { canOpenFavorite } from '@/core/navigation/favoriteRoute';
 import { GLOBAL_VIEW_DESCRIPTORS } from '@/core/navigation/viewRegistry';
 import { listNamedWorkspaces } from '@/core/persistence/namedWorkspaces';
 import {
@@ -731,29 +732,35 @@ export function useCommandPaletteCommands() {
   // Build commands from saved favorites so they appear as a searchable group.
   const favoriteCommands: Command[] = useMemo(
     () =>
-      favorites.map((fav) => ({
-        id: `fav-${fav.id}`,
-        label: fav.name,
-        icon: fav.clusterSelection ? (
-          <FavoritePinIcon width={16} height={16} />
-        ) : (
-          <FavoriteGenericIcon width={16} height={16} />
-        ),
-        category: 'Favorites',
-        action: () => {
-          navigateToFavorite(fav, {
-            selectedKubeconfigs,
-            selectedClusterId,
-            openKubeconfig,
-            setActiveKubeconfig,
-            getClusterMeta,
-            setPendingFavorite,
-          });
-        },
-        keywords: ['favorite', 'bookmark', fav.view, fav.namespace].filter(Boolean),
-      })),
+      favorites
+        .filter((fav) =>
+          canOpenFavorite(fav, { selectedClusterId, selectedKubeconfig }, namespace.namespaces)
+        )
+        .map((fav) => ({
+          id: `fav-${fav.id}`,
+          label: fav.name,
+          icon: fav.clusterSelection ? (
+            <FavoritePinIcon width={16} height={16} />
+          ) : (
+            <FavoriteGenericIcon width={16} height={16} />
+          ),
+          category: 'Favorites',
+          action: () => {
+            navigateToFavorite(fav, {
+              selectedKubeconfigs,
+              selectedClusterId,
+              openKubeconfig,
+              setActiveKubeconfig,
+              getClusterMeta,
+              setPendingFavorite,
+            });
+          },
+          keywords: ['favorite', 'bookmark', fav.view, fav.namespace].filter(Boolean),
+        })),
     [
       favorites,
+      namespace.namespaces,
+      selectedKubeconfig,
       selectedKubeconfigs,
       selectedClusterId,
       openKubeconfig,

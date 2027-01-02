@@ -292,8 +292,18 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<RefreshFailure | null>(null);
-  const { continueToken, previousToken, pageIndex, resetPage, publishPage, recoveryRank } =
-    useCursorPageSession(payload !== null);
+  const {
+    continueToken,
+    previousToken,
+    pageIndex,
+    resetPage,
+    publishPage,
+    recoveryRank,
+    beginRecovery,
+    setNavigating,
+    isRequestingMore,
+    pageStale,
+  } = useCursorPageSession(payload !== null, Boolean(error));
   const [requestToken, setRequestToken] = useState<string | null>(null);
   // The anchor jump intent: `anchorIntent` persists across soft resets so a
   // sort/filter change re-anchors; `anchorArmed` marks the NEXT fetch as the
@@ -311,7 +321,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const [startRankIntent, setStartRankIntent] = useState<number | null>(null);
   const [totalCount, setTotalCount] = useState(0);
   const [totalIsExact, setTotalIsExact] = useState(true);
-  const [isRequestingMore, setIsRequestingMore] = useState(false);
   const [filterOptions, setFilterOptions] = useState<Partial<GridTableFilterOptions>>({});
   const [dynamic, setDynamic] = useState<ResourceQueryDynamicRef | null>(null);
   const pendingNavigationRef = useRef<PendingNavigation | null>(null);
@@ -461,15 +470,15 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
 
   const recoverPage = useCallback(
     (rank: number) => {
+      beginRecovery(rank);
       setRequestToken(null);
       setStartRankIntent(rank || null);
       if (rank === 0) {
         pendingNavigationRef.current = null;
-        resetPage(anchorIntentRef.current ? 'anchor' : 'restart');
         setAnchorArmed(Boolean(anchorIntentRef.current));
       }
     },
-    [resetPage]
+    [beginRecovery]
   );
 
   const applyLanding = useCallback((page: TPayload, target: ResourceQueryAnchor | null) => {
@@ -541,6 +550,11 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   // token (no state change → no fetch, isRequestingMore stuck true) and every
   // later live refetch silently served the failed page under the current label.
   const revertFailedNavigation = useCallback(() => {
+    // A denial discarded the previous page. Keep the destination and
+    // direction so a failed retry can still recover at the requested position.
+    if (!sharedPageRef.current) {
+      return;
+    }
     const pending = pendingNavigationRef.current;
     pendingNavigationRef.current = null;
     if (pending) {
@@ -564,7 +578,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
 
     const handleFailure = (failure: RefreshFailure) => {
       if (isPermissionDenied(failure)) {
-        setIsRequestingMore(false);
+        setNavigating(false);
         discardAnswer('denied');
       } else {
         revertFailedNavigation();
@@ -598,7 +612,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
             // A stale keyset answer can require a second read to finish
             // the same navigation. Keep its old page available for rollback.
             if (!pendingNavigationRef.current) {
-              setIsRequestingMore(false);
+              setNavigating(false);
             }
           }
         },
@@ -620,6 +634,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     scope,
     queryIdentity,
     hasCurrentAccess,
+    setNavigating,
   ]);
 
   const navigate = useCallback(
@@ -630,7 +645,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       if (isRequestingMore || (jump ? !totalIsExact : !target.token)) {
         return;
       }
-      setIsRequestingMore(true);
+      setNavigating(true);
       setAnchorIntent(null);
       setAnchorArmed(false);
       setAnchorResult(null);
@@ -638,7 +653,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       setStartRankIntent(jump ? queryPageStartRank(target.page, pageLimitRef.current) : null);
       setRequestToken(jump ? null : requestedPageToken(target.direction, pageIndex, target.token));
     },
-    [isRequestingMore, totalIsExact, pageIndex, requestToken]
+    [isRequestingMore, totalIsExact, pageIndex, requestToken, setNavigating]
   );
 
   const loadMore = useCallback(
@@ -733,7 +748,10 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   return {
     rows,
     pageStale:
-      scope === null || scope !== appliedScope || (filters.search ?? '') !== debouncedSearch,
+      pageStale ||
+      scope === null ||
+      scope !== appliedScope ||
+      (filters.search ?? '') !== debouncedSearch,
     payload,
     loading,
     loaded,

@@ -315,7 +315,7 @@ func TestClosingABackgroundTabMakesRoomForAPausedCluster(t *testing.T) {
 			require.Eventually(t, func() bool { return !live("paused") }, 5*time.Second, time.Millisecond)
 			f.settle()
 
-			require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("background"))))
+			require.NoError(t, f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("background"))))
 			require.Eventually(t, func() bool { return live("paused") }, 5*time.Second, time.Millisecond)
 		})
 	}
@@ -347,8 +347,8 @@ func TestClusterStaysLiveWhileItsPanelWindowIsOpen(t *testing.T) {
 	f.Refresh.governorMu.Unlock()
 	require.Equal(t, system.TierForeground, plan)
 
-	f.Workspace.ReleaseWorkspaceWindow("panel-1")
 	require.NoError(t, f.Workspace.ReleasePanelCluster("panel-1"))
+	require.Empty(t, f.Refresh.visibleClusterForWindow("panel-1"))
 	require.Eventually(t, paused(windowed), 5*time.Second, time.Millisecond)
 }
 

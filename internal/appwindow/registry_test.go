@@ -1,6 +1,7 @@
 package appwindow
 
 import (
+	"context"
 	"runtime"
 	"slices"
 	"testing"
@@ -1392,7 +1393,8 @@ func (b *recordingLifecycleBackend) CancelClusterViewTransfer(target, clusterID 
 	return nil
 }
 
-func (b *recordingLifecycleBackend) CloseClusterView(windowID, clusterID string) error {
+func (b *recordingLifecycleBackend) CloseClusterView(ctx context.Context, request panelwindow.ClusterViewClose) error {
+	windowID, clusterID := request.WindowName, request.ClusterID
 	if b.windowClusters != nil {
 		b.windowClusters[windowID] = slices.DeleteFunc(slices.Clone(b.windowClusters[windowID]), func(value string) bool { return value == clusterID })
 	}

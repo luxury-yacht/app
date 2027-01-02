@@ -944,3 +944,46 @@ control renderer callbacks, API reviews and clock expiry, including reads
 from a retained store before replacement. Renderer tests supply detail and
 page responses through the app harness. These checks do not exercise physical
 dragging, OS focus or multi-display geometry.
+
+## Regression checks from `98100278`
+
+Two temporary Kind clusters ran the same named objects with different replica
+counts. Wails MCP drove two macOS windows and opened a third during cleanup.
+The [table inventory](#table-inventory) still applies. Typed pages and Browse
+share cursor alignment. Counts and filters stay global, selection and actions
+keep their original scope, and export still checks the source revision.
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Close and reopen | Passed | Reloading the initiator during close kept its cluster and panel. A new close removed the right tab. While shutdown waited, a new window inherited only the surviving tabs. Reopening reached Ready. |
+| Overlapping tab changes | Passed | With both close replies held, a new selection stayed pending after the first reply. After the second reply and reload, only the requested tab remained. The peer retained four tabs. |
+| Quit, switch and save | Passed | Replacing an approved page while a peer decided canceled both Quit and Switch. A late ready window invalidated Quit. Reloading after approval stopped Switch before handoff. Reload during geometry collection left no saved entry. Fresh attempts succeeded. |
+| Authentication | Passed | A delayed failure resumed after closing and reopening the same cluster. Its replacement and the other window stayed Ready. |
+| Pagination | Passed | A leading insert between a jump and its first cursor result moved the first row of page two from `row-0048` to `row-0047` on the next update. The held denial cases above also passed again in Config and Browse. |
+| Recovery after a denied page | Passed | In Config and Browse a denial on Next followed by a server error left no rows. Both recovered on page two with `row-0047` through `row-0096`. |
+| Live table updates | Passed | Network picked up a new Service and EndpointSlice. Helm changed from revision 1 to 2. An event about a ConfigMap appeared in the namespace and an event about a Node in Cluster Events. Namespace access changes reduced Config from 11 rows to 6 and restored 11. Concurrent relist tests check the actual rows and source versions. |
+| Permission and transport recovery | Passed | During a disconnect, the first manual read showed a denial and removed the rows. The next showed a server error with no revoked data. Reconnection restored 50 rows. |
+| Manual refresh during pause and resume | Passed | Pausing during a held live update delivered a changed ConfigMap through a fresh read. Starting paused and resuming during the held read let it finish before the replacement watch. |
+| Container logs | Passed | A forbidden follower lost its line. The authorized retry displayed that same line again. Changing a running Pod's owner while retaining its job label retired the CronJob follower. Only the replacement Pod remained. |
+| Cost | Passed | Recalculation finished while paused through a pending price and a node update. A report calculated offline refreshed after reconnect. A permission event while minimized cleared the old report and made no pricing call until the window returned. |
+| Empty Cost report | Passed | A diagnostic build supplied an empty node list and held incoming change signals. Two explicit reads shared one watch and produced no extra calculation in 66 seconds. Permanent tests cover the 15-minute interval, node changes and reconnects. |
+| Service endpoint counts | Passed | Twelve changes to a real EndpointSlice produced twelve changes in the Network view. No mismatched Service count appeared in 174 samples. A Go test holds the writer between the two updates. |
+| Refused close | Passed | Delaying one tab's refusal until its peer closed left the survivor selected and Ready. |
+| Folder removal | Passed | After a folder removal confirmed zero tabs, an earlier activation returned two. Failed discovery left no tabs. With discovery available, a failed open also restored no tabs. A successful retry opened just the requested cluster. |
+| Favorites | Passed | On B, where `pager` was absent, the command palette offered only the pinned A favorite. It opened A's Config view. There the same search also offered the generic favorite. |
+| Interrupted page switch | Passed | With Next waiting on an answer, an authentication failure and a pause interrupted the watch. The recovery event loaded the requested page through one finite Config read while still paused. |
+| Concurrent pages | Passed | Two windows watched different pages of the same 64 Pods. After three deletions both counted 61. The last name on page one was `fixed-051` and the first on page two was `fixed-052`. A race-detector test checks that a partial result cannot change the first request's filter metadata. |
+| Last page removed | Passed | Deleting two ConfigMaps while both windows were on page three left the rows and totals in place during a delayed restart. Browse returned to page one of 100 objects and Config to page one of 99. |
+| Delayed optional permissions | Passed | With both optional reviews held, Workloads showed a ready Deployment and a pending ReplicaSet notice after five seconds. The notice cleared after the reviews resumed. A race test also verifies that delayed readers reuse the same completed permission check. |
+| YAML recovery | Passed | With auto-refresh paused, a ConfigMap changed on the cluster. The job succeeded and its fresh read returned `ClusterNotReady`. The editor showed the new annotation after recovery. The backend received one job and two fresh reads. |
+| Successful first login probe | Passed | Before the fix, Config stayed denied after the first successful probe. The same interruption now restores 50 of 235 rows with auto-refresh on or off. While paused, opening another namespace during the interruption loaded 50 of 55 rows when the routes returned. The peer window stayed on B. |
+| Initial Cost calculation | Passed | A node changed after the first node read and before pricing finished. In two runs, Overview showed the initial test rate of $2 per hour and then $3 per hour one minute after the first calculation finished. The other window stayed on B. |
+| Global to Browse | Passed | Both builds restored B with auto-refresh off. A generic favorite opened 50 rows in each. After the fix the sidebar also showed B's namespaces, and the backend received the namespace, metric and discovery reads. |
+| Namespace startup | Passed | With both automatic startup reads forced to time out, watched namespace pages moved both clusters to Ready. On a paused restart, A had no reader. Its automatic read retried every ten seconds and settled after the failure was lifted. Global showed both clusters Ready. |
+
+Separate test builds delayed callbacks and supplied controlled transport,
+permission, auth and pricing responses. Node and object changes, native
+window lifetimes and Kubernetes log reads used the running app and clusters.
+Early checks while the screen was locked supplied visibility events in the
+native webview. Later checks used visible windows and actual minimization.
+The permanent tests control the exact ordering of callbacks and relist writes.

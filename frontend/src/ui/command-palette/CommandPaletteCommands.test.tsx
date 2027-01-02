@@ -23,6 +23,7 @@ import { useResourceViewDiscovery } from '@/core/navigation/useAvailableResource
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { CatalogSnapshotPayload } from '@/core/refresh/types';
+import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@/shared/components/tables/gridTableFilterState';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -301,6 +302,42 @@ describe('navigation commands', () => {
     expect(viewState().activeNamespaceTab).toBe('workloads');
   });
 
+  it('omits a missing namespace favorite but still opens that namespace on its pinned cluster', async () => {
+    dev = openCluster('dev', 'alpha', {}, { namespaces: ['default'] });
+    const prod = openCluster('prod', 'beta');
+    const favorite = {
+      id: 'generic',
+      name: 'Team Pods',
+      clusterSelection: '',
+      viewType: 'namespace',
+      view: 'pods',
+      namespace: 'team-a',
+      filters: DEFAULT_GRID_TABLE_FILTER_STATE,
+      tableState: { sortColumn: 'name', sortDirection: 'asc', columnVisibility: {} },
+      order: 0,
+    };
+    app.backend.answer('GetFavorites', () => [
+      favorite,
+      {
+        ...favorite,
+        id: 'pinned',
+        name: 'Team Pods on prod',
+        clusterSelection: prod.selection,
+        clusterId: prod.clusterId,
+        order: 1,
+      },
+    ]);
+    await showPalette();
+    vi.useFakeTimers();
+
+    expect(await search('Team Pods')).not.toContain(favorite.name);
+    await choose('Team Pods on prod');
+    expect(kubeconfig().selectedClusterId).toBe(prod.clusterId);
+    expect(view.owners().namespace.selectedNamespace).toBe('team-a');
+    expect(viewState().activeNamespaceTab).toBe('pods');
+    expect(await search('Team Pods')).toContain(favorite.name);
+  });
+
   it('offers no Global views with one cluster open', async () => {
     dev = openCluster('dev', 'alpha');
     await showPalette();
@@ -346,7 +383,9 @@ describe('navigation commands', () => {
 
     await run('close', 'Close cluster');
 
-    expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, prod.clusterId]]);
+    expect(app.backend.calls('CloseClusterView')).toEqual([
+      [app.windowName, prod.clusterId, expect.any(Number)],
+    ]);
     expect(kubeconfig().selectedKubeconfigs).toEqual([dev.selection]);
   });
 });

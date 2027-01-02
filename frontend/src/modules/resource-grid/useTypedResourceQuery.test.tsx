@@ -18,6 +18,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '@/core/backend-api/models';
 import { requestContextRefresh } from '@/core/data-access';
 import { eventBus } from '@/core/events';
+import { clusterReadiness } from '@/core/refresh/clusterReadiness';
+import { getRefreshDomainDescriptor } from '@/core/refresh/domainRegistry';
 import {
   makeNamespaceConfigSnapshotPayload,
   makePodSnapshotEntry,
@@ -534,6 +536,94 @@ describe('useTypedResourceQuery', () => {
     }
   );
 
+  it('holds a paused first page until a quick login finishes even if routing returns first', async () => {
+    await start();
+    await run(() => setAutoRefresh(false));
+    await app.setClusterState(dev, {
+      lifecycle: backend.ClusterLifecycleState.ClusterStateReconnecting,
+      auth: { state: 'recovering', reason: '401' },
+    });
+    answerPage = () => page(['allowed']);
+    await view.show(<QueryProbe />);
+    await app.setClusterState(dev, {
+      lifecycle: backend.ClusterLifecycleState.ClusterStateLoading,
+    });
+    expect(readsOf()).toEqual([]);
+
+    await app.setClusterState(dev, { auth: { state: 'valid' } });
+    expect(readsOf()).toHaveLength(1);
+    expect(rowNames()).toEqual(['allowed']);
+  });
+
+  it.each([true, false])(
+    'rechecks a denied page once the routes return after a quick login with auto-refresh %s',
+    async (auto) => {
+      await start();
+      await run(() => setAutoRefresh(auto));
+      app.snapshots.respond(({ domain }) =>
+        domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
+      );
+      await view.show(<QueryProbe />);
+      takeReadFailures();
+      expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
+      const before = readsOf().length;
+
+      await app.setClusterState(dev, {
+        lifecycle: backend.ClusterLifecycleState.ClusterStateReconnecting,
+        auth: { state: 'recovering', reason: '401' },
+      });
+      app.snapshots.respond(null);
+      answerPage = () => page(['allowed']);
+      await app.setClusterState(dev, { auth: { state: 'valid' } });
+      expect(readsOf()).toHaveLength(before);
+
+      await app.setClusterState(dev, {
+        lifecycle: backend.ClusterLifecycleState.ClusterStateLoading,
+      });
+      expect(readsOf()).toHaveLength(before + 1);
+      expect(rowNames()).toEqual(['allowed']);
+      expect(current().error).toBeNull();
+    }
+  );
+
+  it.each(['authentication', 'activation'])(
+    'finishes Next after auto-refresh is paused during %s recovery',
+    async (interruption) => {
+      await start();
+      answerPage = ({ params }) => middlePage(params, 6);
+      await view.show(<QueryProbe pageLimit={2} />);
+      const release = holdReads();
+      await run(() => current().loadMore());
+      const destination = lastRead();
+      const { clusterId } = dev;
+      await run(() => {
+        if (interruption === 'authentication') {
+          eventBus.emit('cluster:lifecycle', { clusterId, state: 'auth_failed' });
+          eventBus.emit('cluster:auth:failed', { clusterId });
+        } else {
+          clusterReadiness.beginForegroundActivation(clusterId);
+        }
+      });
+      await run(() => setAutoRefresh(false));
+      await release();
+      expect(rowNames()).toEqual(['a', 'b']);
+      expect(readsOf()).toHaveLength(2);
+
+      await run(() => {
+        if (interruption === 'authentication') {
+          eventBus.emit('cluster:auth:recovered', { clusterId });
+          eventBus.emit('cluster:lifecycle', { clusterId, state: 'ready' });
+        } else {
+          clusterReadiness.endForegroundActivation(clusterId);
+        }
+      });
+      expect(rowNames()).toEqual(['c', 'd']);
+      expect(current().pageIndex).toBe(2);
+      expect(current().isRequestingMore).toBe(false);
+      expect(readsOf().slice(2)).toEqual([destination]);
+    }
+  );
+
   it('stops retrying once the query has loaded', async () => {
     await start();
     vi.useFakeTimers();
@@ -658,6 +748,86 @@ describe('useTypedResourceQuery', () => {
       expect(current().hasPrevious).toBe(true);
     }
   );
+
+  it.each(['live', 'paused', 'disconnected', 'oversized'])(
+    'reports a failed retry after access was denied and recovers without showing revoked rows (%s)',
+    async (delivery) => {
+      await start();
+      answerPage = () => page(['private']);
+      await view.show(<QueryProbe />);
+      expect(rowNames()).toEqual(['private']);
+      app.snapshots.respond(({ domain }) =>
+        domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
+      );
+      await replacePage();
+      takeReadFailures();
+      expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
+      expect(rowNames()).toEqual([]);
+      committed = [];
+
+      vi.useFakeTimers();
+      if (delivery === 'paused') {
+        await run(() => setAutoRefresh(false));
+      } else if (delivery === 'disconnected') {
+        await run(() => app.streams.disconnect({ stayOffline: true }));
+      } else if (delivery === 'oversized') {
+        app.streams.oversized('pods', lastRead());
+      }
+      failReads(() => true);
+      await act(async () => {
+        await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+      });
+      await app.settle();
+      takeReadFailures();
+      expect(current().error).toMatchObject({ status: { reason: 'InternalError' } });
+      expect(rowNames()).toEqual([]);
+
+      app.snapshots.respond(null);
+      answerPage = () => page(['allowed']);
+      if (delivery === 'paused') {
+        await run(() => setAutoRefresh(true));
+      } else if (delivery === 'live') {
+        await replacePage();
+      } else {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(getRefreshDomainDescriptor('pods').timing.interval);
+        });
+      }
+      expect(committed.some((frame) => frame.names.includes('private'))).toBe(false);
+      expect(rowNames()).toEqual(['allowed']);
+      expect(current().error).toBeNull();
+    }
+  );
+
+  it('keeps Next on the denied cursor when Refresh Now fails before the page recovers', async () => {
+    await start();
+    answerPage = ({ params }) => middlePage(params, 6);
+    await view.show(<QueryProbe pageLimit={2} />);
+    app.snapshots.respond(({ domain }) =>
+      domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
+    );
+    await run(() => current().loadMore());
+    takeReadFailures();
+    expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
+    const denied = lastRead();
+
+    failReads((params) => params.has('continue'));
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    takeReadFailures();
+    expect(lastRead()).toBe(denied);
+    expect(current().error).toMatchObject({ status: { reason: 'InternalError' } });
+    expect(rowNames()).toEqual([]);
+    expect(current().isRequestingMore).toBe(false);
+
+    app.snapshots.respond(null);
+    await replacePage();
+    expect(current().error).toBeNull();
+    expect(current().pageIndex).toBe(2);
+    expect(rowNames()).toEqual(['c', 'd']);
+  });
 
   it('realigns the current page when a leading row was inserted during a denial', async () => {
     await start();
@@ -1112,6 +1282,34 @@ describe('useTypedResourceQuery', () => {
     expect(current().totalCount).toBe(8);
   });
 
+  it('repairs a leading insert during a numbered jump on the next live update', async () => {
+    await start();
+    let seeks = 0;
+    answerPage = ({ params }) => {
+      if (params.has('startRank') && ++seeks === 1) {
+        return page(['c', 'd'], {
+          total: 6,
+          pageStartRank: 2,
+          self: 'after-b',
+          previous: 'before-c',
+          continue: 'after-d',
+        });
+      }
+      // The first read of the new cursor sees an extra row before b.
+      return middlePage(params, seeks ? 7 : 6);
+    };
+    await view.show(<QueryProbe pageLimit={2} />);
+    await run(() => current().jumpToPage(2));
+    expect(seeks).toBe(1);
+    await replacePage();
+    expect(current().pageIndex).toBe(2);
+    expect(rowNames()).toEqual(['b', 'c']);
+    await replacePage();
+    expect(seeks).toBe(2);
+    await run(() => current().loadPrevious());
+    expect(rowNames()).toEqual(['0', 'a']);
+  });
+
   it('keeps a full middle page aligned when matching rows move ahead of its cursor', async () => {
     await start();
     let total = 6;
@@ -1230,7 +1428,13 @@ describe('useTypedResourceQuery', () => {
     expect(current().pageIndex).toBe(2);
 
     exact = true;
+    const release = holdReads((params) => !params.has('continue'));
     await replacePage();
+    const pending = current();
+    await release();
+    expect(pending.rows.map((row) => row.ref.name)).toEqual(['c']);
+    expect(pending).toMatchObject({ pageIndex: 2, pageStale: true, isRequestingMore: true });
+    expect(current()).toMatchObject({ pageStale: false, isRequestingMore: false });
     expect(rowNames()).toEqual(['b', 'c']);
     expect(current().pageIndex).toBe(1);
     expect(current().hasPrevious).toBe(false);
@@ -1271,8 +1475,15 @@ describe('useTypedResourceQuery', () => {
     await view.show(<QueryProbe pageLimit={2} />);
 
     cursor = 'fresh-cursor';
+    const release = holdReads((params) => !params.has('continue'));
     await run(() => current().loadMore());
+    const pending = current();
+    await release();
 
+    // The old page and its replacement have the same address. Batch actions
+    // still have to wait until the replacement supplies a valid next cursor.
+    expect(pending).toMatchObject({ pageStale: true, isRequestingMore: true });
+    expect(current()).toMatchObject({ pageStale: false, isRequestingMore: false });
     expect(paramsOf('pods', lastRead()).get('continue')).toBeNull();
     expect(rowNames()).toEqual(['pod-a']);
     expect(current().continueToken).toBe('fresh-cursor');

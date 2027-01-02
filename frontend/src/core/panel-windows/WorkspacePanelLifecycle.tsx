@@ -13,6 +13,7 @@ import { preparePanelClose, usePanelLifecycleGuardRegistry } from './panelLifecy
 import { useApplicationQuitPreflight } from './useApplicationQuitPreflight';
 import { useClusterPanelClose } from './useClusterPanelClose';
 import { useFocusPanelBlocker } from './useFocusPanelBlocker';
+import { rendererPage } from './useRendererReadiness';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
 
 export function WorkspacePanelLifecycle() {
@@ -79,7 +80,7 @@ export function WorkspacePanelLifecycle() {
           return null;
         }
         await admitted;
-        closed = await closeClusterView(windowName, clusterId);
+        closed = await closeClusterView(windowName, clusterId, rendererPage);
         // Keep the cluster guarded until its frontend selection has settled.
         return closed ? { committedClusterId: clusterId, release } : null;
       } finally {

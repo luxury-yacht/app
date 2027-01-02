@@ -7,9 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// This is the ordering used by native cluster close: release the removed
-// workspace's panel reference, then commit the tab close that cancels connection.
-func TestEmptyPanelWorkspaceReleaseAllowsPendingTabClose(t *testing.T) {
+func TestLastTabCloseCancelsPendingConnectionWithADockedPanel(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	w := app.Workspace
@@ -27,19 +25,21 @@ func TestEmptyPanelWorkspaceReleaseAllowsPendingTabClose(t *testing.T) {
 	})
 	require.Empty(t, opened.Error)
 	<-runtime.started
+	id := clusterIDOf("/tmp/config:slow")
+	require.NoError(t, w.RetainPanelCluster(sharedPanelReference+id, id))
 	closed := make(chan error, 1)
 	go func() {
-		if err := w.ReleasePanelCluster("panel-workspace:" + clusterIDOf("/tmp/config:slow")); err != nil {
+		if err := w.closeTestView("app-a", id); err != nil {
 			closed <- err
 			return
 		}
-		closed <- w.CloseClusterView("app-a", clusterIDOf("/tmp/config:slow"))
+		closed <- w.ReleasePanelCluster(sharedPanelReference + id)
 	}()
 	select {
 	case err := <-closed:
 		require.NoError(t, err)
 	case <-time.After(time.Second):
-		t.Error("empty panel reference blocked the close that cancels connection")
+		t.Error("docked panel blocked the close that cancels connection")
 		w.cancelActiveSelectionGeneration()
 		require.NoError(t, <-closed)
 	}

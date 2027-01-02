@@ -49,6 +49,12 @@ func (m *typedMaintainedStore[T]) upsertRow(row T, o metav1.Object) {
 	m.bumpVersion(o)
 }
 
+func (m *typedMaintainedStore[T]) snapshotVersion() uint64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.version
+}
+
 // bumpVersion raises the store version to the object's resourceVersion, so a
 // test store directly fed rows reports the version its list path does.
 func (m *typedMaintainedStore[T]) bumpVersion(o metav1.Object) {

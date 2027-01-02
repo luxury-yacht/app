@@ -2,6 +2,7 @@ package panelwindow
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,11 +138,11 @@ func (d *WorkspaceDirectory) IsWorkspacePage(name string, page int64) bool {
 }
 
 // SelectOnPage rechecks the writer at commit after the selection queue.
-func (d *WorkspaceDirectory) SelectOnPage(name string, page int64, ids []string) error {
+func (d *WorkspaceDirectory) SelectOnPage(ctx context.Context, name string, page int64, ids []string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	w := d.windows[name]
-	if w == nil || page <= 0 || page != w.page {
+	if ctx.Err() != nil || w == nil || page <= 0 || page != w.page {
 		return ErrStaleWorkspaceEdit
 	}
 	d.setWindowClustersLocked(name, ids)

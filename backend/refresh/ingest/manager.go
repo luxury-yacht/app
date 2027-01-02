@@ -1220,6 +1220,20 @@ func (m *IngestManager) StoreRevision(gvr schema.GroupVersionResource) uint64 {
 	return store.Revision()
 }
 
+// ReadPublication copies related sink state between completed source mutations.
+// The callback may read local indexes only. Like a sink, it must never enter a
+// source store. An unregistered source has no writers and contributes no clock.
+func (m *IngestManager) ReadPublication(gvr schema.GroupVersionResource, copySinks func()) uint64 {
+	var revision uint64
+	if store := m.StoreFor(gvr); store != nil {
+		store.mu.RLock()
+		defer store.mu.RUnlock()
+		revision = store.revision
+	}
+	copySinks()
+	return revision
+}
+
 // Tracks reports whether the manager has an entry (a registered reflector + store) for gvr.
 // A consumer that waits on per-GVR sync uses this to avoid blocking on a kind the manager has
 // no entry for — whose HasSyncedFor is false forever (an unavailable client/scheme at

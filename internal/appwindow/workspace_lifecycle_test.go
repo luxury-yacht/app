@@ -1,6 +1,7 @@
 package appwindow
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -74,9 +75,9 @@ func (b *workspaceLockCheckingBackend) ReleasePanelCluster(reference string) err
 	b.check()
 	return b.recordingLifecycleBackend.ReleasePanelCluster(reference)
 }
-func (b *workspaceLockCheckingBackend) CloseClusterView(window, cluster string) error {
+func (b *workspaceLockCheckingBackend) CloseClusterView(ctx context.Context, request panelwindow.ClusterViewClose) error {
 	b.check()
-	return b.recordingLifecycleBackend.CloseClusterView(window, cluster)
+	return b.recordingLifecycleBackend.CloseClusterView(ctx, request)
 }
 
 func TestPanelCommandsReleaseWorkspaceLockBeforeBackendMutation(t *testing.T) {
@@ -109,7 +110,7 @@ func TestPanelCommandsReleaseWorkspaceLockBeforeBackendMutation(t *testing.T) {
 			case "float":
 				_, err = registry.BeginPanelWindowOpen(snapshot)
 			case "close-shared":
-				_, err = registry.CloseClusterView(t.Context(), source.Name(), snapshot.ClusterID)
+				_, err = registry.closeTestView(t.Context(), source.Name(), snapshot.ClusterID)
 			case "close-panel":
 				native := livePanelWindowForTabTransfer(t, registry.panels, snapshot)
 				registry.workspace.RemoveWindow(source.Name())

@@ -256,7 +256,7 @@ func (a *WorkspaceCoordinator) commitWorkspaceSelections(
 	a.workspaceSelectionsMu.Lock()
 	if page != 0 {
 		ids := workspaceClusterIDs(normalized)
-		if err := a.PanelWorkspaceDirectory().SelectOnPage(windowID, page, ids); err != nil {
+		if err := a.PanelWorkspaceDirectory().SelectOnPage(a.CtxOrBackground(), windowID, page, ids); err != nil {
 			a.workspaceSelectionsMu.Unlock()
 			return nil, err
 		}

@@ -87,7 +87,7 @@ type lifecycleWorkspace interface {
 	PersistRestartSelection()
 	HoldRestartSelection()
 	WriteRestartSelectionOf(...string)
-	CloseClusterView(string, string) error
+	CloseClusterView(context.Context, panelwindow.ClusterViewClose) error
 	panelwindow.ClusterViewTransferLifecycle
 	admitWorkspaceWindow(string)
 	ReleaseWorkspaceWindow(string)
@@ -419,8 +419,8 @@ func (a *ApplicationLifecycle) CancelClusterViewTransfer(target, clusterID strin
 	return a.workspace.CancelClusterViewTransfer(target, clusterID)
 }
 
-func (a *ApplicationLifecycle) CloseClusterView(windowID, clusterID string) error {
-	return a.workspace.CloseClusterView(windowID, clusterID)
+func (a *ApplicationLifecycle) CloseClusterView(ctx context.Context, request panelwindow.ClusterViewClose) error {
+	return a.workspace.CloseClusterView(ctx, request)
 }
 
 func (a *ApplicationLifecycle) NamedWorkspaceAvailableClusters() ([]string, error) {

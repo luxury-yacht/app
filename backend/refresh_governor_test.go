@@ -365,7 +365,7 @@ func TestColdPreparationUsesAggregateLifecycleBeforeCooling(t *testing.T) {
 	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
 
 	app.Refresh.realGovernorExecutor().teardown("cluster-a")
-	runNamespacesReadinessSelfBuild(app.ClusterRuntime.clusterLifecycle, aggregate, "cluster-a")
+	app.Refresh.namespacesReadinessSelfBuild("cluster-a")
 
 	require.Eventually(t, func() bool {
 		return app.ClusterRuntime.clusterLifecycle.GetState("cluster-a") == ClusterStateReady

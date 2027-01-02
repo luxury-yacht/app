@@ -277,14 +277,14 @@ func (a *WorkspaceCoordinator) executeSelectionChangeWork(
 		workCtx = context.Background()
 	}
 	if !a.isSelectionGenerationCurrent(intent.generation) {
-		a.queueOpenClusterConnections()
+		a.deferSelectionConnections()
 		return nil
 	}
 	leaveQueue, stop := a.connectionMayLeaveQueue()
 	defer stop()
 	// A waiting command must not wait for a slow cluster.
 	if a.selectionWaiting.Load() > 0 || workCtx.Err() != nil {
-		a.queueOpenClusterConnections()
+		a.deferSelectionConnections()
 		return context.Canceled
 	}
 	a.connectionWork.Add(1)
@@ -310,6 +310,19 @@ func (a *WorkspaceCoordinator) executeSelectionChangeWork(
 		a.connectionDue.Store(false)
 	}
 	return err
+}
+
+// A waiting command may reopen a cluster that this command just closed.
+// Finish retiring its old clients and operations under the selection lease.
+// Only the connections of the remaining tabs can wait for a later turn.
+func (a *WorkspaceCoordinator) deferSelectionConnections() {
+	a.kubeconfigsMu.RLock()
+	closing := len(a.closedClusters) > 0
+	a.kubeconfigsMu.RUnlock()
+	if closing {
+		a.retireClosedClustersLocked()
+	}
+	a.queueOpenClusterConnections()
 }
 
 // finishConnections completes connection work in the selection lock.

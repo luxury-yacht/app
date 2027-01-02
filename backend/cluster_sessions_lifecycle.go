@@ -40,20 +40,46 @@ func (s *clusterSessions) beginAuthentication(id string, manager *authstate.Mana
 	}
 }
 
+func (session clusterSession) ownsAuthentication(manager *authstate.Manager) bool {
+	if session.clients != nil {
+		return session.clients.authManager == manager
+	}
+	return manager != nil && session.lifecycle != nil && session.lifecycle.connectingAuth == manager
+}
+
+func (s *clusterSessions) ownsAuthentication(id string, manager *authstate.Manager) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.byID[id].ownsAuthentication(manager)
+}
+
 // A late verdict can arrive after this tab closed or the same ID reopened.
 // Check the issuing manager and commit the failure in the same transition.
-func (s *clusterSessions) failAuthentication(id string, manager *authstate.Manager) (ClusterLifecycleState, bool) {
+func (s *clusterSessions) interruptAuthentication(id string, manager *authstate.Manager, state authstate.State) (previous, next ClusterLifecycleState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	session := s.byID[id]
-	if session.clients != nil {
-		if session.clients.authManager != manager {
-			return "", false
-		}
-	} else if manager == nil || session.lifecycle == nil || session.lifecycle.connectingAuth != manager {
-		return "", false
+	if !session.ownsAuthentication(manager) {
+		return "", ""
 	}
-	return s.transitionLocked(id, ClusterStateAuthFailed, 0, nil)
+	next = ClusterStateAuthFailed
+	if state == authstate.StateRecovering {
+		// Recovery withdraws the routes. Even a successful first probe must
+		// wait for publication before a serving cluster admits reads again.
+		if session.lifecycle == nil || !isRefreshServingState(session.lifecycle.state) {
+			return "", ""
+		}
+		next = ClusterStateReconnecting
+	}
+	previous, changed := s.transitionLocked(id, next, 0, nil)
+	if !changed {
+		return "", ""
+	}
+	if session.clients == nil {
+		// Even recovery can arrive before preflight installs the clients.
+		s.byID[id].lifecycle.connectingAuth = manager
+	}
+	return previous, next
 }
 
 // A namespaces read can finish after its tab closes and reopens under the same
@@ -95,6 +121,11 @@ func (s *clusterSessions) transitionLocked(id string, next ClusterLifecycleState
 		return "", false
 	}
 	session := s.byID[id]
+	// A starting manager can reject credentials before publication finishes.
+	// Its queued teardown must not leave a loading cluster without a route.
+	if next == ClusterStateLoading && session.clients != nil && clusterClientsAuthInvalid(session.clients) {
+		return "", false
+	}
 	var previous ClusterLifecycleState
 	if old := session.lifecycle; old != nil {
 		previous = old.state

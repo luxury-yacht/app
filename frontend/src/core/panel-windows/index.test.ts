@@ -153,9 +153,9 @@ describe('native panel-window transport', () => {
   it('delegates every command with complete owner, cluster, and object identity', async () => {
     await openClusterWindow('workspace-2', 'cluster-1');
     expect(mocks.backend.OpenClusterWindow).toHaveBeenCalledWith('workspace-2', 'cluster-1');
-    expect(await closeClusterView('workspace-2', 'cluster-1')).toBe(false);
+    expect(await closeClusterView('workspace-2', 'cluster-1', 7)).toBe(false);
     await acknowledgeClusterPanelClose('panel-1', 'close-1', false);
-    expect(mocks.backend.CloseClusterView).toHaveBeenCalledWith('workspace-2', 'cluster-1');
+    expect(mocks.backend.CloseClusterView).toHaveBeenCalledWith('workspace-2', 'cluster-1', 7);
     expect(mocks.backend.AcknowledgeClusterPanelClose).toHaveBeenCalledWith(
       'panel-1',
       'close-1',

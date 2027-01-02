@@ -198,7 +198,9 @@ describe('ClusterTabs', () => {
 
     await click(buttonNamed('Close b'));
 
-    expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, b.clusterId]]);
+    expect(app.backend.calls('CloseClusterView')).toEqual([
+      [app.windowName, b.clusterId, expect.any(Number)],
+    ]);
     expect(owners().kubeconfig.selectedClusterIds).toEqual([a.clusterId]);
     expect(labels()).toEqual(['a']);
     expect(app.backend.calls('GetKubeconfigs')).toHaveLength(discoveries);
@@ -216,8 +218,8 @@ describe('ClusterTabs', () => {
     await app.settle();
 
     expect(app.backend.calls('CloseClusterView')).toEqual([
-      [app.windowName, b.clusterId],
-      [app.windowName, c.clusterId],
+      [app.windowName, b.clusterId, expect.any(Number)],
+      [app.windowName, c.clusterId, expect.any(Number)],
     ]);
     await act(async () => release());
     await app.settle();
@@ -273,7 +275,9 @@ describe('ClusterTabs', () => {
 
     await openMenu('staging');
     await choose('Close');
-    expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, staging.clusterId]]);
+    expect(app.backend.calls('CloseClusterView')).toEqual([
+      [app.windowName, staging.clusterId, expect.any(Number)],
+    ]);
     expect(owners().kubeconfig.selectedClusterId).toBe(production.clusterId);
     expect(menu()).toBeNull();
   });

@@ -99,6 +99,9 @@ their own errors to the caller.
 
 ### Refresh runtime invariant
 
+- Before recovery withdraws a serving cluster's routes, its lifecycle moves
+  to `reconnecting`. Even when the first probe succeeds, refresh waits for
+  the replacement routes. A successful probe alone cannot resume reads.
 - Recovery order: rebuild clients → establish a never-started refresh runtime →
   schedule the rebuilt manager → update aggregate routing → start catalog state
   and streams.

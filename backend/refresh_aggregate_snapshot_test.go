@@ -297,7 +297,7 @@ func TestNamespacesReadinessSelfBuildRecoversDegradedCluster(t *testing.T) {
 		}
 	}
 
-	runNamespacesReadinessSelfBuild(lifecycle, aggregate, "cluster-a")
+	runNamespacesReadinessSelfBuild(lifecycle.GetState("cluster-a"), aggregate.generation("cluster-a"))
 	require.Equal(t, ClusterStateReady, lifecycle.GetState("cluster-a"))
 }
 
@@ -396,14 +396,14 @@ func TestNamespacesReadinessSelfBuildFlipsReady(t *testing.T) {
 		}
 	}
 
-	runNamespacesReadinessSelfBuild(lifecycle, aggregate, "cluster-a")
+	runNamespacesReadinessSelfBuild(lifecycle.GetState("cluster-a"), aggregate.generation("cluster-a"))
 
 	require.Equal(t, 1, builds, "the self-build must run the namespaces builder")
 	require.Equal(t, ClusterStateReady, lifecycle.GetState("cluster-a"))
 
 	// Once ready (or in any non-loading state), the self-build must be a
 	// no-op — no steady-state rebuild per doorbell.
-	runNamespacesReadinessSelfBuild(lifecycle, aggregate, "cluster-a")
+	runNamespacesReadinessSelfBuild(lifecycle.GetState("cluster-a"), aggregate.generation("cluster-a"))
 	require.Equal(t, 1, builds, "no self-build once the cluster is ready")
 }
 
@@ -448,7 +448,9 @@ func TestWireNamespacesReadinessObserverFlipsReadyForLateSubsystems(t *testing.T
 
 	// A subsystem built after initial setup — exactly what the selector-open
 	// and auth-recovery paths produce.
-	subsystem := &system.Subsystem{NamespacesDoorbell: &system.NamespacesDoorbellObserver{}}
+	subsystem := aggregate.snapshotConfig()["cluster-b"]
+	subsystem.NamespacesDoorbell = &system.NamespacesDoorbellObserver{}
+	refreshCoordinator.setRefreshSubsystem("cluster-b", subsystem)
 	refreshCoordinator.wireNamespacesReadinessObserver("cluster-b", subsystem)
 
 	// The tracker settles and the notifier rings its final doorbell.
@@ -491,6 +493,7 @@ func TestPublishedNamespacesReadinessHealsDroppedSettleRing(t *testing.T) {
 		}
 	}
 
+	refreshCoordinator.setRefreshSubsystem("cluster-a", aggregate.snapshotConfig()["cluster-a"])
 	refreshCoordinator.startPublishedClusterReadiness("cluster-a")
 
 	require.Eventually(t, func() bool {

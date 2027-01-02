@@ -16,7 +16,6 @@ type workspaceClusterRuntime interface {
 	availableKubeconfigCount() int
 	buildClusterClientsWithContext(context.Context, kubeconfigReading, ClusterMeta) (*clusterClients, error)
 	buildClusterClientsWithManager(context.Context, kubeconfigReading, ClusterMeta, *authstate.Manager) (*clusterClients, error)
-	buildNamespacesReadiness(*aggregateSnapshotService, string)
 	clearClusterClientPool() []removedClusterClient
 	clusterAuthDisplayName(string) string
 	clusterClientsForID(string) *clusterClients

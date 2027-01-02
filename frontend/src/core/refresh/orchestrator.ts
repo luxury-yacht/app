@@ -60,13 +60,14 @@ import type { DomainPayloadMap, RefreshDomain } from './types';
 
 type DomainFetchOptions = {
   intent: RefreshIntent;
+  manualJobSubmitted?: boolean;
   // A manual watch has already run its job before the finite read takes over.
   finiteDelivery?: boolean;
   correlationId?: string;
   signal?: AbortSignal;
 };
 
-type ReplayOptions = Pick<DomainFetchOptions, 'intent'>;
+type ReplayOptions = Pick<DomainFetchOptions, 'intent' | 'manualJobSubmitted'>;
 
 export const CATALOG_WARMUP_RETRY_MS = 1000;
 
@@ -183,7 +184,8 @@ class RefreshOrchestrator {
         return signal.aborted ? 'settled' : finiteDeliveryOutcome(domain, scope);
       }
     );
-    eventBus.on('cluster:auth:failed', this.handleClusterAuthFailed);
+    eventBus.on('cluster:auth:recovering', this.handleClusterAuthUnavailable);
+    eventBus.on('cluster:auth:failed', this.handleClusterAuthUnavailable);
     eventBus.on('cluster:auth:recovered', this.handleClusterAuthRecovered);
     onClusterAccessChange(this.handleClusterScopeChanged);
     clusterReadiness.onBecameServiceable((clusterId) =>
@@ -224,6 +226,7 @@ class RefreshOrchestrator {
       domain,
       scope,
       intents: [options.intent],
+      manualJobSubmitted: options.manualJobSubmitted,
     });
   }
 
@@ -232,10 +235,14 @@ class RefreshOrchestrator {
     if (!runtime) {
       return;
     }
+    runtime.deferWatchReads();
     this.stopRuntimeStreaming(runtime, false);
     runtime.cancelQueries();
     runtime.forEachInFlight((details, key) => {
-      if (details.scope && this.isScopedDomainEnabledInternal(details.domain, details.scope)) {
+      if (
+        details.intent !== 'user' &&
+        runtime.hasScopedDemand(details.domain, details.scope, 'snapshot')
+      ) {
         // Visible work replays with its original intent; background polls drop.
         this.recordPendingClusterReadiness(details.domain, details.scope, {
           intent: details.intent,
@@ -273,8 +280,8 @@ class RefreshOrchestrator {
       });
       return;
     }
-    // While auto-refresh is off only foreground and user reads replay; the
-    // scope's streams and polls reconcile the rest once it resumes.
+    // Only foreground and user reads replay during a pause. Streams
+    // reconcile the remaining leases when passive work resumes.
     const intent = strongestIntent(
       request.intents.filter((candidate) => this.intentRuns(candidate))
     );
@@ -283,6 +290,7 @@ class RefreshOrchestrator {
     }
     void this.fetchScopedDomain(domain, scope, {
       intent,
+      manualJobSubmitted: request.manualJobSubmitted,
     }).catch((error) => {
       logWarning(
         `[refresh] deferred ${domain} fetch after its cluster became serviceable failed: ${
@@ -663,10 +671,7 @@ class RefreshOrchestrator {
     scope?: string
   ): 'now' | 'once-serviceable' | 'never' {
     const trimmed = scope?.trim() ?? '';
-    if (!trimmed || !getPreference('autoRefreshEnabled')) {
-      return 'never';
-    }
-    if (this.documentHidden || !tryParseRefreshScope(domain, trimmed)) {
+    if (!trimmed || this.isPassiveWorkPaused() || !tryParseRefreshScope(domain, trimmed)) {
       return 'never';
     }
     const runtime = this.getRuntimeForScope(trimmed);
@@ -697,6 +702,8 @@ class RefreshOrchestrator {
   }
 
   private stopRuntimeStreaming(runtime: ClusterRefreshRuntime, reset: boolean): void {
+    // A paused watch can still own a manual job even without a subscription.
+    runtime.forEachScopedDomain((domain, scope) => runtime.retireManualWatch(domain, scope));
     runtime.resetAllStreamStartRetries().forEach((timer) => {
       globalThis.clearTimeout(timer);
     });
@@ -921,6 +928,14 @@ class RefreshOrchestrator {
 
   private resetRuntimePermissionEpoch(runtime: ClusterRefreshRuntime): void {
     runtime.resetPermissionEpoch().forEach(({ domain, scope }) => {
+      // A paused page has no stream to recheck its denial after a login.
+      // Merge its read with any outstanding Refresh Now for the same address.
+      if (
+        getScopedDomainState(domain, scope).permissionDenied &&
+        runtime.hasScopedDemand(domain, scope, 'snapshot')
+      ) {
+        runtime.deferUntilClusterReady({ domain, scope, intents: ['foreground'] });
+      }
       setScopedDomainState(domain, scope, (previous) => ({
         ...previous,
         permissionDenied: false,
@@ -985,9 +1000,8 @@ class RefreshOrchestrator {
     return !getPreference('autoRefreshEnabled') || this.documentHidden;
   }
 
-  // Auto-refresh off pauses passive reads; foreground and user reads still run.
   private intentRuns(intent: RefreshIntent): boolean {
-    return getPreference('autoRefreshEnabled') || runsWhilePaused(intent);
+    return !this.isPassiveWorkPaused() || runsWhilePaused(intent);
   }
 
   // An export asks for the current page even when a view already shows it.
@@ -1051,7 +1065,7 @@ class RefreshOrchestrator {
   async fetchScopedDomain<K extends RefreshDomain>(
     domain: K,
     scope: string,
-    options: Pick<DomainFetchOptions, 'intent' | 'signal' | 'correlationId'>
+    options: Omit<DomainFetchOptions, 'finiteDelivery'>
   ): Promise<void> {
     const config = this.getConfig(domain);
     const normalizedScope = this.normalizeDomainScope(domain, scope);
@@ -1079,25 +1093,17 @@ class RefreshOrchestrator {
     // Only an explicit retry reopens a refused page. Leave the denial
     // visible until the new answer arrives.
     if (isUserIntent(options)) {
+      runtime.retireManualWatch(domain, normalizedScope);
       runtime.resetScopedPermission(domain, normalizedScope);
     }
-    if (
-      config.streaming &&
-      this.shouldStreamScope(domain, normalizedScope) &&
-      isDoorbellStreamDomain(domain)
-    ) {
-      await this.requestLive(domain, normalizedScope, config.streaming, runtime, options);
+    if (config.streaming && isDoorbellStreamDomain(domain)) {
+      await this.requestPage(domain, normalizedScope, config.streaming, runtime, options);
       return;
     }
-    // A foreground or manual read while subscriptions are paused is finite.
-    await this.performFetch(domain, normalizedScope, {
-      intent: options.intent,
-      signal: options.signal,
-      correlationId: options.correlationId,
-    });
+    await this.performFetch(domain, normalizedScope, options);
   }
 
-  private async requestLive(
+  private async requestPage(
     domain: Exclude<RefreshDomain, 'container-logs'>,
     scope: string,
     streaming: StreamingRegistration,
@@ -1107,35 +1113,86 @@ class RefreshOrchestrator {
     // A foreground operation owns startup now, including its correlation ID.
     // Otherwise the scheduled start could overtake a manual rebuild.
     runtime.clearStreamingReady(domain, scope);
-    const manual = isUserIntent(options);
-    // Let a synchronous effect cleanup release speculative leases before
-    // opening their queries. The first surviving observer owns the read.
-    if (!manual) {
-      await Promise.resolve();
-    }
-    if (manual && !(await this.rebuildPage(domain, scope, streaming, runtime, options))) {
+    if (isUserIntent(options)) {
+      await this.requestManualWatch(domain, scope, streaming, runtime, options);
       return;
     }
+    if (!this.shouldStreamScope(domain, scope)) {
+      await this.performFetch(domain, scope, options);
+      return;
+    }
+    const finish =
+      options.intent === 'foreground' ? runtime.beginForegroundWatch(domain, scope) : undefined;
+    try {
+      await this.awaitLivePage(domain, scope, streaming, runtime, options);
+    } finally {
+      finish?.();
+    }
+  }
+
+  private async awaitLivePage(
+    domain: Exclude<RefreshDomain, 'container-logs'>,
+    scope: string,
+    streaming: StreamingRegistration,
+    runtime: ClusterRefreshRuntime,
+    options: DomainFetchOptions
+  ) {
+    // Let a synchronous effect cleanup release speculative leases before
+    // opening their queries. The first surviving observer owns the read.
+    await Promise.resolve();
     if (!this.isRuntimeCurrent(runtime) || !this.shouldStreamScope(domain, scope)) {
       return;
     }
-    if (!manual) {
+    if (!runtime.hasManualWatch(domain, scope)) {
       await this.startStreamingScope(domain, scope, streaming, options.correlationId);
     }
     if (!this.isRuntimeCurrent(runtime)) {
       return;
     }
     await resourceStreamManager.wait(domain, scope, options.signal);
-    if (
-      manual &&
-      this.isRuntimeCurrent(runtime) &&
-      runtime.hasScopedDemand(domain, scope, 'snapshot')
-    ) {
+  }
+
+  private async requestManualWatch(
+    domain: Exclude<RefreshDomain, 'container-logs'>,
+    scope: string,
+    streaming: StreamingRegistration,
+    runtime: ClusterRefreshRuntime,
+    options: DomainFetchOptions
+  ) {
+    const owner = runtime.beginManualWatch(domain, scope, options.manualJobSubmitted);
+    const cleanup = this.forwardAbortSignal(options.signal, owner);
+    const request = { ...options, signal: owner.signal };
+    try {
+      // A manual read started while paused also owns the page until delivery.
+      // Resuming must wait for its job and fresh GET before opening the watch.
+      if (!this.shouldStreamScope(domain, scope)) {
+        await this.performFetch(domain, scope, request);
+        return;
+      }
+      if (!(await this.rebuildPage(domain, scope, streaming, runtime, request))) {
+        return;
+      }
+      const answered = await resourceStreamManager.wait(domain, scope, owner.signal);
+      if (owner.signal.aborted) {
+        return;
+      }
+      if (!answered) {
+        // A pause can retire the watch during the job or its delivery.
+        // The job already ran. Only its fresh page is still owed.
+        await this.performFetch(domain, scope, { ...request, finiteDelivery: true });
+        return;
+      }
       setScopedDomainState(domain, scope, (state) => ({
         ...state,
         isManual: true,
         lastManualRefresh: Date.now(),
       }));
+    } finally {
+      cleanup?.();
+      runtime.retireManualWatch(domain, scope, owner);
+      if (!owner.signal.aborted && !runtime.isStreamingStartingOrActive(domain, scope)) {
+        this.reconcileScopeStream(domain, scope, streaming);
+      }
     }
   }
 
@@ -1150,20 +1207,22 @@ class RefreshOrchestrator {
     // Attach the reserved watch to the runtime so pause and last release
     // retire the job even before its first result.
     await this.startStreamingScope(domain, scope, streaming, options.correlationId);
+    if (options.signal?.aborted) {
+      return false;
+    }
     try {
-      if (!isResourceStreamDomain(domain)) {
+      if (!isResourceStreamDomain(domain) && runtime.claimManualJob(domain, scope)) {
         await waitForManualRefresh(domain, scope, options.signal, options.correlationId);
       }
     } catch (error) {
-      if (!finishJob(isSnapshotPermissionDenied(error) ? 'denied' : 'renew')) {
-        return false;
-      }
-      if (this.isRuntimeCurrent(runtime) && runtime.hasScopedDemand(domain, scope, 'snapshot')) {
+      finishJob(isSnapshotPermissionDenied(error) ? 'denied' : 'renew');
+      if (!options.signal?.aborted) {
         this.commitError(domain, { scope, runtime }, options, error);
       }
       return false;
     }
-    return finishJob();
+    finishJob();
+    return !options.signal?.aborted;
   }
 
   private canFetchScope(
@@ -1337,6 +1396,9 @@ class RefreshOrchestrator {
       ...previous,
       status: 'error',
       error: refreshFailureOf(error),
+      // A retry can replace a denial with a transient failure. Keeping the
+      // old stamp would hide this error and stop finite delivery retries.
+      permissionDenied: false,
       isManual: isUserIntent(options),
     }));
     this.notifyRefreshError(domain, execution.scope, message, error, options.correlationId, {
@@ -1430,7 +1492,11 @@ class RefreshOrchestrator {
         scope,
         signal: execution.controller.signal,
         ifNoneMatch: previousState.sourceVersion ?? previousState.etag,
-        manual: isUserIntent(options) && !options.finiteDelivery && !isResourceStreamDomain(domain),
+        manual:
+          isUserIntent(options) &&
+          !options.finiteDelivery &&
+          !isResourceStreamDomain(domain) &&
+          execution.runtime.claimManualJob(domain, scope),
         fresh: isUserIntent(options),
         retryStartupError: (error) => this.errorNotifier.shouldSuppressStartupError(error),
         correlationId: options.correlationId,
@@ -1471,6 +1537,7 @@ class RefreshOrchestrator {
         domain: 'catalog',
         scope,
         intents: [page.isManual ? 'user' : 'foreground'],
+        manualJobSubmitted: page.isManual,
       });
     }, CATALOG_WARMUP_RETRY_MS);
     runtime.setCatalogWarmup(scope, timer);
@@ -1624,7 +1691,7 @@ class RefreshOrchestrator {
     }
   }
 
-  private readonly handleClusterAuthFailed = (payload: { clusterId: string }) => {
+  private readonly handleClusterAuthUnavailable = (payload: { clusterId: string }) => {
     const clusterId = payload.clusterId.trim();
     if (!clusterId) {
       return;
@@ -1633,7 +1700,7 @@ class RefreshOrchestrator {
     if (!runtime.markAuthFailed()) {
       return;
     }
-    logInfo('[refresh] pausing cluster — auth failed', { clusterId });
+    logInfo('[refresh] pausing cluster — auth unavailable', { clusterId });
 
     this.suspendClusterReads(clusterId);
     // Clear async streaming bookkeeping so stale entries from in-progress
@@ -1671,6 +1738,7 @@ class RefreshOrchestrator {
     }
     logInfo('[refresh] access changed — restarting cluster streams', { clusterId });
     this.stopRuntimeStreaming(runtime, false);
+    runtime.discardPendingReads();
     runtime.cancelQueries();
     runtime.forEachInFlight((details, key) => this.teardownInFlight(runtime, key, details));
     runtime.clearAsyncStreamingBookkeeping();
@@ -1736,7 +1804,7 @@ class RefreshOrchestrator {
     const runtime = this.getRuntimeForScope(scope);
     const alreadyStreaming = runtime.isStreamingStartingOrActive(domain, scope);
     if (this.shouldStreamScope(domain, scope)) {
-      if (!alreadyStreaming) {
+      if (!alreadyStreaming && !runtime.hasManualWatch(domain, scope)) {
         this.scheduleStreamingStart(domain, scope, streaming);
       }
       return;
@@ -1772,7 +1840,11 @@ class RefreshOrchestrator {
       return;
     }
     for (const { domain, scope } of runtime.getLeasedScopes()) {
-      if (domain === 'container-logs' || !runtime.hasScopedDemand(domain, scope, 'snapshot')) {
+      if (
+        domain === 'container-logs' ||
+        !runtime.hasScopedDemand(domain, scope, 'snapshot') ||
+        runtime.hasManualWatch(domain, scope)
+      ) {
         continue;
       }
       const needsRead =

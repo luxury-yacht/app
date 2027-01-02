@@ -1,6 +1,7 @@
 package appwindow
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,88 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+// Hold the call at the boundary where selection may wait for other cluster work.
+type waitingClusterClose struct {
+	lifecycleBackend
+	beforeCommit func()
+}
+
+func (b waitingClusterClose) CloseClusterView(ctx context.Context, request panelwindow.ClusterViewClose) error {
+	b.beforeCommit()
+	return b.lifecycleBackend.CloseClusterView(ctx, request)
+}
+
+func TestLastTabCloseKeepsPanelsUntilMembershipCommits(t *testing.T) {
+	runtime, registry, _, path, source := clusterRemovalFixture(t)
+	clusterID := runtime.Workspace.WindowClusterIDs(source)[0]
+	require.NoError(t, registry.AcknowledgePanelWorkspaceReady(source, 1))
+	snapshot := validPanelGroupSnapshot()
+	snapshot.SourceWindowName = source
+	snapshot.ClusterID = clusterID
+	snapshot.Tabs[0].ObjectRef.ClusterID = clusterID
+	native := livePanelWindowForTabTransfer(t, registry.panels, snapshot)
+	require.NoError(t, runtime.Workspace.RetainPanelCluster(native.WindowName, clusterID))
+	require.NoError(t, registry.retainPanelWorkspace(clusterID))
+	seedNativeGroup(t, registry.workspace, native.WindowName, snapshot)
+	require.NoError(t, registry.AcknowledgePanelWorkspaceReady(native.WindowName, 1))
+	var approved, attempted int
+	var peer string
+	registry.emitWindowEvent = func(name, event string, payload any) bool {
+		if event == panelwindow.ClusterPanelCloseRequestedEventName {
+			approved++
+			request := payload.(panelwindow.ClusterPanelCloseEvent)
+			require.NoError(t, registry.AcknowledgeClusterPanelClose(name, request.TransactionID, true))
+		}
+		return true
+	}
+	registry.closeWindow = func(name string) bool {
+		attempted++
+		require.Equal(t, native.WindowName, name)
+		// New Window runs while the floating panel's descriptor still exists.
+		// Its cluster was just closed and must not be inherited.
+		peer = registry.Create(false).Name()
+		// The approved window has disappeared from the Wails window list.
+		return false
+	}
+
+	original := registry.backend
+	registry.backend = waitingClusterClose{original, func() {
+		require.NoError(t, registry.WithdrawRendererReady(native.WindowName, 2))
+		require.NoError(t, registry.AcknowledgePanelWorkspaceReady(native.WindowName, 2))
+	}}
+	closed, err := registry.CloseClusterView(t.Context(), source, clusterID, 1)
+	require.NoError(t, err)
+	require.False(t, closed)
+	require.Zero(t, attempted)
+	require.Equal(t, []string{clusterID}, runtime.Workspace.WindowClusterIDs(source))
+	require.Len(t, registry.workspace.Snapshot(clusterID).Panels, 1)
+	require.Equal(t, PanelWindowStateLive, registry.panels.State(native.WindowName))
+
+	registry.backend = original
+	require.NoError(t, registry.WithdrawRendererReady(source, 2))
+	closed, err = registry.CloseClusterView(t.Context(), source, clusterID, 1)
+	require.ErrorIs(t, err, panelwindow.ErrStaleWorkspaceEdit)
+	require.False(t, closed)
+	require.Equal(t, 1, approved)
+	require.NoError(t, registry.AcknowledgePanelWorkspaceReady(source, 2))
+	closed, err = registry.CloseClusterView(t.Context(), source, clusterID, 2)
+	require.NoError(t, err)
+	require.True(t, closed)
+	require.Equal(t, 2, approved)
+	require.Equal(t, 1, attempted)
+	require.Empty(t, runtime.Workspace.WindowClusterIDs(peer))
+	require.Equal(t, PanelWindowStateMissing, registry.panels.State(native.WindowName))
+	require.False(t, registry.rendererReady(native.WindowName))
+	require.Empty(t, runtime.Workspace.GetSelectedKubeconfigs())
+	require.Empty(t, registry.workspace.Snapshot(clusterID).Panels)
+	reopened := runtime.Workspace.ApplyClusterWorkspace(backend.ClusterWorkspaceCommand{
+		WindowID: source, UpdateSelectedKubeconfigs: true, Page: 2, SelectedKubeconfigs: []string{path + ":prod"},
+	})
+	require.Nil(t, reopened.Error)
+	require.Equal(t, []string{clusterID}, runtime.Workspace.WindowClusterIDs(source))
+	require.Empty(t, registry.workspace.Snapshot(clusterID).Panels)
+}
 
 func clusterRemovalFixture(t *testing.T) (*backend.ApplicationRuntime, *Registry, *Bridge, string, string) {
 	t.Helper()

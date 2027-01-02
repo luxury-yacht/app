@@ -43,7 +43,9 @@ type blockingStartupWorkspace struct {
 	release chan struct{}
 }
 
-func (w *blockingStartupWorkspace) CloseClusterView(string, string) error { return nil }
+func (w *blockingStartupWorkspace) CloseClusterView(context.Context, panelwindow.ClusterViewClose) error {
+	return nil
+}
 
 func (*blockingStartupWorkspace) SeedNamedWorkspaceWindow(string, []string, string) error { return nil }
 

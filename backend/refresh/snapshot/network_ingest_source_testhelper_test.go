@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// fakeNetworkIngestSource is a test countSource: it projects the supplied typed
+// fakeNetworkIngestSource is a test networkSource: it projects the supplied typed
 // network objects through the SAME per-kind ingest projectors the reflector uses, then
 // serves the resulting Bundles keyed by GVR — so a namespace-network domain unit test
 // feeds the builder exactly the projected rows ingest would supply (Service OWN-rows,
@@ -34,7 +34,8 @@ func (s fakeNetworkIngestSource) Rows(gvr schema.GroupVersionResource) []interfa
 	return out
 }
 
-func (s fakeNetworkIngestSource) StoreRevision(gvr schema.GroupVersionResource) uint64 {
+func (s fakeNetworkIngestSource) ReadPublication(gvr schema.GroupVersionResource, copySinks func()) uint64 {
+	copySinks()
 	return parseSnapshotResourceVersion(s.rv[gvr])
 }
 

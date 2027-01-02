@@ -32,10 +32,6 @@ type ClusterEventsBuilder struct {
 	eventsSynced cache.InformerSynced
 }
 
-// clusterEventsAvailableKinds is the single-kind availability set the maintained store
-// filters by: every cluster-event row's Kind is the literal "Event".
-var clusterEventsAvailableKinds = map[string]bool{"Event": true}
-
 // clusterEventEntry keeps an Events row for the Cluster Events table, or reports ok=false
 // to skip it. Cluster events involve cluster-scoped objects only, so an event whose
 // involved object carries a namespace is skipped. The Event resource itself remains
@@ -173,7 +169,8 @@ func (b *ClusterEventsBuilder) clusterEventEntries() ([]ClusterEventEntry, uint6
 	if b.maintained == nil {
 		return nil, 0, fmt.Errorf("%s: maintained store is not wired", clusterEventsDomainName)
 	}
-	return b.maintained.rows("", clusterEventsAvailableKinds), b.maintained.snapshotVersion(), nil
+	rows, version := b.maintained.snapshotRows()
+	return b.maintained.filterRows(rows, "", func(kind, _ string) bool { return kind == EventGVK.Kind }), version, nil
 }
 
 func compareNumericStrings(left, right string) int {

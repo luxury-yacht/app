@@ -106,6 +106,7 @@ export type PendingClusterReadinessRequest = {
   domain: RefreshDomain;
   scope: string;
   intents: readonly RefreshIntent[];
+  manualJobSubmitted?: boolean;
 };
 
 export type ScopedReadinessState =
@@ -127,6 +128,9 @@ export const transitionScopedReadinessState = (
         status: 'waiting',
         request: {
           ...state.request,
+          ...(event.request.intents.includes('user')
+            ? { manualJobSubmitted: event.request.manualJobSubmitted }
+            : {}),
           intents: Array.from(new Set([...state.request.intents, ...event.request.intents])),
         },
       };
@@ -373,11 +377,18 @@ export const transitionScopedStreamState = (
   }
 };
 
+type ManualWatch = {
+  controller: AbortController;
+  jobSubmitted: boolean;
+};
+
 type ScopedRefreshState = {
   domain: RefreshDomain;
   scope: string;
   activation: ScopedActivationState;
   fetch?: InFlightRequest;
+  foregroundWatch?: symbol;
+  manualWatch?: ManualWatch;
   catalogWarmup?: ReturnType<typeof setTimeout>;
   readiness: ScopedReadinessState;
   permission: ScopedPermissionState;
@@ -478,12 +489,19 @@ export class ClusterRefreshRuntime {
     if (next !== state.activation) {
       // Deferred work belongs to this lease lifetime, even if the same
       // address is opened again before its cluster becomes ready.
-      const readiness = next.status === 'disabled' ? { status: 'ready' as const } : state.readiness;
-      const catalogWarmup = demandsFor(next).snapshot ? state.catalogWarmup : undefined;
+      const watching = demandsFor(next).snapshot > 0;
+      const readiness = watching ? state.readiness : { status: 'ready' as const };
+      const catalogWarmup = watching ? state.catalogWarmup : undefined;
       if (catalogWarmup !== state.catalogWarmup) {
         clearTimeout(state.catalogWarmup);
       }
-      this.storeScopeState({ ...state, activation: next, readiness, catalogWarmup });
+      this.storeScopeState({
+        ...state,
+        activation: next,
+        readiness,
+        catalogWarmup,
+        foregroundWatch: watching ? state.foregroundWatch : undefined,
+      });
     }
     return { previous: state.activation, next };
   }
@@ -547,6 +565,81 @@ export class ClusterRefreshRuntime {
     return this.getScopedLeaseCount(domain, scope, demand) > 0;
   }
 
+  // A foreground request can be interrupted before the watch even starts.
+  // Only the latest request can settle the lease's outstanding read.
+  beginForegroundWatch(domain: RefreshDomain, scope: string) {
+    const foregroundWatch = Symbol();
+    this.storeScopeState({ ...this.getScopeState(domain, scope), foregroundWatch });
+    return () => {
+      const state = this.getScopeState(domain, scope);
+      if (state.foregroundWatch === foregroundWatch) {
+        this.storeScopeState({ ...state, foregroundWatch: undefined });
+      }
+    };
+  }
+
+  deferWatchReads() {
+    for (const { domain, scope, foregroundWatch, manualWatch } of this.scopedStates.values()) {
+      if (manualWatch && !manualWatch.controller.signal.aborted) {
+        this.deferUntilClusterReady({
+          domain,
+          scope,
+          intents: ['user'],
+        });
+      } else if (foregroundWatch) {
+        this.deferUntilClusterReady({ domain, scope, intents: ['foreground'] });
+      }
+    }
+  }
+
+  discardPendingReads() {
+    for (const state of this.scopedStates.values()) {
+      if (state.foregroundWatch || state.readiness.status === 'waiting') {
+        this.storeScopeState({
+          ...state,
+          foregroundWatch: undefined,
+          readiness: { status: 'ready' },
+        });
+      }
+    }
+  }
+
+  // A manual refresh belongs to the snapshot lease, even when a pause
+  // replaces its subscription with a finite read.
+  beginManualWatch(domain: RefreshDomain, scope: string, jobSubmitted = false): AbortController {
+    const state = this.getScopeState(domain, scope);
+    state.manualWatch?.controller.abort();
+    const manualWatch = { controller: new AbortController(), jobSubmitted };
+    this.storeScopeState({ ...state, manualWatch });
+    return manualWatch.controller;
+  }
+
+  // Both live and finite delivery can be interrupted and resumed. Only
+  // the first attempt of this request may submit a rebuild.
+  claimManualJob(domain: RefreshDomain, scope: string): boolean {
+    const { manualWatch } = this.getScopeState(domain, scope);
+    if (!manualWatch || manualWatch.jobSubmitted || manualWatch.controller.signal.aborted) {
+      return false;
+    }
+    manualWatch.jobSubmitted = true;
+    return true;
+  }
+
+  hasManualWatch(domain: RefreshDomain, scope: string): boolean {
+    return Boolean(this.getScopeState(domain, scope).manualWatch);
+  }
+
+  retireManualWatch(domain: RefreshDomain, scope: string, expected?: AbortController): void {
+    const state = this.getScopeState(domain, scope);
+    if (!state.manualWatch || (expected && expected !== state.manualWatch.controller)) {
+      return;
+    }
+    this.storeScopeState({ ...state, manualWatch: undefined });
+    if (!expected) {
+      state.manualWatch.controller.abort();
+    }
+  }
+
   // Add one lease holder for (domain, scope). `firstLease` is true when this is
   // the only holder, signalling the caller to actually enable the scope.
   acquireScopedLease(
@@ -579,6 +672,9 @@ export class ClusterRefreshRuntime {
     const counts = demandsFor(before);
     if (counts[demand] <= 0) {
       return { count: 0, lastLease: false, hadLease: false, resetOnRelease: false };
+    }
+    if (demand === 'snapshot' && counts.snapshot === 1) {
+      this.retireManualWatch(domain, scope);
     }
     const previousTotal = totalDemand(counts);
     const { next } = this.applyActivationEvent(domain, scope, {
@@ -626,9 +722,12 @@ export class ClusterRefreshRuntime {
 
   deferUntilClusterReady(request: PendingClusterReadinessRequest): void {
     const state = this.getScopeState(request.domain, request.scope);
+    // A lifecycle interruption and a ClusterNotReady reply can arrive in
+    // either order. Both must preserve the job claimed by the active read.
+    const manual = request.intents.includes('user') && state.manualWatch;
     const readiness = transitionScopedReadinessState(state.readiness, {
       type: 'request-deferred',
-      request,
+      request: manual ? { ...request, manualJobSubmitted: manual.jobSubmitted } : request,
     });
     this.storeScopeState({ ...state, readiness });
   }

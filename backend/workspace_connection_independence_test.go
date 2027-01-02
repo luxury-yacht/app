@@ -170,7 +170,7 @@ func TestTabClosedWhileStartingItsDataServicesStaysClosed(t *testing.T) {
 	f.requireServed("quick")
 	require.Eventually(t, func() bool { return f.state("slow") == ClusterStateConnected }, 2*time.Second, time.Millisecond)
 
-	require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("slow"))))
+	require.NoError(t, f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("slow"))))
 	close(hold)
 	f.settle()
 	require.Nil(t, f.Refresh.getRefreshSubsystem(clusterIDOf(f.tab("slow"))))
@@ -273,7 +273,7 @@ func TestClusterLoadsAfterALogin(t *testing.T) {
 		f := newKubeconfigRecoveryFixture(t, "first", "expired")
 		require.Nil(t, f.open("first"))
 		f.requireServed("first")
-		require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("first"))))
+		require.NoError(t, f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("first"))))
 		f.settle()
 		login := f.openExpired("expired")
 		login()
@@ -439,7 +439,7 @@ func TestTabClosedWhileItsResultIsInstalledStaysClosed(t *testing.T) {
 				closeTab: sync.OnceFunc(func() {
 					go func() {
 						defer close(closed)
-						_ = f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("down")))
+						_ = f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("down")))
 						f.settle()
 					}()
 					require.Eventually(t, func() bool { return f.clients("down") == nil }, 5*time.Second, time.Millisecond)
@@ -613,7 +613,7 @@ func TestTabsOpenAndCloseWhileAnotherClusterIsRebuilt(t *testing.T) {
 			requirePrompt(t, "opening a tab", func() { require.Nil(t, f.open("silent", "new")) })
 			f.requireServed("new")
 			requirePrompt(t, "closing the tab", func() {
-				require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("silent"))))
+				require.NoError(t, f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("silent"))))
 			})
 			f.settle()
 			require.Nil(t, f.clients("silent"))
@@ -691,7 +691,7 @@ func TestOpenTabsAreManagedWhileALoginIsPending(t *testing.T) {
 			require.Nil(f.t, f.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 				WindowID: "app-b", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: []string{f.tab("served")},
 			}).Error)
-			require.NoError(f.t, f.Workspace.CloseClusterView("app-b", clusterIDOf(f.tab("served"))))
+			require.NoError(f.t, f.Workspace.closeTestView("app-b", clusterIDOf(f.tab("served"))))
 			require.Len(f.t, f.runtime.started, 0, "the login must go on")
 		},
 		"a failed tab is repaired": func(f *kubeconfigRecoveryFixture) {
@@ -952,7 +952,7 @@ func TestTabCommandsDoNotWaitForACooledCluster(t *testing.T) {
 			requirePrompt(t, "opening a tab", func() { require.Nil(t, f.open("cooled", "other", "new")) })
 			f.requireServed("new")
 			requirePrompt(t, "closing a tab", func() {
-				require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("other"))))
+				require.NoError(t, f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("other"))))
 			})
 
 			release()
@@ -1027,7 +1027,7 @@ func TestReconnectingClusterAlwaysHasTheLoop(t *testing.T) {
 	}
 	require.Nil(t, f.open("first"))
 	f.requireServed("first")
-	require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("first"))))
+	require.NoError(t, f.Workspace.closeTestView("app-a", clusterIDOf(f.tab("first"))))
 	f.settle()
 	require.Nil(t, f.Refresh.currentRefreshRuntimeContext())
 

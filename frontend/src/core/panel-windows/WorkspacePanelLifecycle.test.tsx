@@ -24,6 +24,7 @@ import { requireValue } from '@/test-utils/requireValue';
 import { useDockablePanelContext } from '@/ui/dockable';
 import { getGroupForPanel } from '@/ui/dockable/tabGroupState';
 import { PanelLifecycleClusterSurface, usePanelLifecycleGuard } from './panelLifecycleGuards';
+import { rendererPage } from './useRendererReadiness';
 
 const app = installAppStateHarness();
 let view: MountedApp;
@@ -217,7 +218,9 @@ it('guards panels immediately but waits for tab admission before native close', 
   await act(async () => admit());
   await finish(closing);
 
-  expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, production.clusterId]]);
+  expect(app.backend.calls('CloseClusterView')).toEqual([
+    [app.windowName, production.clusterId, rendererPage],
+  ]);
   // The backend kept the cluster open, so its panel accepts input again.
   expect(view.owners().kubeconfig.managedClusterIds).toContain(production.clusterId);
   await click(editButton());
@@ -262,7 +265,9 @@ it('blocks edits during publication and releases input when cluster close is den
   await finish(closing);
 
   expect(editsDuringPublication).toBe('0');
-  expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, production.clusterId]]);
+  expect(app.backend.calls('CloseClusterView')).toEqual([
+    [app.windowName, production.clusterId, expect.any(Number)],
+  ]);
   expect(view.owners().kubeconfig.managedClusterIds).toContain(production.clusterId);
   await click(editButton());
   expect(editButton().textContent).toBe('1');
@@ -471,7 +476,7 @@ it.each(['tab', 'window', 'quit'] as const)(
       app.errors.take((record) => record.error === rejected);
       expect(view.owners().kubeconfig.managedClusterIds).toEqual([staging.clusterId]);
       expect(app.backend.calls('CloseClusterView')).toEqual([
-        [app.windowName, production.clusterId],
+        [app.windowName, production.clusterId, expect.any(Number)],
       ]);
     } else if (action === 'window') {
       await emitToThisWindow('workspace-window:close-requested', { windowName: app.windowName });

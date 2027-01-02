@@ -208,9 +208,11 @@ func TestSuccessfulClientReplacementKeepsTransportRebuildCooldown(t *testing.T) 
 func TestDelayedAuthFailureCannotTearDownReopenedCluster(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	m := app.ClusterRuntime
+	m.initializeClusterLifecycle()
 	const id = "cluster-a"
 	// Auth callbacks can run during preflight before installing the client.
 	loginFailure := func() (*clusterClients, ClusterRuntimeIntent) {
+		m.setClusterLifecycleState(id, ClusterStateConnecting)
 		auth := m.createClusterAuthManager(ClusterMeta{ID: id})
 		t.Cleanup(auth.Shutdown)
 		auth.SetRecoveryTest(func() error { return context.DeadlineExceeded })

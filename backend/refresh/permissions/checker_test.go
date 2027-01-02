@@ -116,6 +116,46 @@ func TestCheckerCacheKeyIncludesClusterID(t *testing.T) {
 	require.Equal(t, "cluster-a|/pods/list|ns=prod", key)
 }
 
+// Delay a caller at its cancellation check while a peer confirms the same grant.
+type delayedReviewContext struct {
+	context.Context
+	resume <-chan struct{}
+}
+
+func (c delayedReviewContext) Err() error {
+	<-c.resume
+	return c.Context.Err()
+}
+
+func TestReflectorAndTableShareOneDecisionWhenTheFirstCallerIsDelayed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var reviews atomic.Int64
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(context.Context, string, string, string, string) (bool, error) {
+			reviews.Add(1)
+			return true, nil
+		})
+		resume := make(chan struct{})
+		request := delayedReviewContext{t.Context(), resume}
+		first := make(chan Decision, 1)
+		go func() {
+			decision, err := checker.ConfirmInNamespace(request, "", "resourcequotas", "list", "dev")
+			if err != nil {
+				t.Error(err)
+			}
+			first <- decision
+		}()
+		synctest.Wait()
+		time.Sleep(time.Second)
+		second, err := checker.CanInNamespace(t.Context(), "", "resourcequotas", "list", "dev")
+		close(resume)
+		got := <-first
+		require.NoError(t, err)
+		require.True(t, second.Allowed && got.Allowed)
+		require.Equal(t, int64(1), reviews.Load())
+		require.Equal(t, second.ExpiresAt, got.ExpiresAt)
+	})
+}
+
 func TestCheckerDeduplicatesConcurrentCalls(t *testing.T) {
 	// Track how many actual SSAR review calls occur.
 	var reviewCalls int64

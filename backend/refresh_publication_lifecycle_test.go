@@ -6,15 +6,116 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/resourcestream"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
 	cgofake "k8s.io/client-go/kubernetes/fake"
 )
+
+// A transient error on the final namespaces ring must not leave the header
+// loading forever. No more objects need to change on this cluster.
+func TestNamespacesRecoverAfterFinalReadTimesOut(t *testing.T) {
+	for _, mode := range []string{"watch", "background", "replaced", "rewarmed"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				app := newRefreshCoordinatorTestFixture(t)
+				runtime := app.ClusterRuntime
+				var ready atomic.Int32
+				runtime.clusterLifecycle = newSessionLifecycle(runtime.sessions, func(_ string, state, _ ClusterLifecycleState) {
+					if state == ClusterStateReady {
+						ready.Add(1)
+					}
+				})
+				defer runtime.sessions.close()
+				const id = "cluster-a"
+				meta := snapshot.ClusterMeta{ClusterID: id, ClusterName: "a"}
+				stream := resourcestream.NewManager(nil, nil, meta, nil)
+				defer stream.Stop()
+				var reads atomic.Int32
+				var failing atomic.Bool
+				failing.Store(true)
+				source := &system.Subsystem{
+					ClusterMeta: meta, ResourceStream: stream, NamespacesDoorbell: &system.NamespacesDoorbellObserver{},
+					SnapshotService: stubSnapshotService{build: func(context.Context, string, string) (*refresh.Snapshot, error) {
+						reads.Add(1)
+						if failing.Load() {
+							return nil, context.DeadlineExceeded
+						}
+						return &refresh.Snapshot{Payload: snapshot.NamespaceSnapshot{WorkloadReadiness: snapshot.NamespaceWorkloadReady}}, nil
+					}},
+				}
+				app.Refresh.wireNamespacesReadinessObserver(id, source)
+				app.Refresh.setRefreshSubsystem(id, source)
+				_, routes, err := app.Refresh.buildRefreshMux(app.Refresh.snapshotRefreshSubsystems(), []string{id})
+				require.NoError(t, err)
+				defer routes.resources.Stop()
+				app.Refresh.refreshAggregates.Store(routes)
+				app.Refresh.startPublishedClusterReadiness(id)
+				synctest.Wait()
+				source.NamespacesDoorbell.Invoke("ns-1", "settled")
+				synctest.Wait()
+				require.Equal(t, ClusterStateLoading, runtime.clusterLifecycleState(id))
+				previous := reads.Load()
+				require.Positive(t, previous)
+				switch mode {
+				case "watch":
+					failing.Store(false)
+					watch, err := routes.resources.watchQuery(t.Context(), "namespaces", refresh.JoinClusterScope(id, ""))
+					require.NoError(t, err)
+					defer watch.Cancel()
+					require.NotNil(t, (<-watch.Updates).Result)
+					require.Equal(t, ClusterStateReady, runtime.clusterLifecycleState(id))
+				case "background":
+					time.Sleep(config.ClusterReconnectInterval)
+					synctest.Wait()
+					require.Equal(t, previous+1, reads.Load(), "only one retry after multiple failures")
+					previous = reads.Load()
+					failing.Store(false)
+				case "replaced":
+					replacement := &system.Subsystem{SnapshotService: source.SnapshotService}
+					app.Refresh.setRefreshSubsystem(id, replacement)
+					require.NoError(t, routes.Update([]string{id}, app.Refresh.snapshotRefreshSubsystems()))
+					failing.Store(false)
+					time.Sleep(2 * config.ClusterReconnectInterval)
+					synctest.Wait()
+					require.Equal(t, previous, reads.Load(), "retired retries must not read the replacement")
+					require.Zero(t, ready.Load())
+					return
+				case "rewarmed":
+					// Cooling cancels the old timer. A fresh generation for
+					// the same cluster must still be able to retry.
+					stream.StopProducers()
+					next := resourcestream.NewManager(nil, nil, meta, nil)
+					defer next.Stop()
+					replacement := &system.Subsystem{
+						ClusterMeta: meta, ResourceStream: next, NamespacesDoorbell: &system.NamespacesDoorbellObserver{},
+						SnapshotService: source.SnapshotService,
+					}
+					app.Refresh.wireNamespacesReadinessObserver(id, replacement)
+					app.Refresh.setRefreshSubsystem(id, replacement)
+					require.NoError(t, routes.Update([]string{id}, app.Refresh.snapshotRefreshSubsystems()))
+					app.Refresh.startPublishedClusterReadiness(id)
+					synctest.Wait()
+					previous = reads.Load()
+					failing.Store(false)
+				}
+				time.Sleep(3 * config.ClusterReconnectInterval)
+				synctest.Wait()
+				require.Equal(t, ClusterStateReady, runtime.clusterLifecycleState(id))
+				require.EqualValues(t, 1, ready.Load())
+				require.Equal(t, previous+1, reads.Load(), "no retries after readiness")
+			})
+		})
+	}
+}
 
 func TestRetiredNamespaceReadCannotReadyReopenedCluster(t *testing.T) {
 	app := newRefreshCoordinatorTestFixture(t)

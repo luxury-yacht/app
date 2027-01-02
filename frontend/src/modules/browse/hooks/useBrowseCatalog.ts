@@ -336,7 +336,6 @@ export function useBrowseCatalog({
 }: UseBrowseCatalogOptions): UseBrowseCatalogResult {
   const search = filters.search ?? '';
   const [items, setItems] = useState<CatalogItem[]>([]);
-  const [isRequestingMore, setIsRequestingMore] = useState(false);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
   const [unfilteredTotal, setUnfilteredTotal] = useState(0);
@@ -352,8 +351,18 @@ export function useBrowseCatalog({
     foregroundPage: boolean;
     manualPageRefresh?: number;
   } | null>(null);
-  const { continueToken, previousToken, pageIndex, resetPage, publishPage, recoveryRank } =
-    useCursorPageSession(activePage !== null);
+  const {
+    continueToken,
+    previousToken,
+    pageIndex,
+    resetPage,
+    publishPage,
+    recoveryRank,
+    beginRecovery,
+    setNavigating,
+    isRequestingMore,
+    pageStale,
+  } = useCursorPageSession(activePage !== null, Boolean(queryError));
   // Last derived filter options, held across transient no-payload gaps so the
   // filter dropdowns never blank mid-interaction (see the filterOptions memo).
   const lastFilterOptionsRef = useRef<{
@@ -569,14 +578,17 @@ export function useBrowseCatalog({
     [applyPage, recoveryRank, pageLimit]
   );
 
-  const settlePageRequest = useCallback((seq: number) => {
-    // A superseded request must not clear its successor's gates.
-    if (pageRequestSeqRef.current !== seq) {
-      return;
-    }
-    userPageRequestInFlightRef.current = false;
-    setIsRequestingMore(false);
-  }, []);
+  const settlePageRequest = useCallback(
+    (seq: number) => {
+      // A superseded request must not clear its successor's gates.
+      if (pageRequestSeqRef.current !== seq) {
+        return;
+      }
+      userPageRequestInFlightRef.current = false;
+      setNavigating(false);
+    },
+    [setNavigating]
+  );
 
   const cancelPage = useCallback(() => {
     releasePage.current?.();
@@ -588,7 +600,7 @@ export function useBrowseCatalog({
     cancelPage();
     requestedQueryRef.current = null;
     userPageRequestInFlightRef.current = false;
-    setIsRequestingMore(false);
+    setNavigating(false);
     setQueryError(null);
     discardAnswer('restart');
   });
@@ -619,7 +631,7 @@ export function useBrowseCatalog({
       userPageRequestInFlightRef.current = !followUp;
       // Navigation shows the footer busy; a new query stays quiet (filtering
       // never dims or spins the view).
-      setIsRequestingMore(!followUp && direction !== 'first');
+      setNavigating(!followUp && direction !== 'first');
 
       const normalizedScope = buildBrowseCatalogPageScope(
         plan,
@@ -647,13 +659,13 @@ export function useBrowseCatalog({
       const onFailure = (failure: RefreshFailure) => {
         keepNavigationError = false;
         applyFailure(failure);
-        // A failed navigation leaves the previous page on screen. Watch
-        // that page again so a later retry cannot move the user.
+        // Roll back only while the previous page is still on screen.
+        // A denial withdraws it even if the next retry fails transiently.
         if (
           !followUp &&
+          hasLoadedOnceRef.current &&
           position.direction !== 'first' &&
-          position.direction !== 'current' &&
-          !isPermissionDenied(failure)
+          position.direction !== 'current'
         ) {
           followPage(seq, 'rollback');
         }
@@ -671,10 +683,8 @@ export function useBrowseCatalog({
               position.address,
               plan.scopeIdentityKey,
               (rank) => {
+                beginRecovery(rank);
                 if (rank === 0) {
-                  itemsRef.current = [];
-                  setItems([]);
-                  resetPage();
                   currentPageTokenRef.current = null;
                 }
                 followPage(
@@ -726,7 +736,8 @@ export function useBrowseCatalog({
       settlePageRequest,
       cancelPage,
       followPage,
-      resetPage,
+      beginRecovery,
+      setNavigating,
     ]
   );
 
@@ -1065,6 +1076,6 @@ export function useBrowseCatalog({
     pagination,
     refresh: refreshCurrentQuery,
     queryPending,
-    pageStale: queryPending || isRequestingMore || activePage?.query !== catalogScope,
+    pageStale: queryPending || pageStale || activePage?.query !== catalogScope,
   };
 }

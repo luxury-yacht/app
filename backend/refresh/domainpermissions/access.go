@@ -3,11 +3,13 @@ package domainpermissions
 import (
 	"context"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 )
@@ -251,26 +253,43 @@ type resourceReview struct {
 	err     error
 }
 
-// Independent sources share the request deadline. Keep their outcomes separate
-// until all checks finish so one failed review never cancels a readable sibling.
-func reviewSources(ctx context.Context, checker *permissions.Checker, policy Policy) []resourceReview {
-	results := make([]resourceReview, len(policy.Runtime))
+// Optional joins get one review budget from the start of admission, shared
+// across all their namespaces and verbs. Primary checks keep the caller's
+// deadline. An unanswered review cannot cancel a readable sibling.
+func reviewSources(ctx context.Context, checker *permissions.Checker, policy Policy) (AllowedResources, []resourceReview) {
+	optionalCtx := ctx
+	if len(policy.Optional) > 0 {
+		var cancel context.CancelFunc
+		optionalCtx, cancel = context.WithTimeout(ctx, config.PermissionCheckTimeout)
+		defer cancel()
+	}
 	var group errgroup.Group
 	group.SetLimit(permissions.ReviewConcurrency)
-	for i, req := range policy.Runtime {
+	requirements := slices.Concat(policy.Runtime, policy.Optional)
+	results := make([]resourceReview, len(requirements))
+	for i, req := range requirements {
+		reviewCtx := ctx
+		if i >= len(policy.Runtime) {
+			reviewCtx = optionalCtx
+		}
 		group.Go(func() error {
 			grants := make(AllowedResources)
-			allowed, err := grants.check(ctx, checker, req, policy.Partitions)
+			allowed, err := grants.check(reviewCtx, checker, req, policy.Partitions)
 			grants[permissions.ResourceKey(req.Group, req.Resource)] = allowed
 			if policy.OptionalWatch && allowed {
-				grants.checkWatch(ctx, checker, req)
+				grants.checkWatch(reviewCtx, checker, req)
 			}
 			results[i] = resourceReview{grants, allowed, err}
 			return nil
 		})
 	}
 	group.Wait()
-	return results
+	// Every decision partitions the cache, but only primary sources gate admission.
+	grants := make(AllowedResources, len(results))
+	for _, result := range results {
+		maps.Copy(grants, result.grants)
+	}
+	return grants, results[:len(policy.Runtime)]
 }
 
 // Keep the LIST permission when WATCH is denied or unavailable. A failed
@@ -287,21 +306,19 @@ func (a AllowedResources) checkWatch(ctx context.Context, checker *permissions.C
 }
 
 func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, policy Policy) (AllowedResources, bool, error) {
-	allowedResources := make(AllowedResources, len(policy.Runtime))
+	allowedResources, primary := reviewSources(ctx, checker, policy)
 	var reviewErr error
 	anyAllowed, allAllowed := false, true
-	for _, result := range reviewSources(ctx, checker, policy) {
+	for _, result := range primary {
 		if result.err != nil && (policy.Mode == ModeAll || ctx.Err() != nil) {
 			return nil, false, result.err
 		}
 		if result.err != nil {
 			reviewErr = result.err
 		}
-		maps.Copy(allowedResources, result.grants)
 		anyAllowed = anyAllowed || result.allowed
 		allAllowed = allAllowed && result.allowed
 	}
-	recordOptionalResources(ctx, checker, policy, allowedResources)
 	switch policy.Mode {
 	case ModeOptional:
 		return allowedResources, true, nil
@@ -353,16 +370,6 @@ func (a AllowedResources) recordPartitions(key string, parts map[string]permissi
 		anyAllowed = anyAllowed || part.Allowed
 	}
 	return anyAllowed
-}
-
-// recordOptionalResources adds each optional resource's decision without
-// letting it deny the domain: a check the cluster could not evaluate counts as
-// not allowed, so the domain still loads and reports that source as missing.
-func recordOptionalResources(ctx context.Context, checker *permissions.Checker, policy Policy, allowedResources AllowedResources) {
-	for _, req := range policy.Optional {
-		allowed, _ := allowedResources.check(ctx, checker, req, policy.Partitions)
-		allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = allowed
-	}
 }
 
 func deniedReason(policy Policy) string {

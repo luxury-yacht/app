@@ -20,24 +20,29 @@ func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, m
 	}
 
 	command, ok := newClusterAuthStateCommand(clusterID, m.clusterAuthDisplayName(clusterID), state, diag)
-	if !ok || !m.applyClusterAuthLifecycle(command, manager) {
+	if !ok {
 		return
 	}
+	m.applyClusterAuthLifecycle(command, manager)
 
-	m.reportClusterAuthState(command)
+	// The lifecycle callback can close and reopen this cluster before we
+	// deliver its auth event. An old recovery must not replace a new intent.
+	generation := m.intentGeneration.Add(1)
+	if !m.sessions.ownsAuthentication(clusterID, manager) {
+		return
+	}
 	if command.mutation != clusterAuthMutationNone {
 		m.intents.Publish(ClusterRuntimeIntent{
 			Kind:        ClusterRuntimeIntentAuthRebuild,
 			ClusterID:   clusterID,
-			Generation:  m.intentGeneration.Add(1),
+			Generation:  generation,
 			authManager: manager,
 			AuthState:   state,
 			Diagnostic:  diag,
 		})
 	}
-	// A host can close and reopen this tab from the notification itself.
-	// Commit lifecycle state and reserve the intent generation first.
 	m.emitEvent(command.eventName, command.eventPayload)
+	m.reportClusterAuthState(command)
 }
 
 func (m *ClusterRuntimeManager) clusterAuthDisplayName(clusterID string) string {
@@ -59,16 +64,15 @@ func (m *ClusterRuntimeManager) reportInvalidClusterAuthState(command clusterAut
 	m.logger.Warn(fmt.Sprintf("Cluster %s: auth failed - %s", command.clusterName, command.diagnostic.Reason), logsources.Auth, command.clusterID, command.clusterName)
 }
 
-func (m *ClusterRuntimeManager) applyClusterAuthLifecycle(command clusterAuthStateCommand, manager *authstate.Manager) bool {
-	if command.state != authstate.StateInvalid || m.clusterLifecycle == nil {
-		return true
+func (m *ClusterRuntimeManager) applyClusterAuthLifecycle(command clusterAuthStateCommand, manager *authstate.Manager) {
+	if command.state == authstate.StateValid || m.clusterLifecycle == nil {
+		return
 	}
 	cl := m.clusterLifecycle
-	previous, changed := cl.sessions.failAuthentication(command.clusterID, manager)
-	if changed && cl.emitter != nil {
-		cl.emitter(command.clusterID, ClusterStateAuthFailed, previous)
+	previous, next := cl.sessions.interruptAuthentication(command.clusterID, manager, command.state)
+	if next != "" && cl.emitter != nil {
+		cl.emitter(command.clusterID, next, previous)
 	}
-	return changed
 }
 
 // RetryClusterAuth triggers a manual authentication recovery attempt for a specific cluster.
@@ -88,18 +92,15 @@ func (m *ClusterRuntimeManager) RetryClusterAuth(clusterID string) {
 
 // handleClusterAuthRecoveryProgress handles recovery progress updates for a specific cluster.
 // This is called periodically during recovery to allow the frontend to show countdowns.
-func (m *ClusterRuntimeManager) handleClusterAuthRecoveryProgress(clusterID string, progress authstate.RecoveryProgress) {
-	if m == nil || clusterID == "" {
+func (m *ClusterRuntimeManager) handleClusterAuthRecoveryProgress(clusterID string, manager *authstate.Manager, progress authstate.RecoveryProgress) {
+	if m == nil || clusterID == "" || manager == nil {
 		return
 	}
 
-	// Get cluster name and the stored failure diagnostic. FailureDiagnostic is
-	// read outside the manager's lock (OnRecoveryProgress fires after emitProgress
-	// releases it), so this cannot deadlock.
 	clusterName := m.clusterAuthDisplayName(clusterID)
-	var diag authstate.FailureDiagnostic
-	if clients := m.clusterClientsForID(clusterID); clients != nil && clients.authManager != nil {
-		diag = clients.authManager.FailureDiagnostic()
+	diag := manager.FailureDiagnostic()
+	if !m.sessions.ownsAuthentication(clusterID, manager) {
+		return
 	}
 
 	// Emit per-cluster progress event for the frontend. errorClass carries the

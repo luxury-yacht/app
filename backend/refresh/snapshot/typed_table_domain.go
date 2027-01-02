@@ -94,6 +94,17 @@ func buildTypedTableSnapshot[T any](
 
 	sources, availableKinds := typedTableSources(ctx, spec.domain, available)
 	visible := tableVisibility(ctx, spec.domain, sources)
+	pageConfig := newTypedSnapshotPageConfig(
+		capabilitiesWithAvailableKinds(spec.capabilities, sources),
+		spec.entryLimit,
+		spec.description,
+		spec.adapter.Kind,
+		typedTableQueryResourceIssues(ctx, spec.domain, query, sources),
+	)
+
+	// Only local index reads belong inside this publication boundary.
+	maintained.mu.RLock()
+	defer maintained.mu.RUnlock()
 	resolved := resolveMaintainedDirect(
 		maintained.store,
 		query,
@@ -105,19 +116,13 @@ func buildTypedTableSnapshot[T any](
 			spec.sortRows(rows)
 			return rows
 		},
-		newTypedSnapshotPageConfig(
-			capabilitiesWithAvailableKinds(spec.capabilities, sources),
-			spec.entryLimit,
-			spec.description,
-			spec.adapter.Kind,
-			typedTableQueryResourceIssues(ctx, spec.domain, query, sources),
-		),
+		pageConfig,
 	)
 
 	return &refresh.Snapshot{
 		Domain:  spec.domain,
 		Scope:   scope,
-		Version: maintained.snapshotVersion(),
+		Version: maintained.version,
 		Payload: spec.payload(meta, resolved.Envelope, resolved.Rows),
 		Stats:   resolved.Stats,
 	}, nil

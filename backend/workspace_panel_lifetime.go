@@ -42,7 +42,7 @@ const sharedPanelReference = "panel-workspace:"
 
 // RetainPanelCluster keeps a cluster selected while its shared panel workspace
 // has a reference, independently of which app windows display cluster tabs. A panel
-// window also counts as showing its cluster, until ReleaseWorkspaceWindow. The shared
+// window also counts as showing its cluster, until ReleasePanelCluster. The shared
 // reference does not: the app window that shows a docked panel reports its cluster.
 func (a *WorkspaceCoordinator) RetainPanelCluster(referenceID, clusterID string) error {
 	if strings.TrimSpace(referenceID) == "" || strings.TrimSpace(clusterID) == "" {
@@ -159,6 +159,12 @@ func (a *WorkspaceCoordinator) ReleasePanelCluster(referenceID string) error {
 func (a *WorkspaceCoordinator) releaseOwnedPanelCluster(referenceID string) bool {
 	a.workspaceSelectionsMu.Lock()
 	defer a.workspaceSelectionsMu.Unlock()
+	// A native panel owns foreground demand but no app tabs. Even if the
+	// last tab already retired its reference, drop demand without waiting
+	// in the app window's selection queue for that tab's cleanup.
+	if !strings.HasPrefix(referenceID, sharedPanelReference) {
+		a.refresh.releaseWorkspaceWindowForeground(referenceID)
+	}
 	selection := a.panelSelections[referenceID]
 	if selection == "" {
 		return true

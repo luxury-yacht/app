@@ -147,6 +147,29 @@ describe('FavMenuDropdown', () => {
     expect(app.streams.active()).toEqual([]);
   });
 
+  it('loads the restored cluster’s sidebar when a cluster favorite leaves Global while paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    app.serveTable(alpha, 'nodes');
+    await start([favorite({ name: 'Nodes', viewType: 'cluster', view: 'nodes', namespace: '' })]);
+    await act(async () => navigation().navigateToGlobal());
+    await app.settle();
+    expect(navigation().viewType).toBe('global');
+    expect(app.snapshots.reads('namespaces')).toEqual([]);
+    expect(app.snapshots.reads('namespace-metrics')).toEqual([]);
+    expect(app.snapshots.reads('catalog')).toEqual([]);
+
+    await openMenu();
+    await click(rowNamed('Nodes'));
+
+    expect(navigation().activeClusterTab).toBe('nodes');
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(alpha.clusterId);
+    expect(view.owners().namespace.namespaces.map(({ name }) => name)).toContain('default');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.snapshots.reads('namespace-metrics')).toHaveLength(1);
+    expect(app.snapshots.reads('catalog')).toHaveLength(1);
+    expect(app.streams.active()).toEqual([]);
+  });
+
   it('checks a namespace favorite before leaving Global while paused', async () => {
     app.preferences({ autoRefreshEnabled: false });
     await start([favorite()]);

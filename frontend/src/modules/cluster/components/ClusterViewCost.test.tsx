@@ -1,10 +1,15 @@
 import { backend } from '@core/backend-api/models';
+import { clusterReadiness } from '@core/refresh/clusterReadiness';
 import { makeClusterNodeSnapshotPayload } from '@core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { describePricingIssue } from '@core/settings/costDisplay';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
-import { installAppStateHarness, type TestCluster } from '@/test-utils/appState/harness';
+import {
+  installAppStateHarness,
+  setAutoRefresh,
+  type TestCluster,
+} from '@/test-utils/appState/harness';
 import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { hoverTooltip } from '@/test-utils/hoverTooltip';
 import { requireValue } from '@/test-utils/requireValue';
@@ -270,13 +275,6 @@ it('coalesces node and scheduled pod signals into one recalculation a minute aft
     });
     await app.settle();
   };
-  const elapse = async (ms: number) => {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
-    await app.settle();
-  };
-
   await ring('metric', 'metrics-1');
   await ring('object', 'scheduled-pod-change');
   await ring('object', 'node-change');
@@ -326,6 +324,257 @@ it('reconciles Cost once after a silent stream outage without polling node pages
   });
   expect(reads()).toBe(initialReads + 1);
   expect(app.snapshots.reads('nodes')).toHaveLength(0);
+});
+
+it('rechecks Cost when a new observer joins during a stream outage', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const cluster = app.cluster({ name: 'dev', context: 'gke' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  const scope = buildClusterRefreshScope('nodes', cluster.clusterId);
+  const observers = () =>
+    app.streams.requests().filter((watch) => watch.scope === scope && watch.changesOnly);
+  // The first (unpriced) report has released its temporary subscription.
+  const beforeOutage = observers().length;
+  expect(app.streams.active()).not.toContain(`nodes ${scope}`);
+  await act(async () => app.streams.disconnect());
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 2));
+  await act(async () => refreshButton(view).click());
+  await app.settle();
+  expect(costTotals(view)).toContain('$2.00');
+  expect(observers()).toHaveLength(beforeOutage);
+
+  // The only node change happened before the server accepted this watch.
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 3));
+  await elapse(59_999);
+  expect(observers()).toHaveLength(beforeOutage + 1);
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+  await elapse(1);
+  expect(costTotals(view)).toContain('$3.00');
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+});
+
+const showPricedCluster = async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const cluster = app.cluster({ name: 'dev', context: 'gke' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 2));
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  const scope = buildClusterRefreshScope('nodes', cluster.clusterId);
+  const observing = () => app.streams.active().includes(`nodes ${scope}`);
+  return { cluster, scope, view, observing };
+};
+
+const elapse = async (ms: number) => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+  await app.settle();
+};
+
+it.each(['node changed', 'window hidden', 'quiet'])(
+  'checks for changes during the first Cost calculation (%s)',
+  async (duringRead) => {
+    onTestFinished(restoreWindowVisibility);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const cluster = app.cluster({ name: 'dev', context: 'gke' });
+    app.namespaces(cluster, ['apps']);
+    app.startScreen(cluster);
+    app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 2));
+    const reply = app.backend.hold('GetClusterCostReport');
+    const view = await app.mountApp();
+    await view.goTo({ clusterView: 'cost-namespaces' });
+    const reads = () => app.backend.calls('GetClusterCostReport').length;
+    expect(reads()).toBe(1);
+
+    // Pricing can still be running after the backend has listed the nodes.
+    if (duringRead === 'node changed') {
+      const scope = buildClusterRefreshScope('nodes', cluster.clusterId);
+      await act(async () => app.streams.ring('nodes', scope, 'object', 'new-node'));
+    } else if (duringRead === 'window hidden') {
+      await setWindowHidden(true);
+      await setWindowHidden(false);
+    }
+    app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 3));
+    await act(async () => reply());
+    await app.settle();
+    expect(costTotals(view)).toContain('$2.00');
+    await elapse((duringRead === 'quiet' ? 15 : 1) * 60_000 - 1);
+    expect(reads()).toBe(1);
+    await elapse(1);
+    expect(reads()).toBe(2);
+    expect(costTotals(view)).toContain('$3.00');
+  }
+);
+
+it.each(['quiet', 'node added', 'reconnected'])(
+  'refreshes an empty Cost report on the right interval after a manual read (%s)',
+  async (duringRead) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const cluster = app.cluster({ name: 'dev', context: 'gke' });
+    app.namespaces(cluster, ['apps']);
+    app.startScreen(cluster);
+    const breakdown = { idleHourlyUSD: 0, namespaces: [], workloads: [], pods: [] };
+    app.backend.answer('GetClusterCostReport', () => ({
+      clusterId: cluster.clusterId,
+      status: Status.ClusterCostReportStatusEmpty,
+      ownerResolutionLimited: false,
+      totalNodes: 0,
+      pricedNodes: 0,
+      totalHourlyUSD: 0,
+      nodes: [],
+      requestBased: breakdown,
+      capacityBased: breakdown,
+    }));
+    const view = await app.mountApp();
+    await view.goTo({ clusterView: 'cost-namespaces' });
+    const reads = () => app.backend.calls('GetClusterCostReport').length;
+    const before = reads();
+    const reply = app.backend.hold('GetClusterCostReport');
+    await act(async () => refreshButton(view).click());
+    expect(reads()).toBe(before + 1);
+
+    const scope = buildClusterRefreshScope('nodes', cluster.clusterId);
+    if (duringRead === 'node added') {
+      await act(async () => app.streams.ring('nodes', scope, 'object', 'first-node'));
+    } else if (duringRead === 'reconnected') {
+      await act(async () => app.streams.disconnect());
+      await elapse(5_000);
+    }
+    // The in-flight read still answers empty. Only a changed node clock or
+    // a gap in observation should shorten the next check to one minute.
+    app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 3));
+    await act(async () => reply());
+    await app.settle();
+    await elapse((duringRead === 'quiet' ? 15 : 1) * 60_000 - 1);
+    expect(reads()).toBe(before + 1);
+    await elapse(1);
+    expect(reads()).toBe(before + 2);
+    expect(costTotals(view)).toContain('$3.00');
+  }
+);
+
+it('reconciles one missed Cost update after both pause and window visibility allow it', async () => {
+  onTestFinished(restoreWindowVisibility);
+  const { cluster, scope, observing, view } = await showPricedCluster();
+  expect(observing()).toBe(true);
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  await setWindowHidden(true);
+  expect(observing()).toBe(false);
+  await act(async () => setAutoRefresh(false));
+  await setWindowHidden(false);
+  expect(observing()).toBe(false);
+  await elapse(60_000);
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 3));
+  await act(async () => setAutoRefresh(true));
+  await elapse(60_000);
+  expect(costTotals(view)).toContain('$3.00');
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  expect(
+    app.streams.requests().filter((watch) => watch.scope === scope && watch.changesOnly)
+  ).toHaveLength(2);
+});
+
+it('withdraws Cost immediately on a permission change while hidden and rechecks once shown', async () => {
+  onTestFinished(restoreWindowVisibility);
+  const { cluster, observing, view } = await showPricedCluster();
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  expect(costTotals(view)).toContain('$2.00');
+  await setWindowHidden(true);
+  await act(async () =>
+    app.events.emit('cluster:permissions:changed', { clusterId: cluster.clusterId })
+  );
+  await app.settle();
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+  expect(observing()).toBe(false);
+  expect(costTotals(view)).toBeUndefined();
+  expect(renderedRowCount(view)).toBe(0);
+
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 3));
+  await setWindowHidden(false);
+  await app.settle();
+  expect(costTotals(view)).toContain('$3.00');
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  expect(observing()).toBe(true);
+});
+
+it('waits for activation and credentials before reattaching the Cost observer', async () => {
+  const { cluster, observing, view } = await showPricedCluster();
+  expect(observing()).toBe(true);
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  clusterReadiness.beginForegroundActivation(cluster.clusterId);
+  expect(observing()).toBe(false);
+  await app.setClusterState(cluster, { auth: { state: 'invalid', reason: 'expired' } });
+  await act(async () => clusterReadiness.endForegroundActivation(cluster.clusterId));
+  expect(observing()).toBe(false);
+  await elapse(60_000);
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 3));
+  await app.setClusterState(cluster, { auth: { state: 'valid' } });
+  await elapse(1_000);
+  expect(observing()).toBe(true);
+  expect(costTotals(view)).toContain('$3.00');
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+});
+
+it.each(['prices pending', 'cluster not ready'])(
+  'keeps an explicit Cost retry through node changes with auto-refresh paused (%s)',
+  async (result) => {
+    const { cluster, scope, view } = await showPricedCluster();
+    expect(costTotals(view)).toContain('$2.00');
+    await act(async () => setAutoRefresh(false));
+    app.backend.answer('GetClusterCostReport', () =>
+      result === 'cluster not ready'
+        ? notReady()
+        : {
+            ...appsReport(cluster, 0),
+            status: Status.ClusterCostReportStatusPending,
+            pricedNodes: 0,
+          }
+    );
+    await act(async () => refreshButton(view).click());
+    await app.settle();
+    const reads = app.backend.calls('GetClusterCostReport').length;
+    app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 3));
+    await act(async () => app.streams.ring('nodes', scope, 'object', 'scheduled-pod'));
+    await elapse(1_000);
+    expect(costTotals(view)).toContain('$3.00');
+    expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+    // The new report also missed any changes after its retry, so resume
+    // must check it once, respecting the minimum interval.
+    app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 4));
+    await elapse(30_000);
+    await act(async () => setAutoRefresh(true));
+    await elapse(29_999);
+    expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+    await elapse(1);
+    expect(costTotals(view)).toContain('$4.00');
+    expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 2);
+  }
+);
+
+it('keeps a pending user retry when the window reopens and the observer wakes', async () => {
+  onTestFinished(restoreWindowVisibility);
+  const { cluster, scope, view } = await showPricedCluster();
+  app.backend.answer('GetClusterCostReport', notReady);
+  await act(async () => refreshButton(view).click());
+  await app.settle();
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 3));
+  await setWindowHidden(true);
+  await setWindowHidden(false);
+  await act(async () => app.streams.ring('nodes', scope, 'object', 'scheduled-pod'));
+  await elapse(999);
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+  await elapse(1);
+  expect(costTotals(view)).toContain('$3.00');
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
 });
 
 it('does not watch cluster changes when no node can be priced', async () => {

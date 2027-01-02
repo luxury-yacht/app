@@ -67,12 +67,12 @@ func TestSharedPanelWorkspaceBoundaryAuthenticatesAndPreservesEveryCommand(t *te
 		want []any
 	}{
 		{"CloseClusterView", func(service *DesktopService, ctx context.Context, caller string) error {
-			allowed, err := service.CloseClusterView(ctx, caller, "production")
+			allowed, err := service.CloseClusterView(ctx, caller, "production", 7)
 			if err == nil {
 				require.True(t, allowed)
 			}
 			return err
-		}, []any{"workspace-1", "production"}},
+		}, []any{"workspace-1", "production", int64(7)}},
 		{"AcknowledgeClusterPanelClose", func(service *DesktopService, ctx context.Context, caller string) error {
 			return service.AcknowledgeClusterPanelClose(ctx, caller, "close-1", false)
 		}, []any{"workspace-1", "close-1", false}},
@@ -142,8 +142,8 @@ func TestSharedPanelWorkspaceBoundaryAuthenticatesAndPreservesEveryCommand(t *te
 	}
 }
 
-func (r *sharedWorkspaceRecorder) CloseClusterView(ctx context.Context, windowName, clusterID string) (bool, error) {
-	return true, r.record(windowName, clusterID)
+func (r *sharedWorkspaceRecorder) CloseClusterView(ctx context.Context, windowName, clusterID string, page int64) (bool, error) {
+	return true, r.record(windowName, clusterID, page)
 }
 func (r *sharedWorkspaceRecorder) AcknowledgeClusterPanelClose(windowName, transactionID string, allowed bool) error {
 	return r.record(windowName, transactionID, allowed)

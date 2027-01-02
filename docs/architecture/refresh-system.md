@@ -199,9 +199,11 @@ window-local owner of demand, permission epochs, finite requests and stream stat
   If the deadline settles one without data the cluster is `degraded` until it
   recovers.
 - The backend builds the namespaces snapshot itself. Readiness never waits for the
-  frontend to ask. The session checks the subsystem that produced the answer
-  and commits the transition under the same lock. Closing or replacing that
-  subsystem retires its authority to mark the cluster ready.
+  frontend to ask. If that read fails, the subsystem schedules a retry even on
+  a quiet cluster. A watched page or a finite read can also settle readiness.
+  The session checks the subsystem that produced the answer and commits the
+  transition under the same lock. Closing or replacing that subsystem retires
+  its authority to mark the cluster ready.
 
 ## Snapshot caches
 

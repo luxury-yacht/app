@@ -280,7 +280,7 @@ func TestClusterDemandRequiresTheReportingWindowsOwnTab(t *testing.T) {
 	w.GetClusterWorkspaceStateForWindow("peer")
 	report := ClusterWorkspaceCommand{WindowID: "source", VisibleClusterID: prod, ComparedClusterIDs: []string{prod, stage}}
 	require.Equal(t, prod, w.ApplyClusterWorkspace(report).State.VisibleClusterID)
-	require.NoError(t, w.CloseClusterView("source", prod))
+	require.NoError(t, w.closeTestView("source", prod))
 	require.Empty(t, w.GetClusterWorkspaceStateForWindow("source").VisibleClusterID)
 	require.Equal(t, []string{stage}, app.Refresh.governorCompared["source"])
 	report.VisibleClusterID = stage

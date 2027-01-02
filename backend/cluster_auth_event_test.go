@@ -276,6 +276,100 @@ func TestAuthFailureObserverCanCloseAndReopenTheCluster(t *testing.T) {
 	require.Equal(t, ClusterStateAuthFailed, observed)
 }
 
+func TestReopeningFromLifecycleEventDoesNotDeliverOldAuthFailure(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	runtime := app.ClusterRuntime
+	runtime.initializeClusterLifecycle()
+	const id = "alpha"
+	var old *authstate.Manager
+	old = authstate.New(authstate.Config{
+		OnStateChange: func(state authstate.State, diagnostic authstate.FailureDiagnostic) {
+			runtime.handleClusterAuthStateChange(id, old, state, diagnostic)
+		},
+	})
+	defer old.Shutdown()
+	runtime.sessions.seedClient(id, &clusterClients{authManager: old})
+	runtime.setClusterLifecycleState(id, ClusterStateReady)
+	var failed []ClusterAuthEvent
+	runtime.emitEvent = func(name string, args ...any) {
+		switch name {
+		case clusterLifecycleEventName:
+			if args[0].(ClusterLifecycleEvent).State == ClusterStateAuthFailed {
+				app.Workspace.cleanupRemovedClusterClients(runtime.removeUndesiredClusterClients(nil))
+				runtime.setClusterLifecycleState(id, ClusterStateConnecting)
+				next := runtime.createClusterAuthManager(ClusterMeta{ID: id})
+				t.Cleanup(next.Shutdown)
+				runtime.sessions.seedClient(id, &clusterClients{authManager: next})
+			}
+		case clusterAuthFailedEventName:
+			failed = append(failed, args[0].(ClusterAuthEvent))
+		}
+	}
+	reportTestAuthFailure(old, "expired")
+	require.Equal(t, ClusterStateConnecting, runtime.clusterLifecycleState(id))
+	require.Empty(t, failed)
+}
+
+func TestLateRecoveryCannotReplaceTheReopenedTabsLoginFailure(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	runtime := app.ClusterRuntime
+	runtime.initializeClusterLifecycle()
+	const id = "alpha"
+	old := runtime.createClusterAuthManager(ClusterMeta{ID: id})
+	runtime.sessions.seedClient(id, &clusterClients{authManager: old})
+	app.Workspace.cleanupRemovedClusterClients(runtime.removeUndesiredClusterClients(nil))
+	runtime.setClusterLifecycleState(id, ClusterStateConnecting)
+	current := runtime.createClusterAuthManager(ClusterMeta{ID: id})
+	defer current.Shutdown()
+	var events []string
+	runtime.emitEvent = func(name string, _ ...any) { events = append(events, name) }
+	runtime.handleClusterAuthStateChange(id, current, authstate.StateRecovering, authstate.FailureDiagnostic{Reason: "expired"})
+	runtime.handleClusterAuthStateChange(id, old, authstate.StateRecovering, authstate.FailureDiagnostic{})
+	runtime.handleClusterAuthStateChange(id, old, authstate.StateValid, authstate.FailureDiagnostic{})
+	require.Equal(t, []string{clusterAuthRecoveringEventName}, events)
+	pending := runtime.intents.Drain()
+	require.Len(t, pending, 1)
+	require.Same(t, current, pending[0].authManager)
+	require.Equal(t, authstate.StateRecovering, pending[0].AuthState)
+}
+
+func TestRetiredPreflightCannotPublishRetryProgressForANewLogin(t *testing.T) {
+	runtime := newWorkspaceCoordinatorTestFixture(t).ClusterRuntime
+	runtime.initializeClusterLifecycle()
+	const id = "alpha"
+	runtime.setClusterLifecycleState(id, ClusterStateConnecting)
+	old := runtime.createClusterAuthManager(ClusterMeta{ID: id})
+	defer old.Shutdown()
+	// A preflight can still be in its login helper when the tab is removed.
+	// The old manager is not in the installed clients yet.
+	runtime.retireClusterSession(id)
+	runtime.setClusterLifecycleState(id, ClusterStateConnecting)
+	current := runtime.createClusterAuthManager(ClusterMeta{ID: id})
+	defer current.Shutdown()
+	progress := make(chan struct{}, 1)
+	runtime.emitEvent = func(name string, _ ...any) {
+		if name == clusterAuthProgressEventName {
+			select {
+			case progress <- struct{}{}:
+			default:
+			}
+		}
+	}
+	probe := make(chan struct{})
+	old.SetRecoveryTest(func() error {
+		close(probe)
+		return nil
+	})
+	reportTestAuthFailure(old, "expired")
+	select {
+	case <-probe:
+		// The first progress callback runs before the probe.
+	case <-time.After(time.Second):
+		t.Fatal("the preflight did not start its recovery probe")
+	}
+	require.Empty(t, progress)
+}
+
 func TestHandleClusterAuthStateChange_QueuesRecoveringMutationOutsideManagerLock(t *testing.T) {
 	const clusterID = "cluster-background"
 	app := newWorkspaceCoordinatorTestFixture(t)
@@ -388,7 +482,10 @@ func TestHandleClusterAuthRecoveryProgress_CarriesErrorClass(t *testing.T) {
 		mu.Unlock()
 	}
 
-	app.ClusterRuntime.handleClusterAuthRecoveryProgress("cluster-p", authstate.RecoveryProgress{
+	manager := app.ClusterRuntime.createClusterAuthManager(ClusterMeta{ID: "cluster-p"})
+	defer manager.Shutdown()
+	app.ClusterRuntime.sessions.seedClient("cluster-p", &clusterClients{authManager: manager})
+	app.ClusterRuntime.handleClusterAuthRecoveryProgress("cluster-p", manager, authstate.RecoveryProgress{
 		SecondsUntilRetry: 10,
 		ErrorClass:        authstate.ErrorClassConnectivity,
 	})
@@ -433,7 +530,7 @@ func TestHandleClusterAuthRecoveryProgress_CarriesExecCommand(t *testing.T) {
 		}
 	}
 
-	app.ClusterRuntime.handleClusterAuthRecoveryProgress("cluster-p", authstate.RecoveryProgress{
+	app.ClusterRuntime.handleClusterAuthRecoveryProgress("cluster-p", mgr, authstate.RecoveryProgress{
 		SecondsUntilRetry: 5,
 		ErrorClass:        authstate.ErrorClassAuth,
 	})

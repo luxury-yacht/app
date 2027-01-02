@@ -152,8 +152,8 @@ export function ClearGridTablePersistence(): $CancellablePromise<$models.TableLa
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ClearGridTablePersistence");
 }
 
-export function CloseClusterView(windowName: string, clusterID: string): $CancellablePromise<boolean> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CloseClusterView", windowName, clusterID);
+export function CloseClusterView(windowName: string, clusterID: string, page: number): $CancellablePromise<boolean> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CloseClusterView", windowName, clusterID, page);
 }
 
 /**

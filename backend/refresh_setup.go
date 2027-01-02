@@ -244,6 +244,8 @@ func (a *RefreshCoordinator) buildRefreshMux(
 		return nil, nil, err
 	}
 
+	aggregateResources.onNamespaceSnapshot = aggregateService.onNamespaceSnapshot
+
 	// Diagnostics telemetry must be multi-cluster aware: aggregate every active
 	// cluster's recorder (each stamps its own clusterId) instead of reporting one
 	// picked cluster's counters. Re-scoped on cluster open/close via Update below.
@@ -326,34 +328,31 @@ func (a *RefreshCoordinator) transitionClusterToLoading(clusterID string) {
 	a.clusterRuntime.setClusterLifecycleState(clusterID, ClusterStateLoading)
 }
 
-// wireNamespacesReadinessObserver closes the cluster-Ready loop server-side
-// for ONE cluster: on each namespaces doorbell, while the cluster is still
-// loading, self-build the namespaces snapshot (the exact build the
-// loading→ready transition rides). Readiness must never depend on the
-// frontend's fetch machinery asking first. This is wired at the per-cluster
-// subsystem chokepoint — NOT in a one-shot loop at aggregate construction —
-// because the notifier's post-readiness doorbell is ONE-SHOT and subsystems
-// built later (selector-opened clusters, auth-recovery rebuilds) would drop
-// it on an empty observer slot and wedge in loading until visited. The
-// aggregate service is resolved at ring time: it is (re)built after
-// subsystems exist.
+// Bind the doorbell to its own generation before scheduling the read. The
+// one-shot settle ring can arrive either side of publication, which also
+// schedules a read in case that ring preceded the route.
 func (a *RefreshCoordinator) wireNamespacesReadinessObserver(clusterID string, subsystem *system.Subsystem) {
 	if a == nil || subsystem == nil || subsystem.NamespacesDoorbell == nil || clusterID == "" {
 		return
 	}
 	subsystem.NamespacesDoorbell.Set(func(_, _ string) {
-		go a.namespacesReadinessSelfBuild(clusterID)
+		a.scheduleNamespaceReadiness(clusterID, subsystem)
 	})
 }
 
 func (a *RefreshCoordinator) namespacesReadinessSelfBuild(clusterID string) {
-	// Atomic load: this runs on doorbell goroutines while setup/teardown
-	// (re)assign the aggregates.
+	a.scheduleNamespaceReadiness(clusterID, a.getRefreshSubsystem(clusterID))
+}
+
+func (a *RefreshCoordinator) scheduleNamespaceReadiness(clusterID string, subsystem *system.Subsystem) {
 	aggregates := a.refreshAggregates.Load()
-	if aggregates == nil {
+	if aggregates == nil || aggregates.snapshot == nil || subsystem == nil {
 		return
 	}
-	a.clusterRuntime.buildNamespacesReadiness(aggregates.snapshot, clusterID)
+	builder := aggregates.snapshot.generation(clusterID)
+	if builder.source == subsystem {
+		go runNamespacesReadinessSelfBuild(a.clusterRuntime.clusterLifecycleState(clusterID), builder)
+	}
 }
 
 // Publication, rather than construction, admits frontend refresh requests. Each
@@ -361,7 +360,7 @@ func (a *RefreshCoordinator) namespacesReadinessSelfBuild(clusterID string) {
 // including selector opens and recovery while another cluster is already serving.
 func (a *RefreshCoordinator) startPublishedClusterReadiness(clusterID string) {
 	a.transitionClusterToLoading(clusterID)
-	go a.namespacesReadinessSelfBuild(clusterID)
+	a.namespacesReadinessSelfBuild(clusterID)
 }
 
 // buildRefreshSubsystem constructs a refresh subsystem and stores permission cache state.

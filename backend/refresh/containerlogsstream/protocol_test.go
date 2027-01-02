@@ -622,7 +622,10 @@ func TestResumedLogRevocationPrecedesRegrant(t *testing.T) {
 			if attempts == 1 {
 				return logResponse{status: 403, body: `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403}`}
 			}
-			return logResponse{body: buildContainerLogsStream(resumeOrigin, []time.Duration{time.Second}, []string{"recovered"}), holdOpen: true}
+			return logResponse{
+				body:     buildContainerLogsStream(resumeOrigin, []time.Duration{time.Millisecond, time.Second}, []string{"old", "recovered"}),
+				holdOpen: true,
+			}
 		},
 	})
 	frames := session.snapshot(t)
@@ -631,4 +634,10 @@ func TestResumedLogRevocationPrecedesRegrant(t *testing.T) {
 	require.Equal(t, containerlogs.IssueForbidden, (*frames[0].Issues)[0].State)
 	require.Empty(t, entryLines(frames))
 	require.Eventually(t, func() bool { return session.shows("recovered") }, 4*time.Second, 10*time.Millisecond)
+	require.True(t, session.shows("old"), "the authorized retry must restore history the client discarded")
+	requests := session.requestsFor("app")
+	require.Len(t, requests, 2)
+	require.NotNil(t, requests[0].since)
+	require.Nil(t, requests[1].since, "the denied resume point no longer describes the client's buffer")
+	require.Equal(t, int64(50), requests[1].tail)
 }

@@ -131,6 +131,10 @@ func (a *WorkspaceCoordinator) retireUnselectedClusters(desired map[string]kubec
 func (a *WorkspaceCoordinator) retireClosedClusters() {
 	a.selectionMutationMu.Lock()
 	defer a.selectionMutationMu.Unlock()
+	a.retireClosedClustersLocked()
+}
+
+func (a *WorkspaceCoordinator) retireClosedClustersLocked() {
 	a.retireUnselectedClusters(a.clusterRuntime.desiredClusterClientSelections(a.openSelections()))()
 }
 

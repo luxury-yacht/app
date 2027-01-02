@@ -135,7 +135,7 @@ users:
 		t.Fatal("opening a healthy panel cancelled the sibling connection")
 	default:
 	}
-	allowed, err := registry.CloseClusterView(context.Background(), window, slow)
+	allowed, err := registry.closeTestView(context.Background(), window, slow)
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.Len(t, registry.workspace.Snapshot(healthy).Panels, 2)
