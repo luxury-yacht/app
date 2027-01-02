@@ -2,49 +2,97 @@ engine biome(1.0)
 language js(typescript, jsx)
 
 or {
+  // A namespace exposes every read as a callback, even through re-exports.
+  // Named commands let each read rule validate the exact method selected.
   or {
-    `const $method = $source`,
-    `let $method = $source`
-  } where { $method <: r"(?s)^\{.*" },
-  or {
-    call_expression(function=$callee),
-    `const $binding = $callee`,
-    `let $binding = $callee`
-  } where {
-    $callee <: or {
-      r"^\w+$" as $method,
-      `$method.bind`,
-      `$method.call`,
-      `$method.apply`,
-      member_expression(property=$method),
-      subscript_expression(index=$method),
-      // Preserve calls through a parenthesized or type-asserted expression.
-      $method where { $binding <: undefined }
-    }
+    `import * as $api from $facade`,
+    `export * from $facade`,
+    `export * as $api from $facade`,
+    `import($facade)`
+  } as $wildcard where {
+    $facade <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$",
+    register_diagnostic(
+      span = $wildcard,
+      message = "Use named commands from backend-api. Route reads through dataAccess or appStateAccess.",
+      severity = "error"
+    )
   },
   or {
-    `import { $method } from $module`,
-    `export { $method } from $module`
-  } where { $module <: r".*/backend-api(?:/index)?(?:\.[jt]s)?['\"]$" }
-} as $reference where {
-  $method <: contains $name where {
-    $name <: r"^['\"]?(?:Get(?:AppInfo|AppLogs(?:Since)?|AppSettings|ClusterFindingIgnores|CostProviders|Kubeconfigs|PanelWorkspace|ShellSessionBacklog|Themes|ZoomLevel)|List(?:NamedWorkspaces|NodeDrains|PortForwards|RuntimeOperations|ShellSessions))['\"]?$"
-  },
-  // A test can inspect a spy or save a mock for restoration without calling it.
-  // An actual backend namespace import also exposes the RPC as a callback.
-  or {
-    $binding <: undefined,
-    $program <: contains call_expression(function=$binding),
-    and {
-      $callee <: member_expression(object=$api),
-      $program <: contains `import * as $api from $facade` where {
-        $facade <: r".*/backend-api(?:/index)?(?:\.[jt]s)?['\"]$"
+    or {
+      `const $method = $source`,
+      `let $method = $source`
+    } where { $method <: r"(?s)^\{.*" },
+    or {
+      call_expression(function=$callee),
+      `const $binding = $callee`,
+      `let $binding = $callee`
+    } where {
+      $callee <: or {
+        r"^\w+$" as $method,
+        `$method.bind`,
+        `$method.call`,
+        `$method.apply`,
+        member_expression(property=$method),
+        subscript_expression(index=$method),
+        // Preserve calls through a parenthesized or type-asserted expression.
+        $method where { $binding <: undefined }
       }
-    }
-  },
-  register_diagnostic(
-    span = $reference,
-    message = "Route app state reads through appStateAccess (core/app-state-access/readers.ts).",
-    severity = "error"
-  )
+    },
+    or {
+      `import { $method } from $module`,
+      `export { $method } from $module`
+    } where { $module <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$" }
+  } as $reference where {
+    $method <: contains $name where {
+      or {
+        // These stores own their own callbacks into the app-state broker.
+        and {
+          $name <: r"^['\"]?GetFavorite(?:Clusters|s)['\"]?$",
+          $filename <: not r".*src/core/persistence/favorites\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?GetClusterTabOrder['\"]?$",
+          $filename <: not r".*src/core/persistence/clusterTabOrder\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?GetClusterAllowedNamespaces['\"]?$",
+          $filename <: not r".*src/core/settings/clusterAllowedNamespaces\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?MatchThemeForCluster['\"]?$",
+          $filename <: not r".*src/core/settings/appPreferences\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?GetNativeWindowDescriptor['\"]?$",
+          $filename <: not r".*src/core/panel-windows/index\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?GetGridTablePersistence['\"]?$",
+          $filename <: not r".*src/shared/components/tables/persistence/gridTablePersistence\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?Get(?:Selection|KubernetesAPIClient)Diagnostics['\"]?$",
+          $filename <: not r".*src/core/refresh/client\.ts$"
+        },
+        $name <: r"^['\"]?(?:Get(?:AppInfo|AppLogs(?:Since)?|AppSettings|ClusterFindingIgnores|CostProviders|Kubeconfigs|PanelWorkspace|ShellSessionBacklog|Themes|ZoomLevel)|List(?:NamedWorkspaces|NodeDrains|PortForwards|RuntimeOperations|ShellSessions))['\"]?$"
+      }
+    },
+    // A test can inspect a spy or save a mock for restoration without calling it.
+    // An actual backend namespace import also exposes the RPC as a callback.
+    or {
+      $binding <: undefined,
+      $program <: contains call_expression(function=$binding),
+      and {
+        $callee <: member_expression(object=$api),
+        $program <: contains `import * as $api from $facade` where {
+          $facade <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$"
+        }
+      }
+    },
+    register_diagnostic(
+      span = $reference,
+      message = "Route app state reads through appStateAccess (core/app-state-access/readers.ts).",
+      severity = "error"
+    )
+  }
 }

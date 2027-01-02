@@ -13,10 +13,13 @@ func unownedWatches(pods core.PodInterface, custom dynamic.ResourceInterface, li
 	_ = custom.Watch
 	_ = cache.NewListWatchFromClient
 	_ = list.WatchWithContext
+	_ = list.WatchFunc
+	_ = list.WatchFuncWithContext
 	local.Watch()
 }
 
-func (preview) Watch() {}
+// This local UI callback does not create a Kubernetes watch.
+func (p preview) Watch() { p.SetWindowClusters([]string{"preview"}) }
 
 func bypass(directory *views.WorkspaceDirectory) {
 	write := directory.SetWindowClusters
@@ -35,6 +38,8 @@ func secondDirectory() {
 	type local = views.WorkspaceDirectory
 	_ = &local{}
 	_ = new(views.WorkspaceDirectory)
+	_ = make([]views.WorkspaceDirectory, 2)
+	_ = make([]*views.WorkspaceDirectory, 2) // references do not allocate a directory
 }
 
 type preview struct {

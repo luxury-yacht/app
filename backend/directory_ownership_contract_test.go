@@ -60,7 +60,8 @@ func TestSessionAndWorkspaceOwnership(t *testing.T) {
 		"bypass.ForgetAllWorkspacePages", "bypass.RemoveWindow",
 		"indirect.SetWindowClusters",
 		"unownedWatches.Watch", "unownedWatches.Watch", "unownedWatches.NewListWatchFromClient", "unownedWatches.WatchWithContext",
-		"secondDirectory.WorkspaceDirectory", "secondDirectory.WorkspaceDirectory",
+		"unownedWatches.WatchFunc", "unownedWatches.WatchFuncWithContext",
+		"secondDirectory.WorkspaceDirectory", "secondDirectory.WorkspaceDirectory", "secondDirectory.WorkspaceDirectory",
 	}, caught, "detect the extra writers and directories in testdata/ownership, while allowing the reader")
 }
 
@@ -74,18 +75,14 @@ func directoryRules(t *testing.T, packages []*packages.Package) map[types.Object
 		protectClusterWatches(pkg.TypesInfo, rules)
 		switch pkg.PkgPath {
 		case backendPackage:
-			protectDirectory(t, rules, pkg.Types, "clusterSessions", []string{backendPackage + ".clusterSessions"},
-				"byID", "workspaceRevision", "mu", "closed", "qps", "burst", "putLocked", "setClientLocked", "transitionLocked")
-			protectDirectory(t, rules, pkg.Types, "clusterSessions", []string{backendPackage + ".clusterSessions", backendPackage + ".newEngine"}, "clock")
+			protectSessions(t, rules, pkg.Types)
 		case directoryPackage:
-			protectDirectory(t, rules, pkg.Types, "WorkspaceDirectory", []string{directory},
-				"windows", "panels", "setAside", "viewMoves", "revision", "viewRevision", "tableRevision",
-				"transfers", "nextReservation", "onClusterRemoved", "guardClusterRemoval", "onPanelsRemoved",
-				"windowLocked", "setWindowClustersLocked", "forgetWindowLocked", "RetainWindowCluster")
+			protectDirectoryState(t, rules, pkg.Types, "WorkspaceDirectory")
+			protectDirectory(t, rules, pkg.Types, "WorkspaceDirectory", []string{directory}, "RetainWindowCluster")
 			protectDirectory(t, rules, pkg.Types, "WorkspaceDirectory", []string{directory, directoryPackage + ".WorkspaceReservation"},
 				"mu", "reservations")
 			protectDirectory(t, rules, pkg.Types, "WorkspaceDirectory", []string{coordinator},
-				"SelectOnPage", "SetWindowClusters", "CommitViewTransfer", "CloseWorkspaceWindow", "ForgetAllWorkspacePages")
+				"SelectOnPage", "SetWindowClusters", "CommitViewTransfer", "CloseWorkspaceWindow", "ForgetAllWorkspacePages", "WithClusterRemovalGuards")
 			protectDirectory(t, rules, pkg.Types, "WorkspaceDirectory", []string{registry},
 				"ApplyWorkspaceCommand", "BeginWorkspacePage", "ForgetWorkspacePage", "MarkClusterWindowOpen",
 				"RemoveWindow", "RetainWindow", "RestoreWindow", "PlaceNamedWorkspaceGroup", "ClearForNamedWorkspace",
@@ -102,6 +99,51 @@ func directoryRules(t *testing.T, packages []*packages.Package) map[types.Object
 		}
 	}
 	return rules
+}
+
+// Calling a transition directly can retire a replacement client's resources
+// just as easily as changing the directory field behind the owner's back.
+func protectSessions(t *testing.T, rules map[types.Object][]string, pkg *types.Package) {
+	t.Helper()
+	const sessions = backendPackage + ".clusterSessions"
+	protectDirectoryState(t, rules, pkg, "clusterSessions")
+	// The engine supplies the shared directory. The standalone gateway's
+	// constructor creates a private projection when no engine is supplied.
+	rules[pkg.Scope().Lookup("clusterSessions")] = []string{backendPackage + ".newEngine", backendPackage + ".newResourceGateway"}
+	protectDirectory(t, rules, pkg, "clusterSessions", []string{sessions, backendPackage + ".newEngine"}, "clock")
+	protect := func(owner string, members ...string) {
+		protectDirectory(t, rules, pkg, "clusterSessions", []string{sessions, backendPackage + "." + owner}, members...)
+	}
+	protect("ClusterRuntimeManager", "close", "replaceClient", "installClient", "removeUnselected", "retireConnection",
+		"apiUsageFor", "acceptHealth", "beginAuthentication", "interruptAuthentication", "settleNamespaces",
+		"cancelOperations", "recordKubeconfig", "forgetKubeconfig",
+		"requireKubeconfig", "setRateLimits", "transportFailed", "startTransportRebuild", "finishTransportRebuild")
+	protect("clusterLifecycle", "transition")
+	protect("clusterOperationCoordinator", "acquireOperation", "releaseOperation")
+	protect("ClusterWorkspaceProjection", "markWorkspaceChanged", "incrementClusterScopeRevision", "setClusterPausedAt")
+	protect("RefreshCoordinator", "replaceRefresh", "replaceAllRefresh")
+	protect("ResourceGateway", "clearRules", "rulesFor")
+	protect("newApplicationOperationsCoordinator", "transportSucceeded")
+	protectDirectory(t, rules, pkg, "clusterSessions", []string{sessions}, "markSlow")
+	protectDirectory(t, rules, pkg, "clusterSessions", []string{sessions, backendPackage + ".RefreshCoordinator", backendPackage + ".refreshResourceProjection"}, "replaceCatalog", "catalogs")
+}
+
+// Fields and lock-requiring helpers stay private to the directory by
+// default. Explicit collaborators are registered after this step.
+func protectDirectoryState(t *testing.T, rules map[types.Object][]string, pkg *types.Package, name string) {
+	t.Helper()
+	decl := pkg.Scope().Lookup(name)
+	require.NotNil(t, decl)
+	directory := decl.Type().(*types.Named)
+	owner := []string{pkg.Path() + "." + name}
+	for field := range directory.Underlying().(*types.Struct).Fields() {
+		rules[field] = owner
+	}
+	for method := range directory.Methods() {
+		if strings.HasSuffix(method.Name(), "Locked") {
+			rules[method] = owner
+		}
+	}
 }
 
 func protectDirectory(t *testing.T, rules map[types.Object][]string, pkg *types.Package, directory string, owners []string, members ...string) {
@@ -158,16 +200,31 @@ func directoryAccess(info *types.Info, node ast.Node, rules map[types.Object][]s
 	case *ast.Field:
 		allocated = n.Type
 	case *ast.CallExpr:
-		if id, ok := n.Fun.(*ast.Ident); ok && info.Uses[id] == types.Universe.Lookup("new") {
-			allocated = n.Args[0]
+		if id, ok := n.Fun.(*ast.Ident); ok {
+			switch info.Uses[id] {
+			case types.Universe.Lookup("new"), types.Universe.Lookup("make"):
+				allocated = n.Args[0]
+			}
 		}
 	}
 	if allocated != nil {
-		if named, ok := types.Unalias(info.TypeOf(allocated)).(*types.Named); ok {
-			return named.Obj()
-		}
+		return allocatedDirectory(info.TypeOf(allocated))
 	}
 	return nil
+}
+
+func allocatedDirectory(typ types.Type) types.Object {
+	switch value := types.Unalias(typ).(type) {
+	case *types.Named:
+		return value.Obj()
+	case *types.Array:
+		return allocatedDirectory(value.Elem())
+	case *types.Slice:
+		return allocatedDirectory(value.Elem())
+	case *types.Map:
+		return allocatedDirectory(value.Elem())
+	}
+	return nil // A pointer or collection of pointers shares the directory.
 }
 
 // Match interface methods only when the protected receiver implements the

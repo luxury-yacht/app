@@ -2,6 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const validateDirective = (errors, location, directive) => {
+  const [ruleText, ...reason] = directive.split(':');
+  const rationale = reason.join(':').trim();
+  for (const rule of ruleText.split(/\s+/).filter(Boolean)) {
+    if (rule === 'lint/style/noRestrictedImports') {
+      errors.push(`${location} Suppressing ${rule} is prohibited. Use the approved facade.`);
+    }
+    if (rule.split('/').length < 3) {
+      errors.push(`${location} Biome suppression must name an exact rule: ${rule}`);
+    }
+    if (!rationale) {
+      errors.push(`${location} Biome suppression requires a rationale: ${rule}`);
+    }
+  }
+};
+
 export const collectSuppressionErrors = (sources) => {
   const errors = [];
   for (const { file, content } of sources) {
@@ -10,27 +26,15 @@ export const collectSuppressionErrors = (sources) => {
       if (markerMatch?.index === undefined) {
         return;
       }
+      const location = `${file}:${index + 1}`;
       const suppressionForm = markerMatch[0].trim();
       if (suppressionForm !== 'biome-ignore') {
         errors.push(
-          `${file}:${index + 1} Biome suppression form ${suppressionForm} is prohibited; use an exact inline biome-ignore directive`
+          `${location} Biome suppression form ${suppressionForm} is prohibited; use an exact inline biome-ignore directive`
         );
         return;
       }
-      const directive = line.slice(markerMatch.index + markerMatch[0].length);
-      const rationaleSeparator = directive.indexOf(':');
-      const ruleText =
-        rationaleSeparator < 0 ? directive.trim() : directive.slice(0, rationaleSeparator).trim();
-      const rationale =
-        rationaleSeparator < 0 ? '' : directive.slice(rationaleSeparator + 1).trim();
-      for (const rule of ruleText.split(/\s+/).filter(Boolean)) {
-        if (rule.split('/').length < 3) {
-          errors.push(`${file}:${index + 1} Biome suppression must name an exact rule: ${rule}`);
-        }
-        if (!rationale) {
-          errors.push(`${file}:${index + 1} Biome suppression requires a rationale: ${rule}`);
-        }
-      }
+      validateDirective(errors, location, line.slice(markerMatch.index + markerMatch[0].length));
     });
   }
   return errors;
@@ -43,12 +47,14 @@ const sourceExtensions = new Set([
   '.tsx',
   '.mjs',
   '.cjs',
+  '.mts',
+  '.cts',
   '.css',
   '.html',
   '.json',
   '.jsonc',
 ]);
-const excludedDirectories = new Set(['node_modules', 'dist', 'bindings', 'coverage']);
+const generatedDirectories = new Set(['dist', 'bindings', 'coverage']);
 const excludedFiles = new Set([
   'package-lock.json',
   'src/core/refresh/types.generated.ts',
@@ -69,7 +75,11 @@ export const readSourceFiles = (projectRoot) => {
     const stat = fs.statSync(entryPath);
     if (stat.isDirectory()) {
       fs.readdirSync(entryPath)
-        .filter((entry) => !excludedDirectories.has(entry))
+        .filter(
+          (entry) =>
+            entry !== 'node_modules' &&
+            (entryPath !== projectRoot || !generatedDirectories.has(entry))
+        )
         .forEach((entry) => {
           visit(path.join(entryPath, entry));
         });

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkInventory,
   checkTypeCoverage,
+  priorGuarantees,
   protectionPaths,
   resolveTool,
   verifyGoResults,
@@ -26,13 +27,19 @@ describe('architectural protections', () => {
       'frontend/biome-plugins/guard.grit',
       'frontend/src/page.test.ts',
       'backend/auth_test.go',
+      'build/linux/Taskfile.yml',
+      'frontend/.npmrc',
+      '.gitignore',
+      'frontend/src/modules/.gitignore',
+      '.github/actions/setup-toolchain/action.yml',
+      'backend/testdata/ownership/feature.go',
       'backend/unrelated_test.go',
       'frontend/src/page.ts',
     ];
     const source = (file) =>
       file === 'backend/auth_test.go' ? 'func TestOldGeneration(t *testing.T) {}' : '';
     expect(protectionPaths(files, { isolation: go, replacement: view }, source)).toEqual(
-      files.slice(0, 4)
+      files.slice(0, -2)
     );
   });
 
@@ -48,16 +55,31 @@ describe('architectural protections', () => {
     ).not.toThrow();
   });
 
+  it('retains protections committed on the branch even when the PR base predates the inventory', () => {
+    const revisions = { HEAD: { isolation: go } };
+    const read = (revision) => revisions[revision] ?? {};
+    expect(() => checkInventory({ page: view }, priorGuarantees(read, 'base'))).toThrow(
+      /isolation/
+    );
+    revisions.base = { page: view };
+    expect(() => checkInventory(revisions.HEAD, priorGuarantees(read, 'base'))).toThrow(/page/);
+    expect(priorGuarantees(read)).toEqual(revisions.HEAD);
+  });
+
   it('requires the compiler to check the registered TypeScript files', () => {
     const cases = { panel: view, lint: ['scripts/check-boundaries.test.mjs', 'checks a bypass'] };
     const options = { strict: true };
     const files = ['./src/page.test.ts'];
-    const check = (compilerOptions, roots) =>
-      checkTypeCoverage(cases, { compilerOptions, files: roots });
+    const check = (compilerOptions, roots, content = '') =>
+      checkTypeCoverage(cases, { compilerOptions, files: roots }, () => content);
     expect(() => check(options, files)).not.toThrow();
     expect(() => check(options, ['./src/another.test.ts'])).toThrow(/panel/);
     expect(() => check({ ...options, noCheck: true }, files)).toThrow(/strict/);
     expect(() => check({ ...options, strictNullChecks: false }, files)).toThrow(/strict/);
+    expect(() => check({ ...options, noImplicitAny: false }, files)).toThrow(/strict/);
+    expect(() => check(options, files, '// @ts-ignore\ncheck()')).toThrow(/panel/);
+    expect(() => check(options, files, '/* @ts-expect-error */\ncheck()')).toThrow(/panel/);
+    expect(() => check(options, files, 'const message = "@ts-ignore";')).not.toThrow();
   });
 
   it('rejects an empty inventory even on the first run', () => {
@@ -70,6 +92,7 @@ describe('architectural protections', () => {
     expect(() => verifyGoResults(required, [event])).not.toThrow();
     for (const events of [
       [],
+      [event, event],
       [{ ...event, Package: `${event.Package}/mock` }],
       [{ ...event, Action: 'skip' }],
       [event, { ...event, Test: `${go[1]}/reopened`, Action: 'skip' }],
@@ -88,6 +111,7 @@ describe('architectural protections', () => {
     expect(() => check({ ...result, title: 'unrelated' })).toThrow(/replacement/);
     expect(() => check({ ...result, status: 'pending' })).toThrow(/replacement/);
     expect(() => check({ ...result, expectedFailure: true })).toThrow(/replacement/);
+    expect(() => check({ ...result, retried: true })).toThrow(/replacement/);
     expect(() => check(result, result)).toThrow(/replacement/);
   });
 });

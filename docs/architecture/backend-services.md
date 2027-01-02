@@ -14,7 +14,9 @@ ordering in [application-lifecycle.md](application-lifecycle.md).
   resource gateway, attention, node services and per-engine policies. Both hosts
   use this private composition. `ApplicationRuntime` embeds `engineComponents`
   and adds native owners. `HeadlessEngine` exposes commands and reads without
-  exporting the underlying services. No domain owner may retain a composition root.
+  exporting the underlying services. The two composition structs hold references
+  only. Even private methods belong on the owner. The host wires startup and
+  shutdown at construction. No domain owner may retain a composition root.
 - `NewApplicationRuntime` creates each stateful owner once. Constructors receive
   their complete dependencies before returning. `RefreshCoordinator` and
   `WorkspaceCoordinator` reject an incomplete dependency graph rather than build

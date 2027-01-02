@@ -11,8 +11,10 @@ mise exec -- wails3 task qc:architecture
 
 For a local comparison with the PR base, run
 `ARCHITECTURE_BASE=$(git merge-base origin/main HEAD) mise exec -- wails3 task qc:architecture`.
-The default local run compares the working copy with `HEAD`. A source archive
-without Git history can still run the checks, but has no previous inventory.
+The runner preserves the IDs committed at `HEAD` as well as those on any
+explicit base. This also protects new checks when the base predates them.
+A source archive without Git history can run the checks but has no previous
+inventory.
 
 ## What a passing result means
 
@@ -23,9 +25,21 @@ guarantee a stable ID and a real regression test. Go entries name a package
 and test. Frontend entries name a path relative to `frontend/` and a Vitest
 case. The [runner](../../frontend/scripts/check-architecture.mjs) checks
 individual results because a successful test process can run zero matching
-cases. Each ID needs a distinct passing case at a canonical path. Skips and
-expected failures do not count. The runner checks the compiler's effective
-configuration too, so a test removed from typechecking cannot silently pass.
+cases. Each ID needs a distinct passing case at a canonical path.
+
+- The Go runner checks the named test and its subtests for skips. A separate
+  [Go check](../../cmd/project/architecture_evidence_test.go) rejects empty or
+  logging-only tests. A test can report failure directly or delegate to a helper.
+- The entire registered Vitest file must run assertions and pass on the first
+  attempt. A skip, expected failure or retry can hide a missing case in a
+  parameterized matrix. Keep intentionally conditional benchmarks separate.
+- Registered TypeScript tests must be part of the strict compiler project.
+  Express negative type checks with `expectTypeOf` and include a runtime
+  assertion about the same contract. Compiler suppressions invalidate the proof.
+- The [CLI tests](../../frontend/scripts/check-architecture-cli.test.mjs) also
+  run in the regular frontend suite. They pass sample Go events and temporary
+  Vitest cases through the command, so an omitted validation step can fail
+  independently of the runner's own success report.
 
 | When changing | Prove | Where to look |
 | --- | --- | --- |
@@ -36,7 +50,8 @@ configuration too, so a test removed from typechecking cannot silently pass.
 | Shared reads and delivery | A second reader can share work, a departing reader cannot cancel its peer and a slow window keeps only the newest unsent page per watch. | [Queries](../../backend/refresh/livequery/engine_test.go), [delivery](../../backend/refresh/streammux/handler_test.go) |
 | Pause, visibility and permissions | Passive work stops, deliberate reads remain possible and a permission change hides the old page until rechecked. | [Demand](../../frontend/src/core/refresh/orchestrator.demand.test.ts), [access](../../frontend/src/modules/resource-grid/useTypedResourceQuery.test.tsx) |
 | Reopen and navigation | A late frame cannot replace the new window's route or data. | [Real engine](../../backend/headless_scenario_test.go) and [renderer](../../frontend/src/core/refresh/headlessScenario.test.ts) with simulated transport |
-| Feature code | Use the shared readers, permission checks and workspace state. Keep cluster and Kubernetes identity intact across boundaries. | [Adversarial lint cases](../../frontend/scripts/check-biome-boundaries.test.mjs), [object identity](../../frontend/src/shared/utils/objectIdentity.test.ts) and `qc:typecheck` |
+| Feature code | Use the shared readers, permission checks and workspace state. Keep cluster and Kubernetes identity intact through the call to the backend. | [Adversarial lint cases](../../frontend/scripts/check-biome-boundaries.test.mjs), [object identity](../../frontend/src/shared/utils/objectIdentity.test.ts), [reader calls](../../frontend/src/core/data-access/readers.test.ts) and `qc:typecheck` |
+| Lint and CI scope | Check production feature paths with the project configuration. Keep the required tasks running on the proposed checkout even when defaults and included tasks change. | [Feature paths](../../frontend/scripts/check-biome-boundaries.test.mjs), [inline suppressions](../../frontend/scripts/check-biome-suppressions.test.mjs) and [workflow checks](../../cmd/project/wails_project_contract_test.go) |
 
 ## Changing a protection
 

@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -85,9 +86,8 @@ func frameworkMethod(name string) bool {
 
 func desktopCommandDelegations(declarations []ast.Decl) map[string]string {
 	result := make(map[string]string)
-	for _, declaration := range declarations {
-		function, ok := declaration.(*ast.FuncDecl)
-		if !ok || backendReceiverName(function) != "DesktopService" {
+	for owner, function := range backendMethods(declarations) {
+		if owner != "DesktopService" {
 			continue
 		}
 		if frameworkMethod(function.Name.Name) {
@@ -126,10 +126,10 @@ func desktopDelegation(function *ast.FuncDecl) string {
 	case *ast.ExprStmt:
 		expr = last.X
 	}
-	return delegatedMethod(expr, receiver[0].Name)
+	return delegatedMethod(function, expr, receiver[0].Name)
 }
 
-func delegatedMethod(expr ast.Expr, receiver string) string {
+func delegatedMethod(function *ast.FuncDecl, expr ast.Expr, receiver string) string {
 	call, ok := expr.(*ast.CallExpr)
 	if !ok {
 		return ""
@@ -145,7 +145,100 @@ func delegatedMethod(expr ast.Expr, receiver string) string {
 	if name, ok := owner.X.(*ast.Ident); !ok || name.Name != receiver {
 		return ""
 	}
+	if !forwardsCommandArguments(function, owner.Sel.Name, call.Args) {
+		return ""
+	}
 	return owner.Sel.Name + "." + method.Sel.Name
+}
+
+// A call to the correct owner can still silently swap two strings, replace
+// the requested cluster, or introduce an unrelated side effect.
+func forwardsCommandArguments(function *ast.FuncDecl, owner string, args []ast.Expr) bool {
+	var params []string
+	for _, field := range function.Type.Params.List {
+		for _, name := range field.Names {
+			params = append(params, name.Name)
+		}
+	}
+	body := function.Body.List
+	before := body[:len(body)-1]
+	name := function.Name.Name
+	switch {
+	case name == "ExecuteApplicationMenuCommand":
+		// The menu resolves the sender from the native context. Its actual
+		// name and rejection without a sender are covered by panel tests.
+		return len(params) == 2 && len(args) == 2 && commandIdentifier(args[0]) != "" && commandIdentifier(args[1]) == params[1]
+	case owner == "panelWindows" || owner == "namedWorkspaces" && name != "ListNamedWorkspaces" || name == "ApplyClusterWorkspace":
+		if !validatesWindow(name, before, params) {
+			return false
+		}
+		params = forwardedWindowParams(name, params)
+	case len(before) != 0:
+		return false
+	}
+	return slices.EqualFunc(args, params, func(arg ast.Expr, param string) bool {
+		return commandIdentifier(arg) == param
+	})
+}
+
+func commandIdentifier(expr ast.Expr) string {
+	if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+func forwardedWindowParams(name string, params []string) []string {
+	switch name {
+	case "SaveNamedWorkspace", "OpenNamedWorkspace", "CloseClusterView":
+		return params // these operations also need the caller's cancellation
+	case "DeleteNamedWorkspace", "RenameNamedWorkspace":
+		return params[2:] // both the context and the sender are transport-only
+	default:
+		return params[1:]
+	}
+}
+
+func validatesWindow(name string, before []ast.Stmt, params []string) bool {
+	steps := 1
+	if name == "ApplyClusterWorkspace" {
+		steps++ // also checks the page generation
+	}
+	if len(before) != steps || len(params) < 2 {
+		return false
+	}
+	guard, ok := before[0].(*ast.IfStmt)
+	if !ok || guard.Else != nil || len(guard.Body.List) != 1 {
+		return false
+	}
+	if _, returns := guard.Body.List[0].(*ast.ReturnStmt); !returns {
+		return false
+	}
+	check := windowValidationCall(guard)
+	if check == nil || commandIdentifier(check.Args[0]) != params[0] {
+		return false
+	}
+	if name == "ApplyClusterWorkspace" {
+		selector, ok := check.Args[1].(*ast.SelectorExpr)
+		return ok && commandIdentifier(selector.X) == params[1] && selector.Sel.Name == "WindowID"
+	}
+	return commandIdentifier(check.Args[1]) == params[1]
+}
+
+func windowValidationCall(guard *ast.IfStmt) *ast.CallExpr {
+	assignment, ok := guard.Init.(*ast.AssignStmt)
+	if !ok || len(assignment.Rhs) != 1 || len(assignment.Lhs) != 1 {
+		return nil
+	}
+	condition, ok := guard.Cond.(*ast.BinaryExpr)
+	if !ok || condition.Op != token.NEQ || commandIdentifier(condition.X) != commandIdentifier(assignment.Lhs[0]) || commandIdentifier(condition.Y) != "nil" {
+		return nil
+	}
+	check, ok := assignment.Rhs[0].(*ast.CallExpr)
+	if !ok || commandIdentifier(check.Fun) != "validatePanelCommandCaller" || len(check.Args) != 2 {
+		return nil
+	}
+	return check
 }
 
 func TestDesktopCommandCannotHideAnotherOwnersWriteBeforeReturning(t *testing.T) {
@@ -154,9 +247,30 @@ func (service *DesktopService) GetFavorites() ([]Favorite,error) {
 	service.logs.ClearAppLogs()
 	return service.favorites.GetFavorites()
 }
+type transport = DesktopService
+func (service *transport) GetFavoriteClusters() ([]string, error) {
+    updateLastCluster()
+    return service.favorites.GetFavoriteClusters()
+}
+func (s *DesktopService) GetClusterFindingIgnores(clusterID, domain string) (*ClusterFindingIgnores,error) {
+    return s.attention.GetClusterFindingIgnores(domain,clusterID)
+}
+func (s *DesktopService) GetClusterAllowedNamespaces(clusterID string) ([]string,error) {
+    return s.workspace.GetClusterAllowedNamespaces("other")
+}
+func (s *DesktopService) OpenClusterWindow(ctx context.Context, windowName, clusterID string) error {
+    return s.panelWindows.OpenClusterWindow(windowName, clusterID)
+}
+func (s *DesktopService) ClosePanelWorkspaceObject(ctx context.Context, windowName, clusterID, panelID string) error {
+    if err := validatePanelCommandCaller(ctx, windowName); err != nil { return err }
+    return s.panelWindows.ClosePanelWorkspaceObject(windowName, clusterID, panelID)
+}
 func (service *DesktopService) DeleteFavorite(id string) error {
 	return service.favorites.DeleteFavorite(id)
 }`, 0)
 	require.NoError(t, err)
-	require.Equal(t, map[string]string{"GetFavorites": "", "DeleteFavorite": "favorites.DeleteFavorite"}, desktopCommandDelegations(parsed.Decls))
+	require.Equal(t, map[string]string{
+		"GetFavorites": "", "GetFavoriteClusters": "", "GetClusterFindingIgnores": "", "GetClusterAllowedNamespaces": "", "OpenClusterWindow": "",
+		"DeleteFavorite": "favorites.DeleteFavorite", "ClosePanelWorkspaceObject": "panelWindows.ClosePanelWorkspaceObject",
+	}, desktopCommandDelegations(parsed.Decls))
 }

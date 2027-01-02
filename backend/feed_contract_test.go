@@ -19,33 +19,41 @@ import (
 // callbacks with another result type, remain usable.
 func protectClusterWatches(info *types.Info, rules map[types.Object][]string) {
 	for _, obj := range info.Uses {
-		fn, ok := obj.(*types.Func)
-		if !ok {
-			continue
-		}
-		if owner := clusterWatchOwner(fn); owner != "" {
-			rules[fn] = []string{backendPackage + "/refresh/ingest." + owner}
+		if owner := clusterWatchOwner(obj); owner != "" {
+			rules[obj] = []string{backendPackage + "/refresh/ingest." + owner}
 		}
 	}
 }
 
-func clusterWatchOwner(fn *types.Func) string {
-	switch fn.Name() {
+func clusterWatchOwner(obj types.Object) string {
+	switch obj.Name() {
 	case "Watch", "WatchWithContext":
-		results := fn.Signature().Results()
-		if results.Len() == 0 || types.TypeString(types.Unalias(results.At(0).Type()), (*types.Package).Path) != "k8s.io/apimachinery/pkg/watch.Interface" {
+		if !returnsKubernetesWatch(obj) {
 			return ""
 		}
-		if fn.Name() == "WatchWithContext" {
+		if obj.Name() == "WatchWithContext" {
 			return "resumeFromResourceVersion"
 		}
 		return "dynamicListWatch"
 	case "NewListWatchFromClient", "NewFilteredListWatchFromClient":
-		if fn.Pkg() != nil && fn.Pkg().Path() == "k8s.io/client-go/tools/cache" {
+		if obj.Pkg() != nil && obj.Pkg().Path() == "k8s.io/client-go/tools/cache" {
 			return "IngestManager"
+		}
+	case "WatchFunc", "WatchFuncWithContext":
+		if field, ok := obj.(*types.Var); ok && field.IsField() && field.Pkg().Path() == "k8s.io/client-go/tools/cache" {
+			return "dynamicListWatch"
 		}
 	}
 	return ""
+}
+
+func returnsKubernetesWatch(obj types.Object) bool {
+	fn, ok := obj.(*types.Func)
+	if !ok {
+		return false
+	}
+	results := fn.Signature().Results()
+	return results.Len() > 0 && types.TypeString(types.Unalias(results.At(0).Type()), (*types.Package).Path) == "k8s.io/apimachinery/pkg/watch.Interface"
 }
 
 // Every built-in kind reaches the app through one feed, its owned reflector
@@ -53,9 +61,13 @@ func clusterWatchOwner(fn *types.Func) string {
 // duplicate the same watch as a shared typed-informer factory.
 func TestProductionCodeHasOneFeedTechnology(t *testing.T) {
 	var violations []string
-	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir("..", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		switch filepath.ToSlash(path) {
+		case "../.git", "../frontend/node_modules", "../vendor":
+			return filepath.SkipDir
 		}
 		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
@@ -64,7 +76,7 @@ func TestProductionCodeHasOneFeedTechnology(t *testing.T) {
 		if parseErr != nil {
 			return parseErr
 		}
-		for _, violation := range extraFeedSources(filepath.ToSlash(path), parsed) {
+		for _, violation := range extraFeedSources(strings.TrimPrefix(filepath.ToSlash(path), "../backend/"), parsed) {
 			violations = append(violations, path+": "+violation)
 		}
 		return nil
@@ -99,7 +111,7 @@ func feedImports(specs []*ast.ImportSpec) (map[string]bool, []string) {
 		case "k8s.io/client-go/informers", "k8s.io/client-go/dynamic/dynamicinformer", "k8s.io/client-go/metadata/metadatainformer":
 			violations = append(violations, "imports "+source)
 		}
-		if source == "k8s.io/client-go/tools/cache" || strings.HasPrefix(source, "k8s.io/client-go/informers/") {
+		if source == "k8s.io/client-go/tools/cache" || source == "k8s.io/client-go/tools/watch" || strings.HasPrefix(source, "k8s.io/client-go/informers/") {
 			name := filepath.Base(source)
 			if spec.Name != nil {
 				name = spec.Name.Name
@@ -127,7 +139,13 @@ func feedReference(node ast.Node, imports map[string]bool) string {
 // Inspect identifiers, including saved constructor values and dot imports.
 // The per-session log Pod watch is the sole live informer boundary.
 func extraFeedSource(path, function, name string) bool {
-	if name == "SharedInformerFactory" || name == "IngestOwned" || name == "New" {
+	switch name {
+	case "SharedInformerFactory", "IngestOwned", "New":
+		return true
+	// UntilWithoutRetry only consumes an existing watch. These helpers
+	// create their own, even if the caller never invokes Watch directly.
+	case "Until", "UntilWithSync", "NewRetryWatcher", "NewRetryWatcherWithContext",
+		"NewIndexerInformerWatcher", "NewIndexerInformerWatcherWithLogger":
 		return true
 	}
 	if !strings.HasPrefix(name, "New") {
@@ -149,6 +167,7 @@ import (
 	dynamic "k8s.io/client-go/dynamic/dynamicinformer"
 	pods "k8s.io/client-go/informers/core/v1"
 	kc "k8s.io/client-go/tools/cache"
+    wt "k8s.io/client-go/tools/watch"
 )
 var factory = dynamic.NewDynamicSharedInformerFactory
 var watch = pods.NewFilteredPodInformer
@@ -156,9 +175,13 @@ var other = kc.NewSharedIndexInformerWithOptions
 var reflector = kc.NewNamedReflector
 var controller = kc.New
 var key = kc.MetaNamespaceKeyFunc
+var retry = wt.NewRetryWatcherWithContext
+var index = wt.NewIndexerInformerWatcher
+var watchAndWait = wt.UntilWithSync
+var wait = wt.UntilWithoutRetry
 func NewDateInformer() {}`, parser.SkipObjectResolution)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{
-		"imports k8s.io/client-go/dynamic/dynamicinformer", "NewFilteredPodInformer", "NewSharedIndexInformerWithOptions", "NewNamedReflector", "New",
+		"imports k8s.io/client-go/dynamic/dynamicinformer", "NewFilteredPodInformer", "NewSharedIndexInformerWithOptions", "NewNamedReflector", "New", "NewRetryWatcherWithContext", "NewIndexerInformerWatcher", "UntilWithSync",
 	}, extraFeedSources("feature.go", parsed))
 }

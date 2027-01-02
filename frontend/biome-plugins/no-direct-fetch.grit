@@ -13,9 +13,20 @@ pattern networkFetch() {
 }
 
 or {
+  `export default fetch`,
+  `export default window.fetch`,
+  `export default globalThis.fetch`,
+  // Fetch can be handed to another API as a callback. A test restoring
+  // window.fetch after a stub only assigns the saved value.
+  or {
+    `$consumer($value, $...)`,
+    `return $value`,
+    `{ $name: $value }`
+  } where { $value <: networkFetch() },
   call_expression(function=$method) where {
     $method <: or {
       networkFetch(),
+      `($inner)` where { $inner <: contains networkFetch() },
       member_expression(object=$operation, property=$adapter) where {
         $operation <: networkFetch(),
         $adapter <: r"^(?:bind|call|apply)$"

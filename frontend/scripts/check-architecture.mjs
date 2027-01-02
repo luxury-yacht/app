@@ -65,7 +65,7 @@ export function checkInventory(current, previous) {
 function requirePass(id, entry, ok) {
   if (!ok) {
     throw new Error(
-      `Architecture check "${id}" needs one passing test. Missing, skipped or expected failures do not count. Run ${entry.join(' → ')}. See ${guide}`
+      `Architecture check "${id}" needs one passing test. Missing tests, skips, expected failures and passes after a retry do not count. Run ${entry.join(' → ')}. See ${guide}`
     );
   }
 }
@@ -75,40 +75,63 @@ export function verifyGoResults(required, events) {
   for (const [id, entry] of Object.entries(required)) {
     const [pkg, name] = entry;
     const matches = events.filter((e) => e.Package === `github.com/luxury-yacht/app/${pkg}`);
-    const pass = matches.some((e) => e.Test === name && e.Action === 'pass');
+    const pass = matches.filter((e) => e.Test === name && e.Action === 'pass');
     const skipped = matches.some(
       (e) => e.Action === 'skip' && (e.Test === name || e.Test?.startsWith(`${name}/`))
     );
-    requirePass(id, entry, pass && !skipped);
+    requirePass(id, entry, pass.length === 1 && !skipped);
   }
 }
 
 export function verifyViewResults(required, results, directory) {
+  // One registered example can sit alongside a whole matrix of cases. A
+  // skipped row in that matrix would otherwise weaken the same guarantee.
+  const suites = Object.groupBy(results, (result) => result.name);
   for (const [id, entry] of Object.entries(required)) {
     const [file, title] = entry;
-    const suite = results.find((result) => result.name === path.resolve(directory, file));
-    const cases = suite?.assertionResults.filter((test) => test.title === title);
-    requirePass(
-      id,
-      entry,
-      cases?.length === 1 && cases[0].status === 'passed' && !cases[0].expectedFailure
+    const cases =
+      suites[path.resolve(directory, file)]?.flatMap((suite) => suite.assertionResults) ?? [];
+    requirePass(id, entry, cases.filter((test) => test.title === title).length === 1);
+    const invalid = cases.find(
+      (test) => test.status !== 'passed' || test.expectedFailure || test.retried
     );
+    if (invalid) {
+      requirePass(id, [file, invalid.title], false);
+    }
   }
 }
 
 // Vitest transpiles type-only assertions even if tsc never saw the file.
-export function checkTypeCoverage(required, { compilerOptions, files }) {
-  if (
-    !compilerOptions.strict ||
-    compilerOptions.noCheck ||
-    compilerOptions.strictNullChecks === false
-  ) {
+export function checkTypeCoverage(required, { compilerOptions, files }, source) {
+  const relaxed = [
+    'noImplicitAny',
+    'noImplicitThis',
+    'strictNullChecks',
+    'strictFunctionTypes',
+    'strictBindCallApply',
+    'strictPropertyInitialization',
+    'useUnknownInCatchVariables',
+    'strictBuiltinIteratorReturn',
+    'alwaysStrict',
+  ].some((key) => compilerOptions[key] === false);
+  if (!compilerOptions.strict || compilerOptions.noCheck || relaxed) {
     throw new Error('Architecture tests require strict TypeScript checks.');
   }
   const roots = new Set(files.map((file) => path.resolve(frontend, file)));
   for (const [id, [file]] of Object.entries(required)) {
-    if (/\.tsx?$/.test(file) && !roots.has(path.resolve(frontend, file))) {
+    if (!/\.[cm]?tsx?$/.test(file)) {
+      continue;
+    }
+    const absolute = path.resolve(frontend, file);
+    if (!roots.has(absolute)) {
       throw new Error(`TypeScript excludes ${id} from the checked project: ${file}`);
+    }
+    if (
+      /^\s*(?:\/{2,}|\/\*+|\*)\s*@ts-(?:nocheck|ignore|expect-error)\b/im.test(source(absolute))
+    ) {
+      throw new Error(
+        `TypeScript suppression in ${id}: ${file}. Use a type assertion for a negative case.`
+      );
     }
   }
 }
@@ -149,7 +172,7 @@ async function runViews(required) {
       encoding: 'utf8',
     }
   );
-  checkTypeCoverage(required, JSON.parse(config));
+  checkTypeCoverage(required, JSON.parse(config), (file) => readFileSync(file, 'utf8'));
   // The JSON reporter labels it.fails as passed. Only the test's own options
   // distinguish an expected failure from an actual successful assertion.
   const { startVitest } = await import('vitest/node');
@@ -162,6 +185,7 @@ async function runViews(required) {
       watch: false,
       silent: 'passed-only',
       allowOnly: false,
+      expect: { requireAssertions: true },
     });
     const results = run.state.getTestModules().map((module) => ({
       name: module.moduleId,
@@ -169,6 +193,7 @@ async function runViews(required) {
         title: test.name,
         status: test.result().state,
         expectedFailure: test.options.fails,
+        retried: Boolean(test.diagnostic()?.retryCount),
       })),
     }));
     verifyViewResults(required, results, frontend);
@@ -187,11 +212,16 @@ export function protectionPaths(files, required, source) {
     '**/AGENTS.md',
     '.agents/**',
     '.github/workflows/checks.yml',
+    '.github/actions/setup-toolchain/**',
+    '**/.gitignore',
+    '**/.npmrc',
     'Taskfile.yml',
+    'build/**/Taskfile.yml',
+    'backend/testdata/ownership/**',
     'docs/architecture/ownership.md',
     guide,
     'biome.jsonc',
-    'frontend/biome.jsonc',
+    'frontend/**/biome.json*',
     'frontend/biome-plugins/**',
     'frontend/scripts/check-*',
     'frontend/package.json',
@@ -235,6 +265,11 @@ function reportChanges(git, base, current) {
   }
 }
 
+// An explicit PR base may predate protections already committed on this branch.
+export function priorGuarantees(read, base) {
+  return { ...(base ? read(base) : {}), ...read('HEAD') };
+}
+
 function baseInventory(base, current) {
   if (!base && !existsSync('.git') && !process.env.GIT_DIR) {
     return {};
@@ -242,16 +277,15 @@ function baseInventory(base, current) {
   if (base && !/^[a-f0-9]{40}$/.test(base)) {
     throw new Error('ARCHITECTURE_BASE must be a full Git commit ID');
   }
-  // Local edits can delete a guarantee along with its test. Compare against
-  // the committed inventory even when no pull request base was supplied.
-  const revision = base || 'HEAD';
   const executable = resolveTool('git');
   const git = (...args) => execFileSync(executable, args, { encoding: 'utf8' });
-  reportChanges(git, revision, current);
-  if (!git('ls-tree', '--name-only', revision, '--', inventory).trim()) {
-    return {};
-  }
-  return JSON.parse(git('show', `${revision}:${inventory}`));
+  reportChanges(git, base || 'HEAD', current);
+  return priorGuarantees((revision) => {
+    if (!git('ls-tree', '--name-only', revision, '--', inventory).trim()) {
+      return {};
+    }
+    return JSON.parse(git('show', `${revision}:${inventory}`));
+  }, base);
 }
 
 async function main() {

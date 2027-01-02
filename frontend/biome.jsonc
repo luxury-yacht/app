@@ -14,7 +14,7 @@
   // bindings, and npm's lockfile have separate owners and must not be rewritten by Biome.
   "files": {
     "includes": [
-      "**/*.{js,jsx,ts,tsx,mjs,cjs,css,json,jsonc,html}",
+      "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,css,json,jsonc,html}",
       "!!dist",
       "!!coverage",
       "!!bindings",
@@ -186,8 +186,10 @@
                 // Wails also exports the service from the generated DTO barrel.
                 "group": [
                   "**/bindings/github.com/luxury-yacht/app/backend",
+                  "**/bindings/github.com/luxury-yacht/app/backend/",
                   "**/bindings/github.com/luxury-yacht/app/backend/index*",
                   "@bindings/github.com/luxury-yacht/app/backend",
+                  "@bindings/github.com/luxury-yacht/app/backend/",
                   "@bindings/github.com/luxury-yacht/app/backend/index*"
                 ],
                 "importNamePattern": "DesktopService|\\*",
@@ -223,7 +225,7 @@
       // Network reads belong to refresh or data-access infrastructure.
       "path": "./biome-plugins/no-direct-fetch.grit",
       "includes": [
-        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "!**/src/core/refresh/**",
         "!**/src/core/data-access/**"
       ]
@@ -232,7 +234,7 @@
       // The harness itself exercises the RPC boundary. Feature tests use the harness.
       "path": "./biome-plugins/no-direct-resource-read.grit",
       "includes": [
-        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "!**/src/test-utils/appState/harness.backendState.test.tsx",
         "!**/src/test-utils/appState/harness.transport.test.tsx",
         "!**/src/core/data-access/readers.ts"
@@ -243,14 +245,14 @@
       // to a raw permission query. Feature controls consume capabilities.
       "path": "./biome-plugins/no-direct-permission-read.grit",
       "includes": [
-        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "!**/src/core/capabilities/permissionRead.ts"
       ]
     },
     {
       "path": "./biome-plugins/no-direct-app-state-read.grit",
       "includes": [
-        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "!**/src/**/*.test.*",
         "!**/src/core/app-state-access/readers.ts"
       ]
@@ -259,7 +261,7 @@
       // One store owns the combined workspace RPC and cluster-state subscriptions.
       "path": "./biome-plugins/no-direct-cluster-workspace.grit",
       "includes": [
-        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "!**/src/**/*.test.*",
         "!**/src/core/cluster-workspace/clusterWorkspaceStore.ts"
       ]
@@ -269,7 +271,7 @@
       // The stream benchmark resets its own log buffer between measurements.
       "path": "./biome-plugins/no-direct-refresh-orchestrator.grit",
       "includes": [
-        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "!**/src/core/data-access/**/*.test.*",
         "!**/src/modules/object-panel/components/ObjectPanel/Logs/LogViewer.benchmark.test.tsx",
         "!**/src/core/refresh/**",
@@ -281,7 +283,7 @@
       // user types. Other views request snapshots through leased dataAccess.
       "path": "./biome-plugins/no-direct-snapshot.grit",
       "includes": [
-        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "!**/src/**/*.test.*",
         "!**/src/core/refresh/**",
         "!**/src/ui/command-palette/usePaletteCatalogSearch.ts"
@@ -291,7 +293,7 @@
       // Feature views consume scheduled updates through leases.
       "path": "./biome-plugins/no-feature-polling.grit",
       "includes": [
-        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         "!**/src/**/*.test.*",
         "!**/src/core/refresh/**",
         "!**/src/core/capabilities/permissionStore.ts"
@@ -333,7 +335,7 @@
       // (docs/frontend/test-harness.md). Never add an exemption.
       "path": "./biome-plugins/no-owned-state-mocks.grit",
       "includes": [
-        "**/src/**/*.test.{ts,tsx}",
+        "**/src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
         // A benchmark times one component's own work, which real owners and StrictMode would
         // add to.
         "!**/src/**/*.benchmark.test.{ts,tsx}"
@@ -369,7 +371,7 @@
     },
     {
       // The backend API facade is the one boundary allowed to import generated Wails bindings.
-      "includes": ["src/core/backend-api/**"],
+      "includes": ["src/core/backend-api/index.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -392,7 +394,17 @@
       "linter": {
         "rules": {
           "style": {
-            "noRestrictedImports": "off"
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/bindings/**", "@bindings/**"],
+                    "message": "Import generated backend bindings only through @/core/backend-api."
+                  }
+                ]
+              }
+            }
           }
         }
       }

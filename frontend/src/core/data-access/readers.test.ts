@@ -1,13 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  readCatalogObjectMatchForRef,
+  readContainerDirectory,
+  readHydratedCustomCatalogRows,
+  readKindField,
+  readKindSchema,
+  readNodeCostEstimate,
   readNodeLogDiscovery,
   readNodeLogs,
   readObjectYAMLForRef,
   readPodContainers,
+  readRevisionHistoryForRef,
+  readTargetPortsForRef,
   readWorkloadHPAManagedForRef,
 } from './readers';
 
 const backend = vi.hoisted(() => ({
+  ExplainKindField: vi.fn(),
+  ExplainKindSchema: vi.fn(),
+  FindCatalogObjectMatch: vi.fn(),
+  GetNodeCostEstimate: vi.fn(),
+  GetRevisionHistory: vi.fn(),
+  GetTargetPorts: vi.fn(),
+  HydrateCatalogCustomRows: vi.fn(),
+  ListContainerDirectory: vi.fn(),
   IsWorkloadHPAManaged: vi.fn(),
   GetObjectYAMLByGVK: vi.fn(),
   GetPodContainers: vi.fn(),
@@ -24,6 +40,71 @@ describe('object-scoped readers', () => {
     for (const mock of Object.values(backend)) {
       mock.mockReset();
     }
+  });
+
+  const workload = {
+    clusterId: 'west',
+    group: 'apps',
+    version: 'v1',
+    kind: 'Deployment',
+    namespace: 'team-b',
+    name: 'store',
+  };
+
+  it.each([
+    ['ports', readTargetPortsForRef, backend.GetTargetPorts],
+    ['revision history', readRevisionHistoryForRef, backend.GetRevisionHistory],
+    ['catalog match', readCatalogObjectMatchForRef, backend.FindCatalogObjectMatch],
+  ] as const)('preserves the selected workload identity for %s', async (_, read, rpc) => {
+    await read({ ...workload });
+    expect(rpc).toHaveBeenCalledWith(workload);
+  });
+
+  it('prices the requested node in its own cluster', async () => {
+    const node = { clusterId: 'east', group: '', version: 'v1', kind: 'Node', name: 'worker-2' };
+    await readNodeCostEstimate({ ...node });
+    expect(backend.GetNodeCostEstimate).toHaveBeenCalledWith({ ...node, namespace: '' });
+  });
+
+  it('lists files in the requested pod namespace and container', async () => {
+    const pod = { ...workload, group: '', kind: 'Pod' };
+    await readContainerDirectory({ ...pod }, 'sidecar', '/tmp');
+    expect(backend.ListContainerDirectory).toHaveBeenCalledWith({
+      target: pod,
+      container: 'sidecar',
+      path: '/tmp',
+    });
+  });
+
+  const kind = {
+    clusterId: 'east',
+    group: 'example.io',
+    version: 'v1beta1',
+    kind: 'Job',
+    resource: 'jobs',
+  };
+  it('reads schema from the selected custom API even when the kind name is built in', async () => {
+    await readKindSchema({ ...kind });
+    expect(backend.ExplainKindSchema).toHaveBeenCalledWith(kind);
+  });
+
+  it('expands a field on the same custom API and schema revision', async () => {
+    await readKindField({ ...kind }, ['spec', 'mode'], 'v2');
+    expect(backend.ExplainKindField).toHaveBeenCalledWith(kind, ['spec', 'mode'], 'v2');
+  });
+
+  it('preserves cluster, namespace and UID for each catalog row during hydration', async () => {
+    const rows = ['team-a', 'team-b'].map((namespace) => ({
+      ...kind,
+      namespace,
+      name: 'nightly',
+      uid: `job-${namespace}`,
+    }));
+    await readHydratedCustomCatalogRows(
+      kind.clusterId,
+      rows.map((row) => ({ ...row }))
+    );
+    expect(backend.HydrateCatalogCustomRows).toHaveBeenCalledWith(kind.clusterId, rows);
   });
 
   it('asks whether a workload is HPA-managed by its complete identity', async () => {

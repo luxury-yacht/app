@@ -100,7 +100,14 @@ func OpenEngine(ctx context.Context, options EngineOptions) (*HeadlessEngine, er
 	}, preferences, policies)
 
 	run, cancel := context.WithCancel(ctx)
-	closeEngine := engine.shutdown(signals, cancel)
+	closeEngine := sync.OnceFunc(func() {
+		signals.markRuntimeStopped()
+		cancel()
+		// Cancellation fences queued selections. A command that already
+		// published membership still owns its profile until persistence ends.
+		engine.Workspace.waitForSelectionMutationIdle(0)
+		stopEngine(engine.ClusterRuntime, engine.Operations, engine.Refresh)
+	})
 	startEngine(run, signals, engine.ClusterRuntime, engine.Workspace.consumeClusterRuntimeIntent)
 	signals.markRuntimeReady()
 	if err := discoverEngineClusters(engine); err != nil {
@@ -113,17 +120,6 @@ func OpenEngine(ctx context.Context, options EngineOptions) (*HeadlessEngine, er
 	}
 	context.AfterFunc(run, closeEngine)
 	return &HeadlessEngine{core: engine, close: closeEngine}, nil
-}
-
-func (engine *engineComponents) shutdown(signals *applicationRuntimeSignals, cancel context.CancelFunc) func() {
-	return sync.OnceFunc(func() {
-		signals.markRuntimeStopped()
-		cancel()
-		// Cancellation fences queued selections. A command that already
-		// published membership still owns its profile until persistence ends.
-		engine.Workspace.waitForSelectionMutationIdle(0)
-		stopEngine(engine.ClusterRuntime, engine.Operations, engine.Refresh)
-	})
 }
 
 func discoverEngineClusters(engine *engineComponents) error {

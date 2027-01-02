@@ -4,6 +4,12 @@ language js(typescript, jsx)
 // Match the RPC reference itself. Detached methods, typed calls and
 // optional calls can all issue a request without using the broker.
 or {
+  // Keep callbacks and adapters behind the same broker as direct invocations.
+  // Tests also pass spy references as data, for example in parameter tables.
+  or {
+    member_expression(property=$method),
+    subscript_expression(index=$method)
+  } where { $filename <: not r".*\.(?:test|spec)\.[cm]?[jt]sx?$" },
   or {
     `const $method = $source`,
     `let $method = $source`
@@ -21,13 +27,15 @@ or {
       member_expression(property=$method),
       subscript_expression(index=$method),
       // Preserve calls through a parenthesized or type-asserted expression.
-      $method where { $binding <: undefined }
+      // An inner invocation is checked separately. Its arguments are not
+      // the outer callee (e.g. the spies in a parameterized test table).
+      $method where { $binding <: undefined, $callee <: not call_expression() }
     }
   },
   or {
     `import { $method } from $module`,
     `export { $method } from $module`
-  } where { $module <: r".*/backend-api(?:/index)?(?:\.[jt]s)?['\"]$" }
+  } where { $module <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$" }
 } as $reference where {
   $method <: contains $name where {
     $name <: r"^['\"]?(?:QueryPermissions|DiscoverNodeLogs|ExplainKind(?:Field|Schema)|Fetch(?:Container|Node)Logs|FindCatalogObject(?:ByUID|Match)|Get(?:ClusterCostReport|ContainerLogsScopeContainers|NodeCostEstimate|ObjectYAMLByGVK|PanelMetricSeries|PodContainers|RevisionHistory|TargetPorts)|HydrateCatalogCustomRows|IsWorkloadHPAManaged|List(?:Container|Local)Directory)['\"]?$"
@@ -40,7 +48,7 @@ or {
     and {
       $callee <: member_expression(object=$api),
       $program <: contains `import * as $api from $facade` where {
-        $facade <: r".*/backend-api(?:/index)?(?:\.[jt]s)?['\"]$"
+        $facade <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$"
       }
     }
   },

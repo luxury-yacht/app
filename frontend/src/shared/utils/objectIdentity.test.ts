@@ -294,17 +294,19 @@ describe('ClusterObjectReference', () => {
       | readers.CustomCatalogHydrationRow
       | ObjectActionRequest['target']
       | ObjectPanelRef;
-    expectTypeOf<ResourceRef>().toMatchTypeOf<KindIdentity>();
-    expectTypeOf<
-      Parameters<typeof readers.readKindSchema | typeof readers.readKindField>[0]
-    >().toMatchTypeOf<KindIdentity>();
+    type SchemaTarget = Parameters<typeof readers.readKindSchema | typeof readers.readKindField>[0];
+    type KindTarget = ResourceRef | SchemaTarget | Target;
+    expectTypeOf<KindTarget>().toMatchTypeOf<KindIdentity>();
+    expectTypeOf<SchemaTarget>().toMatchTypeOf<{ resource: string }>();
     expectTypeOf<Target>().toMatchTypeOf<KindIdentity & { name: string }>();
+    // An any-typed field is assignable to string but loses the guarantee.
+    expectTypeOf<KindTarget[keyof KindIdentity]>().toEqualTypeOf<string>();
+    expectTypeOf<Target['name']>().toEqualTypeOf<string>();
     // Scope is optional for cluster-wide kinds. Every boundary must still
     // carry it for a namespaced object. An optional field alone accepts Omit.
     expectTypeOf<string>().toMatchTypeOf<Target['namespace']>();
-  });
+    expectTypeOf<NonNullable<Target['namespace']>>().toEqualTypeOf<string>();
 
-  it('requires clusterId in the type; the strict builder provides it', () => {
     const ref: ClusterObjectReference = buildRequiredObjectReference({
       kind: 'Pod',
       name: 'api',
@@ -322,9 +324,8 @@ describe('ClusterObjectReference', () => {
       kind: 'Pod',
       name: 'api',
     });
-    // @ts-expect-error a reference without required clusterId is not a ClusterObjectReference
-    const incomplete: ClusterObjectReference = resolved;
-    expect(incomplete.kind).toBe('Pod');
+    expectTypeOf<ResolvedObjectReference>().not.toMatchTypeOf<ClusterObjectReference>();
+    expect(() => assertObjectRefHasRequiredIdentity(resolved)).toThrow(/clusterId/);
   });
 });
 

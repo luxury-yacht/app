@@ -2,6 +2,7 @@
   "headless-engine": ["cmd/engine-check", "TestHeadlessEngineBuildExcludesWails"],
   "owner-dependencies": ["backend", "TestBackendOwnersReferenceOtherOwnersOnlyThroughInterfaces"],
   "composition-root": ["backend", "TestBackendOwnersDoNotRetainTheCompositionRoot"],
+  "runtime-references": ["backend", "TestApplicationRuntimeIsReferenceOnly"],
   "owner-placement": ["backend", "TestProductionFilesBelongToOneStateOwner"],
   "owner-containers": ["backend", "TestOwnerDependenciesRejectConcreteServicesBehindContainers"],
   "desktop-delegation": ["backend", "TestDesktopServiceCommandsDelegateToTheirDeclaredOwners"],
@@ -23,6 +24,8 @@
   "best-practices": ["backend", "TestGeneratedBestPracticeChecksAreCurrent"],
   "required-checks": ["cmd/project", "TestArchitectureChecksCannotDisappearFromBothGates"],
   "pr-checkout": ["cmd/project", "TestArchitectureCIRequiresTheProposedChangesForEveryPR"],
+  "task-scope": ["cmd/project", "TestArchitectureChecksRejectReducedExecutionScope"],
+  "go-evidence": ["cmd/project", "TestRegisteredGoChecksCanFail"],
   "table-queries": ["backend/refresh/system", "TestRegisteredTypedTablesUseSharedQuery"],
   "shared-work": ["backend/refresh/livequery", "TestNewViewerSharesTheRebuildAlreadyInProgress"],
   "independent-windows": [
@@ -56,6 +59,14 @@
   "feature-polling": [
     "scripts/check-biome-boundaries.test.mjs",
     "rejects feature bypass setInterval(() => refresh(), 5000);"
+  ],
+  "feature-coverage": [
+    "scripts/check-biome-boundaries.test.mjs",
+    "enforces the broker rules at every feature source path"
+  ],
+  "binding-suppressions": [
+    "scripts/check-biome-suppressions.test.mjs",
+    "keeps the Wails boundary mandatory even for an exact suppression with a rationale"
   ],
   "feature-workspace": [
     "scripts/check-biome-boundaries.test.mjs",
@@ -93,9 +104,25 @@
     "src/core/data-access/readers.test.ts",
     "reads pod containers for the complete pod identity"
   ],
+  "catalog-identity": [
+    "src/core/data-access/readers.test.ts",
+    "preserves cluster, namespace and UID for each catalog row during hydration"
+  ],
+  "kind-identity": [
+    "src/core/data-access/readers.test.ts",
+    "expands a field on the same custom API and schema revision"
+  ],
   "checked-types": [
     "scripts/check-architecture.test.mjs",
     "requires the compiler to check the registered TypeScript files"
+  ],
+  "assertion-evidence": [
+    "scripts/check-architecture-cli.test.mjs",
+    "fails when a proof returns without checking its result"
+  ],
+  "runner-execution": [
+    "scripts/check-architecture-cli.test.mjs",
+    "fails when Go exits successfully without the registered test"
   ],
   "guard-integrity": [
     "scripts/check-architecture.test.mjs",

@@ -17,6 +17,9 @@ pattern readsData() {
         }
       }
     },
+    contains call_expression(function=$reader) where {
+      $reader <: r"^(?:(?:dataAccess|appStateAccess)\.)?read(?:App|Catalog|Cluster|Container|Cost|Hydrated|Kind|Kube|Local|Named|Node|Object|Panel|Pod|Port|Query|Revision|Runtime|Shell|Target|Themes|Workload|Zoom).*"
+    },
     `() => $reader($target, $...)` where { $reader <: r"^read[A-Z].*" }
   }
 }
@@ -51,6 +54,8 @@ or {
   // A timeout is a poll only if the callback reschedules itself. Leave
   // ordinary debounced searches and other one-off reads alone.
   or {
+    `setTimeout(() => $next(), $...)`,
+    `$receiver.setTimeout(() => $next(), $...)`,
     `setTimeout($next, $...)`,
     `$receiver.setTimeout($next, $...)`
   } as $timeout where {
