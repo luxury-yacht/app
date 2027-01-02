@@ -53,9 +53,10 @@ from `Updates`. Reacquire after generation retirement and call `Cancel` when
 done. `ReadSnapshot` is a finite read. Treat shared results as immutable.
 Hosts supplying their own connection can run the desktop query protocol
 through `ServeQueryStream`. The engine opens no listener. Cancelling the
-host context starts teardown. Shutdown cancels queued selections and waits
-for an admitted selection to finish writing the profile before stopping
-the runtime. After `Close` returns, another engine can reopen the profile.
+host context starts teardown. Shutdown cancels queued selections and gives pending selection
+work the same two seconds as desktop quit. It seals the profile under the
+settings writer lock so a stalled login cannot keep other sessions alive
+or overwrite the selection after another engine reopens the profile.
 
 The `headless` build tag excludes Wails adapters, event registration, native
 window services and the updater. The read-only command below runs with a fresh

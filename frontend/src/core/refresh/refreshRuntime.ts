@@ -403,13 +403,15 @@ export type RuntimeScopeStateChange = {
   changed: boolean;
 };
 
+type QueryAttempt = { controller: AbortController; resume?: () => void };
+
 export class ClusterRefreshRuntime {
   readonly clusterId: string;
   private readonly scopedStates = new Map<string, ScopedRefreshState>();
   private readonly queries = new Map<
     string,
     {
-      controller: AbortController;
+      query: QueryAttempt;
       result: Promise<DomainSnapshotState<unknown>>;
     }
   >();
@@ -423,6 +425,7 @@ export class ClusterRefreshRuntime {
   readQuery<K extends RefreshDomain>(
     domain: K,
     scope: string,
+    held: () => boolean,
     read: (signal: AbortSignal) => Promise<DomainSnapshotState<DomainPayloadMap[K]>>
   ): Promise<DomainSnapshotState<DomainPayloadMap[K]>> {
     const key = makeInFlightKey(domain, scope);
@@ -431,19 +434,55 @@ export class ClusterRefreshRuntime {
       // The domain in the key fixes the payload type.
       return pending.result as Promise<DomainSnapshotState<DomainPayloadMap[K]>>;
     }
-    const controller = new AbortController();
-    const result = read(controller.signal).finally(() => {
-      if (this.queries.get(key)?.controller === controller) {
+    // An activation retires the GET, not the caller's promise. Each attempt
+    // can complete only while it still owns this exact page.
+    const query: QueryAttempt = {
+      controller: new AbortController(),
+    };
+    const run = async () => {
+      for (;;) {
+        while (!query.controller.signal.aborted && held()) {
+          await new Promise<void>((resume) => {
+            query.resume = resume;
+          });
+          query.resume = undefined;
+        }
+        const attempt = query.controller;
+        const page = await read(attempt.signal);
+        if (attempt === query.controller) {
+          return page;
+        }
+      }
+    };
+    const result = run().finally(() => {
+      if (this.queries.get(key)?.result === result) {
         this.queries.delete(key);
       }
     });
-    this.queries.set(key, { controller, result });
+    this.queries.set(key, { query, result });
     return result;
   }
 
+  suspendQueries(): void {
+    for (const { query } of this.queries.values()) {
+      if (!query.resume) {
+        const old = query.controller;
+        query.controller = new AbortController();
+        old.abort();
+      }
+    }
+  }
+
+  resumeQueries(): void {
+    for (const { query } of this.queries.values()) {
+      query.resume?.();
+    }
+  }
+
   cancelQueries(): void {
-    for (const { controller } of this.queries.values()) {
-      controller.abort();
+    for (const { query } of this.queries.values()) {
+      query.controller.abort();
+      query.resume?.();
     }
     this.queries.clear();
   }

@@ -125,7 +125,7 @@ describe('query subscription lifetime', () => {
     const recovered = await result(alpha);
     socket.answer(replacement, 'RESULT', { sequence: '1', result: recovered });
     await refreshed;
-    expect(receive).toHaveBeenLastCalledWith(domain, alpha, { snapshot: recovered });
+    expect(receive).toHaveBeenLastCalledWith(domain, alpha, { snapshot: recovered, manual: true });
     expect(done).toHaveBeenCalledOnce();
   });
 
@@ -544,4 +544,55 @@ it('settles a transient command error and retries once under a new identity', as
   expect(next.queryId).not.toBe(first.queryId);
   socket.answer(next, 'ACK');
   expect(manager.isHealthy(domain, alpha)).toBe(true);
+});
+
+it('backs off a rejected page independently, reports the failure once and resets on delivery', async () => {
+  const socket = connect(alpha, beta);
+  const reject = (scope: string) =>
+    socket.answer(socket.watches(scope).slice(-1)[0], 'ERROR', {
+      errorDetails: makeErrorStatus('ClusterNotReady'),
+    });
+  reject(alpha);
+  await vi.advanceTimersByTimeAsync(1000);
+  socket.answer(socket.watches(alpha)[1], 'ACK');
+  reject(alpha);
+  expect(receive).toHaveBeenCalledOnce();
+  reject(beta);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(socket.watches(alpha)).toHaveLength(2);
+  expect(socket.watches(beta)).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(socket.watches(alpha)).toHaveLength(3);
+  socket.answer(socket.watches(alpha)[2], 'RESULT', { sequence: '1', result: await result(alpha) });
+  reject(alpha);
+  expect(receive).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(socket.watches(alpha)).toHaveLength(4);
+});
+
+it('keeps a rejected manual request fresh until a replacement page arrives', async () => {
+  const socket = connect(alpha);
+  manager.fence(domain, alpha, 'trace')();
+  const failed = socket.watches(alpha)[1];
+  socket.answer(failed, 'ERROR', { errorDetails: makeErrorStatus('ClusterNotReady') });
+  await vi.advanceTimersByTimeAsync(1000);
+  const retry = socket.watches(alpha)[2];
+  expect(retry).toMatchObject({ fresh: true, correlationId: 'trace' });
+  socket.answer(retry, 'RESULT', { sequence: '1', result: await result(alpha) });
+  socket.answer(retry, 'COMPLETE');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(socket.watches(alpha)[3].fresh).toBeUndefined();
+});
+
+it('retains manual intent across a failed oversized GET and clears it on success', async () => {
+  const finite = vi.fn().mockResolvedValueOnce('failed').mockResolvedValue('settled');
+  manager.onResult(receive, finite);
+  const socket = connect(alpha);
+  manager.fence(domain, alpha, 'manual')();
+  const watch = socket.watches(alpha)[1];
+  for (const sequence of ['1', '2', '3']) {
+    socket.answer(watch, 'RESULT', { sequence, readSnapshot: true });
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  expect(finite.mock.calls.map(([, , request]) => request.fresh)).toEqual([true, true, false]);
 });

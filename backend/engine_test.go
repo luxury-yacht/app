@@ -386,3 +386,57 @@ func TestHeadlessQueriesRejectLossyScopeBeforeLookingUpACluster(t *testing.T) {
 	_, err = engine.WatchQuery(ctx, "catalog", scope)
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+// A credential helper can outlive cancellation. The other cluster's live
+// subscriptions must still retire before the host reuses the profile.
+func TestHeadlessCloseRetiresHealthyWatchDespiteStalledSelection(t *testing.T) {
+	path, _ := engineKubeconfig(t)
+	engine, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: t.TempDir(), KubeconfigPaths: []string{path}})
+	require.NoError(t, err)
+	t.Cleanup(engine.Close)
+	id, err := engine.SelectCluster(path, "test-context")
+	require.NoError(t, err)
+	scope := refresh.Scope{ClusterID: id, Selector: refresh.ClusterSelector()}
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		_, err := engine.ReadSnapshot(t.Context(), "namespaces", scope)
+		require.NoError(c, err)
+	}, 8*time.Second, 20*time.Millisecond)
+	sub, err := engine.WatchQuery(t.Context(), "namespaces", scope)
+	require.NoError(t, err)
+	defer sub.Cancel()
+	release := make(chan struct{})
+	defer close(release)
+	engine.core.Workspace.runSelectionWorkInBackground("blocked login", func() error {
+		<-release
+		return nil
+	})
+	closed := closeEngineDuringSelection(t, engine)
+	select {
+	case <-closed:
+		select {
+		case reason := <-sub.Drops:
+			require.Equal(t, streammux.DropReasonClosed, reason)
+		case <-time.After(time.Second):
+			t.Fatal("healthy subscription survived shutdown")
+		}
+	case <-time.After(beforeCloseSelectionFlushTimeout + time.Second):
+		t.Fatal("shutdown is still waiting on a cancelled connection")
+	}
+}
+
+func TestClosedHeadlessEngineCannotOverwriteReopenedSelection(t *testing.T) {
+	profile := t.TempDir()
+	previous, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: profile})
+	require.NoError(t, err)
+	previous.Close()
+	current, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: profile})
+	require.NoError(t, err)
+	defer current.Close()
+	require.NoError(t, current.core.Preferences.SaveSelectedKubeconfigs([]string{"new:current"}))
+	require.ErrorIs(t, previous.core.Preferences.SaveSelectedKubeconfigs([]string{"stale:closed"}), context.Canceled)
+	current.Close()
+	reopened, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: profile})
+	require.NoError(t, err)
+	defer reopened.Close()
+	require.Equal(t, []string{"new:current"}, reopened.core.Preferences.SelectedKubeconfigs())
+}

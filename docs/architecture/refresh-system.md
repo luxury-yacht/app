@@ -169,7 +169,11 @@ window-local owner of demand, permission epochs, finite requests and stream stat
   without notifying the renderer. A heartbeat or any other frame keeps the
   connection live while a page is quiet or its first feed is syncing.
 - `CANCEL` ends a watch. A manual refresh replaces it with a new
-  `WATCH` carrying `fresh: true` and its own query ID. On a generation
+  `WATCH` carrying `fresh: true` and its own query ID. A transient failure
+  keeps the cache bypass through retries, including finite delivery. Only a
+  successful page records manual completion. Repeated admission failures
+  back off per watch from one to thirty seconds. A successful page resets
+  the delay. On a generation
   change, the server detaches affected watches before cancelling their
   producers and sending `COMPLETE`. Buffered pages cannot follow retirement.
   A new connection opens fresh watches only for current demand. A late

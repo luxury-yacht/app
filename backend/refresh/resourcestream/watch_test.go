@@ -330,3 +330,30 @@ func TestQueryDenialStaysSettledUntilAnExplicitRead(t *testing.T) {
 		require.Equal(t, 3, (<-sub.Updates).Result.Payload)
 	})
 }
+
+func TestFreshWatchBypassesCacheUntilTheFirstSuccessfulBuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "c"}, nil)
+		defer m.Stop()
+		var bypass []bool
+		builder := watchBuilder(func(ctx context.Context, d, s string) (*refresh.Snapshot, error) {
+			bypass = append(bypass, refresh.HasCacheBypass(ctx))
+			if len(bypass) == 1 {
+				return nil, context.DeadlineExceeded
+			}
+			return &refresh.Snapshot{Domain: d, Scope: s, Payload: len(bypass)}, nil
+		})
+		sub, err := m.WatchQuery(refresh.WithCacheBypass(t.Context()), builder, "nodes", "c|")
+		require.NoError(t, err)
+		defer sub.Cancel()
+		synctest.Wait()
+		require.NotNil(t, (<-sub.Updates).ErrorDetails)
+		for range 2 {
+			m.Ring(doorbell.Change{Domain: "nodes", Target: doorbell.Subscribed(), Source: doorbell.SourceObject})
+			synctest.Wait()
+			time.Sleep(queryBatchWindow)
+			synctest.Wait()
+		}
+		require.Equal(t, []bool{true, true, false}, bypass)
+	})
+}

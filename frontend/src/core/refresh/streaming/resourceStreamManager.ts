@@ -6,6 +6,7 @@ import { parseRefreshScope } from '../scopeSelector';
 import type { ResourceStreamServerMessage } from '../types';
 import { ResourceStreamConnection } from './resourceStreamConnection';
 import { DOORBELL_STREAM_DOMAINS, type DoorbellDomain } from './resourceStreamDomains';
+import { streamReconnectDelay } from './streamTiming';
 
 export type ResourceStreamTelemetrySummary = {
   resyncCount: number;
@@ -14,7 +15,9 @@ export type ResourceStreamTelemetrySummary = {
 };
 
 export type QueryDelivery =
-  { snapshot: Snapshot<unknown> } | { error: unknown; correlationId?: string } | { pending: true };
+  | { snapshot: Snapshot<unknown>; manual?: true }
+  | { error: unknown; correlationId?: string }
+  | { pending: true };
 
 type Receiver = (domain: DoorbellDomain, scope: string, answer: QueryDelivery) => void;
 type FiniteReader = (
@@ -65,6 +68,8 @@ type Watch = {
   readonly inputs?: Set<InputListener>;
   readonly waiters: Set<(answered: boolean) => void>;
   state: QueryState;
+  attempts: number;
+  rejection?: string;
   fresh: boolean;
   correlationId?: string;
   timer?: number;
@@ -212,6 +217,7 @@ export class ResourceStreamManager {
       // A changes-only observer created during backoff also missed changes
       // before its first ACK, even if the next connection succeeds.
       state: initial ?? { phase: 'queued', reason: this.connectionFailure },
+      attempts: 0,
       fresh: false,
       correlationId,
     };
@@ -294,7 +300,10 @@ export class ResourceStreamManager {
         this.reportDisconnection(watch, reason);
         return;
       }
-      watch.timer = window.setTimeout(() => this.subscribe(watch), RETRY_MS);
+      watch.timer = window.setTimeout(
+        () => this.subscribe(watch),
+        streamReconnectDelay(watch.attempts++)
+      );
       this.report(watch, 'unhealthy', reason);
     }
   }
@@ -392,9 +401,9 @@ export class ResourceStreamManager {
     });
     if (watch.state === query && !signal.aborted) {
       query.answered = true;
-      watch.correlationId = undefined;
-      watch.fresh = false;
-      watch.lastDeliveryAt = Date.now();
+      if (result !== 'failed') {
+        this.acceptPage(watch);
+      }
       if (result === 'denied') {
         this.rejectWatch(watch);
       }
@@ -453,6 +462,7 @@ export class ResourceStreamManager {
       return;
     }
     query.answered = true;
+    watch.attempts = 0;
     this.settle(watch);
     if (query.missedChanges) {
       query.missedChanges = false;
@@ -484,6 +494,7 @@ export class ResourceStreamManager {
     }
     switch (message.type) {
       case 'PENDING':
+        watch.rejection = undefined;
         this.receiver?.(watch.domain, watch.scope, { pending: true });
         return;
       case 'RESULT':
@@ -506,10 +517,15 @@ export class ResourceStreamManager {
     } else {
       this.retry(watch, 'subscription rejected');
     }
-    this.deliver(watch, {
-      error: statusError(message.errorDetails, message.error),
-      correlationId: message.correlationId,
-    });
+    const error = statusError(message.errorDetails, message.error);
+    const rejection = JSON.stringify([reason, message.errorDetails?.code, error.message]);
+    // Settle new readers even if this lease already reported the failure.
+    if (watch.rejection === rejection) {
+      this.settle(watch);
+      return;
+    }
+    watch.rejection = rejection;
+    this.deliver(watch, { error, correlationId: message.correlationId ?? watch.correlationId });
   }
 
   private result(watch: Watch, query: LiveQuery, message: ResourceStreamServerMessage) {
@@ -530,7 +546,6 @@ export class ResourceStreamManager {
     query.reading?.abort();
     query.reading = undefined;
     query.answered = true;
-    watch.lastDeliveryAt = Date.now();
     // A refused build still has a live subscription. Cancel it before
     // publishing the denial so a socket reconnect cannot reissue the read.
     if (errorDetails?.reason === 'Forbidden') {
@@ -538,6 +553,7 @@ export class ResourceStreamManager {
       return;
     }
     if (errorDetails) {
+      watch.rejection = undefined;
       this.deliver(watch, { error: statusError(errorDetails, message.error), correlationId });
       return;
     }
@@ -549,13 +565,21 @@ export class ResourceStreamManager {
       this.deliver(watch, { error, correlationId });
       return;
     }
+    const manual = watch.fresh;
+    this.acceptPage(watch);
     this.report(watch, 'healthy', 'delivering');
-    this.deliver(watch, { snapshot });
+    this.deliver(watch, manual ? { snapshot, manual: true } : { snapshot });
+  }
+
+  private acceptPage(watch: Watch) {
+    watch.lastDeliveryAt = Date.now();
+    watch.attempts = 0;
+    watch.rejection = undefined;
+    watch.correlationId = undefined;
+    watch.fresh = false;
   }
 
   private deliver(watch: Watch, answer: QueryDelivery) {
-    watch.correlationId = undefined;
-    watch.fresh = false;
     if (!watch.inputs && this.watches.get(watch.address) === watch) {
       this.receiver?.(watch.domain, watch.scope, answer);
       this.settle(watch);
@@ -600,6 +624,8 @@ export class ResourceStreamManager {
     // Reserve the identity even when a job beats the initial subscription.
     const watch = this.open(domain, scope, { initial: fence });
     this.retire(watch, fence);
+    watch.attempts = 0;
+    watch.rejection = undefined;
     return (outcome: 'renew' | 'denied' = 'renew') => {
       if (this.watches.get(watch.address) !== watch || watch.state !== fence) {
         return false;

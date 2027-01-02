@@ -10,6 +10,7 @@ eventBus.on('cluster:lifecycle', ({ clusterId, state }) => {
 export const clusterReadiness = {
   isServiceable: (clusterId: string | null | undefined) =>
     clusterWorkspaceStore.isServiceable(clusterId),
+  requestsHeld: (clusterId: string) => clusterWorkspaceStore.requestsHeld(clusterId),
   beginForegroundActivation: (clusterId: string) =>
     clusterWorkspaceStore.beginForegroundActivation(clusterId),
   endForegroundActivation: (clusterId: string) =>

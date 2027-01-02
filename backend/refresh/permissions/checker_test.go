@@ -620,3 +620,77 @@ func TestFailedEvaluationIsRetriedInsteadOfCachingADenial(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, decision.Allowed)
 }
+
+func TestOptionalBudgetDoesNotCancelSharedPartitionReview(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		calls := 0
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(ctx context.Context, _, _, _, _ string) (bool, error) {
+			calls++
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-release:
+				return true, nil
+			}
+		})
+		optional, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		first := make(chan error, 1)
+		go func() {
+			_, err := checker.CanInNamespace(optional, "", "pods", "list", "dev")
+			first <- err
+		}()
+		synctest.Wait()
+		live := make(chan Decision, 1)
+		go func() {
+			decision, _ := checker.ConfirmInNamespace(t.Context(), "", "pods", "list", "dev")
+			live <- decision
+		}()
+		synctest.Wait()
+		require.ErrorIs(t, <-first, context.DeadlineExceeded)
+		synctest.Wait()
+		close(release)
+		require.True(t, (<-live).Allowed)
+		cached, err := checker.ConfirmInNamespace(t.Context(), "", "pods", "list", "dev")
+		require.NoError(t, err)
+		require.True(t, cached.Allowed)
+		require.Equal(t, DecisionSourceCache, cached.Source)
+		require.Equal(t, 1, calls)
+	})
+}
+
+func TestAbandonedPermissionReviewCannotAnswerANewReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		release := make(chan struct{})
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(ctx context.Context, _, _, _, _ string) (bool, error) {
+			calls++
+			if calls == 1 {
+				<-ctx.Done()
+				<-release
+				return true, nil
+			}
+			return false, nil
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		go checker.ConfirmInNamespace(ctx, "", "pods", "list", "one")
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		next := make(chan Decision, 1)
+		go func() {
+			d, _ := checker.ConfirmInNamespace(t.Context(), "", "pods", "list", "one")
+			next <- d
+		}()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		require.False(t, (<-next).Allowed)
+		cached, err := checker.ConfirmInNamespace(t.Context(), "", "pods", "list", "one")
+		require.NoError(t, err)
+		require.Equal(t, DecisionSourceCache, cached.Source)
+		require.False(t, cached.Allowed)
+		require.Equal(t, 2, calls)
+	})
+}

@@ -167,7 +167,7 @@ class RefreshOrchestrator {
           domain,
           delivery.snapshot as Snapshot<DomainPayloadMap[typeof domain]>,
           undefined,
-          false,
+          Boolean(delivery.manual),
           scope
         );
       },
@@ -237,7 +237,11 @@ class RefreshOrchestrator {
     }
     runtime.deferWatchReads();
     this.stopRuntimeStreaming(runtime, false);
-    runtime.cancelQueries();
+    if (runtime.isAuthAvailable()) {
+      runtime.suspendQueries();
+    } else {
+      runtime.cancelQueries();
+    }
     runtime.forEachInFlight((details, key) => {
       if (
         details.intent !== 'user' &&
@@ -258,6 +262,7 @@ class RefreshOrchestrator {
     if (!runtime?.isAuthAvailable() || !clusterReadiness.isServiceable(clusterId)) {
       return;
     }
+    runtime.resumeQueries();
     for (const request of runtime.takeDeferredReadinessRequests()) {
       this.replayDeferredRequest(clusterId, request);
     }
@@ -1016,8 +1021,11 @@ class RefreshOrchestrator {
       throw new Error(`Invalid snapshot query for ${domain}`);
     }
     const runtime = this.getRuntimeForScope(address);
-    return runtime.readQuery(domain, address, (signal) =>
-      this.fetchQueryPage(domain, address, signal, correlationId)
+    return runtime.readQuery(
+      domain,
+      address,
+      () => runtime.isAuthAvailable() && clusterReadiness.requestsHeld(runtime.clusterId),
+      (signal) => this.fetchQueryPage(domain, address, signal, correlationId)
     );
   }
 
@@ -1030,6 +1038,7 @@ class RefreshOrchestrator {
     const base = { scope: address, droppedAutoRefreshes: 0 };
     markPendingRequest(1);
     try {
+      signal.throwIfAborted();
       if (!this.isScopeClusterServiceable(address)) {
         throw new Error('Cluster is not ready');
       }
@@ -1180,13 +1189,7 @@ class RefreshOrchestrator {
         // A pause can retire the watch during the job or its delivery.
         // The job already ran. Only its fresh page is still owed.
         await this.performFetch(domain, scope, { ...request, finiteDelivery: true });
-        return;
       }
-      setScopedDomainState(domain, scope, (state) => ({
-        ...state,
-        isManual: true,
-        lastManualRefresh: Date.now(),
-      }));
     } finally {
       cleanup?.();
       runtime.retireManualWatch(domain, scope, owner);

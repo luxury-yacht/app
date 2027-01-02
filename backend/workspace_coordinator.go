@@ -126,9 +126,9 @@ type WorkspaceCoordinator struct {
 	panelWorkspaceOnce  sync.Once
 	panelWorkspace      *panelwindow.WorkspaceDirectory
 
-	selectionMutationDrainMu   sync.Mutex
-	selectionMutationDrainCond *sync.Cond
-	selectionMutationPending   int
+	selectionMutationDrainMu sync.Mutex
+	selectionMutationIdle    chan struct{}
+	selectionMutationPending int
 
 	kubeconfigChangeMu  sync.Mutex
 	selectionGeneration atomic.Uint64

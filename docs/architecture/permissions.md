@@ -68,6 +68,9 @@ handling of a denial:
   independent grants concurrently and stop on the first confirmed change.
   The cluster's checker enforces the warmup limit on actual API requests
   after deduplication, including each namespace checked for a single grant.
+  Callers share one review for each grant. Each caller can stop waiting
+  independently. When the last caller leaves, queued or active work is
+  cancelled and its eventual result cannot update the cache.
 - Every reflector needs a current permission before it restores cached rows.
 - The revalidator never stops a subsystem that is still routed. `RefreshCoordinator`
   replaces it, and a failed replacement leaves the old generation serving. After an

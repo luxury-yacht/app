@@ -694,7 +694,11 @@ export class ClusterWorkspaceStore {
     if (!lifecycle) {
       return false;
     }
-    return serviceableStates.has(lifecycle) && !this.foregroundActivations.has(clusterId);
+    return serviceableStates.has(lifecycle) && !this.requestsHeld(clusterId);
+  }
+
+  requestsHeld(clusterId: string): boolean {
+    return this.foregroundActivations.has(clusterId);
   }
 
   beginForegroundActivation(clusterId: string): void {

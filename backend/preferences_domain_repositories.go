@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -153,12 +154,23 @@ func (p *PreferencesService) SetSelectedKubeconfigsSnapshot(selections []string)
 	p.settingsMu.Unlock()
 }
 
+// Serialize handoff with the file writer. A selection that outlives
+// shutdown must not save into a profile now owned by a new engine.
+func (p *PreferencesService) closeEngineProfile() {
+	p.settingsMu.Lock()
+	p.profile.closed = true
+	p.settingsMu.Unlock()
+}
+
 func (p *PreferencesService) SaveSelectedKubeconfigs(selections []string) error {
 	if _, err := p.EnsureLoadedForStartup(); err != nil {
 		return err
 	}
 	p.settingsMu.Lock()
 	defer p.settingsMu.Unlock()
+	if p.profile != nil && p.profile.closed {
+		return context.Canceled
+	}
 	p.appSettings.SelectedKubeconfigs = append([]string(nil), selections...)
 	return p.saveAppSettings()
 }

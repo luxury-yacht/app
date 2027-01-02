@@ -14,7 +14,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"golang.org/x/sync/semaphore"
-	"golang.org/x/sync/singleflight"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
@@ -69,7 +68,7 @@ type Checker struct {
 
 	mu          sync.RWMutex
 	cache       map[string]cacheEntry
-	sfGroup     singleflight.Group // deduplicates concurrent SSAR calls for the same key
+	reviews     map[string]*pendingReview
 	reviewSlots *semaphore.Weighted
 
 	// scope + scopeApplies configure the cluster's namespace scope
@@ -88,11 +87,6 @@ func NewChecker(client kubernetes.Interface, clusterID string, ttl time.Duration
 		if client == nil {
 			return false, fmt.Errorf("kubernetes client not initialized")
 		}
-		// Bound every review, even inside a longer caller budget; an earlier
-		// caller deadline or cancellation still wins.
-		ctx, cancel := context.WithTimeout(ensureContext(ctx), config.PermissionCheckTimeout)
-		defer cancel()
-
 		var resp *authorizationv1.SelfSubjectAccessReview
 		err := k8sretry.Do(ctx, permissionReviewRetryPolicy(), func(callCtx context.Context) error {
 			req := &authorizationv1.SelfSubjectAccessReview{
@@ -150,6 +144,7 @@ func NewCheckerWithReview(clusterID string, ttl time.Duration, review AccessRevi
 		reviewSlots: semaphore.NewWeighted(ReviewConcurrency),
 		now:         time.Now,
 		cache:       make(map[string]cacheEntry),
+		reviews:     make(map[string]*pendingReview),
 	}
 }
 
@@ -357,37 +352,86 @@ func (c *Checker) triggerBackgroundRefresh(ctx context.Context, key, group, reso
 	}()
 }
 
-// Foreground and background callers share one review and one cache publication.
+type pendingReview struct {
+	done     chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	decision Decision
+	err      error
+}
+
+// The caller's deadline bounds its own wait, including time in the queue.
+// The shared review stays alive until its last reader leaves.
 func (c *Checker) reviewOnce(ctx context.Context, key, group, resource, verb, namespace string) (Decision, error) {
 	ctx = ensureContext(ctx)
 	if err := ctx.Err(); err != nil {
 		return Decision{}, err
 	}
-	// The first caller's context owns the shared review. A caller that
-	// joins it can stop waiting independently, including during restore.
-	done := c.sfGroup.DoChan(key, func() (interface{}, error) {
-		// A peer can finish between the initial cache miss and joining the flight.
-		if entry, ok := c.getEntry(key); ok && !c.now().After(entry.expiresAt) {
-			return entry.decision(DecisionSourceCache), nil
-		}
-		// A single grant can fan out to many namespaces. Limit real reviews
-		// here, after cache hits and callers sharing a flight are accounted for.
-		if err := c.reviewSlots.Acquire(ctx, 1); err != nil {
-			return Decision{}, err
-		}
-		defer c.reviewSlots.Release(1)
-		allowed, err := c.review(ctx, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
-		if err != nil {
-			return Decision{}, err
-		}
-		return c.storeEntry(key, allowed, c.now()).decision(DecisionSourceFresh), nil
-	})
+	c.mu.Lock()
+	if entry, ok := c.cache[key]; ok && !c.now().After(entry.expiresAt) {
+		c.mu.Unlock()
+		return entry.decision(DecisionSourceCache), nil
+	}
+	pending := c.reviews[key]
+	if pending == nil {
+		work, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		pending = &pendingReview{done: make(chan struct{}), cancel: cancel}
+		c.reviews[key] = pending
+		go c.runReview(work, key, pending, group, resource, verb, namespace)
+	}
+	pending.waiters++
+	c.mu.Unlock()
+
 	select {
 	case <-ctx.Done():
+		c.leaveReview(key, pending)
 		return Decision{}, ctx.Err()
-	case result := <-done:
-		return result.Val.(Decision), result.Err
+	case <-pending.done:
+		return pending.decision, pending.err
 	}
+}
+
+func (c *Checker) leaveReview(key string, pending *pendingReview) {
+	c.mu.Lock()
+	pending.waiters--
+	abandoned := pending.waiters == 0 && c.reviews[key] == pending
+	if abandoned {
+		delete(c.reviews, key)
+	}
+	c.mu.Unlock()
+	if abandoned {
+		pending.cancel()
+	}
+}
+
+func (c *Checker) runReview(ctx context.Context, key string, pending *pendingReview, group, resource, verb, namespace string) {
+	defer pending.cancel()
+	allowed, err := c.reviewWithSlot(ctx, group, resource, verb, namespace)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// A retired request can finish after this key has a new owner.
+	if c.reviews[key] != pending {
+		return
+	}
+	delete(c.reviews, key)
+	pending.err = err
+	if err == nil {
+		now := c.now()
+		entry := cacheEntry{allowed: allowed, cachedAt: now, expiresAt: now.Add(c.ttl)}
+		c.cache[key] = entry
+		pending.decision = entry.decision(DecisionSourceFresh)
+	}
+	close(pending.done)
+}
+
+func (c *Checker) reviewWithSlot(ctx context.Context, group, resource, verb, namespace string) (bool, error) {
+	if err := c.reviewSlots.Acquire(ctx, 1); err != nil {
+		return false, err
+	}
+	defer c.reviewSlots.Release(1)
+	call, cancel := context.WithTimeout(ctx, config.PermissionCheckTimeout)
+	defer cancel()
+	return c.review(call, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
 }
 
 func (c *Checker) cacheKey(group, resource, verb, namespace string) (string, error) {
@@ -414,18 +458,6 @@ func (c *Checker) getEntry(key string) (cacheEntry, bool) {
 	entry, ok := c.cache[key]
 	c.mu.RUnlock()
 	return entry, ok
-}
-
-func (c *Checker) storeEntry(key string, allowed bool, now time.Time) cacheEntry {
-	entry := cacheEntry{
-		allowed:   allowed,
-		cachedAt:  now,
-		expiresAt: now.Add(c.ttl),
-	}
-	c.mu.Lock()
-	c.cache[key] = entry
-	c.mu.Unlock()
-	return entry
 }
 
 func ensureContext(ctx context.Context) context.Context {

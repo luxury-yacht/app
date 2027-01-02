@@ -900,6 +900,28 @@ describe('manual refresh', () => {
     }
   );
 
+  it('records manual completion only when the failed page actually recovers', async () => {
+    const clusterId = 'failed-manual';
+    const lease = { domain: 'cluster-events', scope: eventsScope(clusterId) } as const;
+    markClusterReady(clusterId);
+    acquireRefreshDomainLease(lease);
+    await settle();
+    const previous = getScopedDomainState(lease.domain, lease.scope).lastManualRefresh;
+    app.snapshots.respond(() => statusResponse(makeErrorStatus('InternalError')));
+    await requestContextRefresh({ reason: 'user', clusterId });
+    const failed = getScopedDomainState(lease.domain, lease.scope);
+    expect(failed.status).toBe('error');
+    expect(app.errors.take((record) => record.kinds.includes('toast'))).toHaveLength(1);
+    expect(failed.lastManualRefresh).toBe(previous);
+    answerReads();
+    app.streams.poll(lease.domain, lease.scope);
+    await settle();
+    const recovered = getScopedDomainState(lease.domain, lease.scope);
+    expect(recovered.status).toBe('ready');
+    expect(recovered.lastManualRefresh).toBeGreaterThan(0);
+    releaseRefreshDomainLease(lease);
+  });
+
   it('signals a completed manual page read even when the server confirms the cached version', async () => {
     setAutoRefresh(false);
     const clusterId = 'cached-page';

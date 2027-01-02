@@ -169,7 +169,10 @@ Payload and presentation: [resource-metrics.md](resource-metrics.md).
   window succeeding or cancelling. The last reader releases it.
 - Activation stops the cluster's streams and reads before the backend replaces
   producers. Afterwards leased reads replay with their original intent; only
-  `background` reads are dropped. The backend then returns its current state even without a transition,
+  `background` reads are dropped. An export keeps its place in the page walk.
+  The interrupted page and requests made during activation wait for readiness.
+  Cluster removal, auth failure or changed access cancels those requests.
+  The backend then returns its current state even without a transition,
   so a missed event cannot leave the tab stuck.
 - A typed permission denial is settled until a manual refresh, a namespace-scope or
   permission change, or an auth recovery for that cluster. Browse and typed

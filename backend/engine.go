@@ -57,6 +57,7 @@ type HeadlessEngine struct {
 type engineProfile struct {
 	appstate.Manifest
 	searchPaths []string
+	closed      bool // protected by PreferencesService.settingsMu
 }
 
 func (o EngineOptions) profile() (*engineProfile, error) {
@@ -103,9 +104,8 @@ func OpenEngine(ctx context.Context, options EngineOptions) (*HeadlessEngine, er
 	closeEngine := sync.OnceFunc(func() {
 		signals.markRuntimeStopped()
 		cancel()
-		// Cancellation fences queued selections. A command that already
-		// published membership still owns its profile until persistence ends.
-		engine.Workspace.waitForSelectionMutationIdle(0)
+		flushSelectionBeforeClose(engine.Workspace, logger)
+		preferences.closeEngineProfile()
 		stopEngine(engine.ClusterRuntime, engine.Operations, engine.Refresh)
 	})
 	startEngine(run, signals, engine.ClusterRuntime, engine.Workspace.consumeClusterRuntimeIntent)

@@ -1,6 +1,25 @@
 package backend
 
-import "context"
+import (
+	"context"
+	"time"
+
+	"github.com/luxury-yacht/app/backend/internal/logsources"
+)
+
+const beforeCloseSelectionFlushTimeout = 2 * time.Second
+
+type selectionDrainer interface {
+	waitForSelectionMutationIdle(time.Duration) bool
+}
+
+// Login helpers can outlive cancellation. Give pending profile writes a
+// chance to finish, without keeping unrelated sessions alive indefinitely.
+func flushSelectionBeforeClose(workspace selectionDrainer, logger *Logger) {
+	if !workspace.waitForSelectionMutationIdle(beforeCloseSelectionFlushTimeout) {
+		logger.Warn("Timed out waiting for cluster selection persistence before close", logsources.App)
+	}
+}
 
 func startEngine(ctx context.Context, signals *applicationRuntimeSignals, runtime lifecycleClusterRuntime, consume func(ClusterRuntimeIntent)) {
 	signals.setApplicationContext(ctx)

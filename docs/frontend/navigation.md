@@ -9,6 +9,9 @@ in `frontend/src/modules/global`.
 
 ## Window navigation
 
+- Cluster routes own their error boundaries, including those inside lazy
+  views. Returning home after a crash resets only the affected cluster.
+  Global stays mounted when the selected cluster behind it changes.
 - `core/panel-windows/workspaceCheckpoint.ts` installs one writer per native
   page before React mounts. It restores the [native revision](../architecture/application-lifecycle.md#windows),
   then serializes route, tab order, table layout and docked arrangement changes.

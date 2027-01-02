@@ -91,23 +91,29 @@ func (q *queryWatch) read(ctx context.Context) <-chan pageAnswer {
 	return ch
 }
 
+func (q *queryWatch) nextPage(ctx context.Context) (pageAnswer, bool) {
+	select {
+	case <-ctx.Done():
+		return pageAnswer{}, false
+	case <-q.changes.Drops:
+		return pageAnswer{}, false
+	case result := <-q.read(ctx):
+		return result, ctx.Err() == nil
+	}
+}
+
 func (q *queryWatch) run(ctx context.Context, sub *Subscription) {
-	answer := q.read(ctx)
-	ctx = refresh.WithCachePolicy(ctx, false)
 	for {
-		select {
-		case <-ctx.Done():
+		result, ok := q.nextPage(ctx)
+		if !ok {
 			return
-		case <-q.changes.Drops:
+		}
+		// A failed build has not supplied the requested fresh page.
+		if result.err == nil && refresh.HasCacheBypass(ctx) {
+			ctx = refresh.WithCachePolicy(ctx, false)
+		}
+		if !q.waitForRead(ctx, q.publish(result)) {
 			return
-		case result := <-answer:
-			if ctx.Err() != nil {
-				return
-			}
-			retry := q.publish(result)
-			if !q.waitForRead(ctx, retry) {
-				return
-			}
 		}
 		// Drain before starting the read. Changes during it remain queued
 		// and trigger a trailing read even when the source then goes quiet.
@@ -116,7 +122,6 @@ func (q *queryWatch) run(ctx context.Context, sub *Subscription) {
 			q.signalChanges(ctx)
 			return
 		}
-		answer = q.read(ctx)
 	}
 }
 

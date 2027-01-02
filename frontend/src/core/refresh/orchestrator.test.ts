@@ -1107,6 +1107,58 @@ describe('manual refresh of a streamed scope', () => {
     refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
   });
 
+  it('replays interrupted and newly requested export pages once after activation', async () => {
+    const clusterId = 'export-activation';
+    const scope = testScope(clusterId, '?limit=1000');
+    const next = testScope(clusterId, '?limit=1000&after=next');
+    markClusterReady(clusterId);
+    const args = { domain: 'cluster-config', scope, reason: 'user' } as const;
+    app.snapshots.respond(({ signal }) => heldRead(signal).response);
+    const first = requestRefreshDomainState(args);
+    await settle();
+    expect(readsOf(args.domain, scope)).toBe(1);
+    clusterReadiness.beginForegroundActivation(clusterId);
+    const second = requestRefreshDomainState({ ...args, scope: next });
+    await settle();
+    expect(readsOf(args.domain, next)).toBe(0);
+    app.snapshots.respond(({ domain, scope: address }) =>
+      snapshotResponse({ domain, scope: address, version: 2, payload: { clusterId } })
+    );
+    clusterReadiness.endForegroundActivation(clusterId);
+    expect((await first).data?.status).toBe('ready');
+    expect((await second).data?.status).toBe('ready');
+    expect(readsOf(args.domain, scope)).toBe(2);
+    expect(readsOf(args.domain, next)).toBe(1);
+  });
+
+  it.each(['permission', 'auth', 'removal'])(
+    'retires a held export on %s before activation ends',
+    async (cause) => {
+      const clusterId = 'export-retirement';
+      const scope = testScope(clusterId, '?limit=1000');
+      markClusterReady(clusterId);
+      const args = { domain: 'cluster-config', scope, reason: 'user' } as const;
+      app.snapshots.respond(({ signal }) => heldRead(signal).response);
+      const page = requestRefreshDomainState(args);
+      await settle();
+      clusterReadiness.beginForegroundActivation(clusterId);
+      await settle();
+      if (cause === 'permission') {
+        eventBus.emit('cluster:permissions-changed', { clusterId });
+      }
+      if (cause === 'auth') {
+        eventBus.emit('cluster:auth:failed', { clusterId });
+      }
+      if (cause === 'removal') {
+        refreshOrchestrator.setConnectedClusters([]);
+      }
+      expect((await page).data?.status).toBe('error');
+      clusterReadiness.endForegroundActivation(clusterId);
+      await settle();
+      expect(readsOf(args.domain, scope)).toBe(1);
+    }
+  );
+
   it('invalidates an export on access change and allows a new read of the same page', async () => {
     const clusterId = 'export-access';
     const scope = testScope(clusterId, '?limit=1000');

@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
 	"github.com/luxury-yacht/app/backend/internal/errorcapture"
@@ -38,8 +37,6 @@ type expiredBetaPrompt struct {
 	OnDownload    func()
 	OnQuit        func()
 }
-
-const beforeCloseSelectionFlushTimeout = 2 * time.Second
 
 // ApplicationLifecycle owns only process/window lifecycle state and the
 // collaborators needed to order startup and shutdown. It is a focused owner,
@@ -99,7 +96,7 @@ type lifecycleWorkspace interface {
 	connectSelectedClustersAtStartup(context.Context) error
 	consumeClusterRuntimeIntent(ClusterRuntimeIntent)
 	initializeSelectedClustersAtStartup() (int, context.Context, error)
-	waitForSelectionMutationIdle(time.Duration) bool
+	selectionDrainer
 }
 
 type lifecycleUpdates interface {
@@ -347,9 +344,7 @@ func (a *ApplicationLifecycle) prepareQuitFromWindow(windowName string) bool {
 	}
 	a.preQuitOnce.Do(func() {
 		a.logger.Info("Application close requested", logsources.App)
-		if !a.workspace.waitForSelectionMutationIdle(beforeCloseSelectionFlushTimeout) {
-			a.logger.Warn("Timed out waiting for cluster selection persistence before close", logsources.App)
-		}
+		flushSelectionBeforeClose(a.workspace, a.logger)
 		if windowName != "" {
 			a.SaveWorkspaceWindowGeometry(windowName)
 		}
