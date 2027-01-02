@@ -26,8 +26,9 @@ and, for signals,
    example tails) to `backend/refresh/domain/refresh-domain-contract.json`.
    Producers build its scopes with the scope codec, never by hand.
 2. Register backend-owned DTOs/enums in
-   `backend/internal/genrefreshcontracts/registry.go`, run
-   `mise exec -- go generate ./backend`. Keep only frontend-owned reducer state in
+   `backend/internal/genrefreshcontracts/registry.go`. For a new row family, include
+   its [identity contract and wire fixture](../../../../docs/architecture/shared-resource-model.md#identity).
+   Run `mise exec -- go generate ./backend`. Keep only frontend-owned reducer state in
    `frontend/src/core/refresh/types.ts`.
 3. Declare the domain's resources in `backend/refresh/domainpermissions/spec.go`, which the
    runtime policy, registration, and streams share. A kind added to an existing table goes
@@ -43,7 +44,11 @@ and, for signals,
 
 ## Streamed tables
 
-- A kind declares `Stream` in its descriptor. Give the domain's maintained store a
+- For generic row projection, follow [ConfigMap's Stream descriptor](../../../../backend/resources/configmap/streamdescriptor.go).
+  For a kind in an existing aggregate such as [Deployment](../../../../backend/resources/deployment/descriptor.go),
+  use `ListDomain` for navigation and extend the [aggregate builder](../../../../backend/refresh/snapshot/namespace_workloads.go).
+  Check the [descriptor coverage test](../../../../backend/refresh/resourcestream/stream_registration_registry_test.go).
+- Give the domain's maintained store a
   publication (`backend/refresh/snapshot/store_doorbell.go`) with its row scopes and any
   derived domain whose serve-time join reads it. Never register a separate handler or
   sink that rings; it can ring before the store holds the change.
@@ -68,4 +73,7 @@ and, for signals,
   observes its selector before the first read and publishes complete
   replacements. Keep shared results immutable. Each consumer releases
   its lease when its address changes or it unmounts.
+- Check [query ownership](../../../../docs/architecture/refresh-system.md#ownership)
+  and [freshness evidence](../../../../docs/architecture/data-freshness.md#required-evidence-for-resource-source-changes)
+  through the production registration and the renderer.
 - Validate the changed domain's state in the Diagnostics panel.

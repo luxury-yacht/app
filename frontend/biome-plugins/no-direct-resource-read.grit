@@ -1,0 +1,21 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// Resource RPCs belong to core/data-access/readers.ts, including permission
+// checks. Check named imports renamed at the boundary as well as direct calls.
+or {
+  `$receiver.$method($...)`,
+  `$method($...)`,
+  `import { $method } from $module` where {
+    $module <: r".*/backend-api(?:/index)?(?:\.ts)?['\"]$"
+  }
+} as $call where {
+  $method <: contains $name where {
+    $name <: r"^(?:QueryPermissions|DiscoverNodeLogs|ExplainKind(?:Field|Schema)|Fetch(?:Container|Node)Logs|FindCatalogObject(?:ByUID|Match)|Get(?:ClusterCostReport|ContainerLogsScopeContainers|NodeCostEstimate|ObjectYAMLByGVK|PanelMetricSeries|PodContainers|RevisionHistory|TargetPorts)|HydrateCatalogCustomRows|IsWorkloadHPAManaged|List(?:Container|Local)Directory)$"
+  },
+  register_diagnostic(
+    span = $call,
+    message = "Route resource and permission reads through dataAccess (core/data-access/readers.ts).",
+    severity = "error"
+  )
+}

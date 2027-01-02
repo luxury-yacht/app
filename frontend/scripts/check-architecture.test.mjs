@@ -1,0 +1,67 @@
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  checkInventory,
+  protectionPaths,
+  verifyGoResults,
+  verifyViewResults,
+} from './check-architecture.mjs';
+
+const go = ['backend', 'TestOldGeneration'];
+const view = ['src/page.test.ts', 'drops stale results'];
+
+describe('architectural protections', () => {
+  it('flags changes to rules and registered proofs for review even when their IDs survive', () => {
+    const files = [
+      'frontend/biome.jsonc',
+      'frontend/biome-plugins/guard.grit',
+      'frontend/src/page.test.ts',
+      'backend/auth_test.go',
+      'backend/unrelated_test.go',
+      'frontend/src/page.ts',
+    ];
+    const source = (file) =>
+      file === 'backend/auth_test.go' ? 'func TestOldGeneration(t *testing.T) {}' : '';
+    expect(protectionPaths(files, { isolation: go, replacement: view }, source)).toEqual(
+      files.slice(0, 4)
+    );
+  });
+
+  it('cannot remove a guarantee with its test or point both guarantees at the same proof', () => {
+    const base = { isolation: go, replacement: view };
+    expect(() => checkInventory({ isolation: go }, base)).toThrow(/replacement/);
+    expect(() => checkInventory({ isolation: go, replacement: go }, base)).toThrow(/same test/);
+    expect(() =>
+      checkInventory({ ...base, replacement: ['src/new.test.ts', 'new proof'] }, base)
+    ).not.toThrow();
+  });
+
+  it('rejects an empty inventory even on the first run', () => {
+    expect(() => checkInventory({}, {})).toThrow(/empty/);
+  });
+
+  it('requires the named Go test in the right package and refuses skipped cases', () => {
+    const event = { Package: 'github.com/luxury-yacht/app/backend', Action: 'pass', Test: go[1] };
+    const required = { isolation: go };
+    expect(() => verifyGoResults(required, [event])).not.toThrow();
+    for (const events of [
+      [],
+      [{ ...event, Package: `${event.Package}/mock` }],
+      [{ ...event, Action: 'skip' }],
+      [event, { ...event, Test: `${go[1]}/reopened`, Action: 'skip' }],
+    ]) {
+      expect(() => verifyGoResults(required, events)).toThrow(/isolation/);
+    }
+  });
+
+  it('rejects a missing or skipped Vitest case even when the file passed', () => {
+    const required = { replacement: view };
+    const suite = { name: path.resolve(view[0]), status: 'passed' };
+    const result = { title: view[1], status: 'passed' };
+    const check = (...assertionResults) =>
+      verifyViewResults(required, [{ ...suite, assertionResults }], process.cwd());
+    expect(() => check(result)).not.toThrow();
+    expect(() => check({ ...result, title: 'unrelated' })).toThrow(/replacement/);
+    expect(() => check({ ...result, status: 'pending' })).toThrow(/replacement/);
+  });
+});

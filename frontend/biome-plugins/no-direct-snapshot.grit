@@ -1,0 +1,16 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+  `fetchSnapshot($...)`,
+  `$receiver.fetchSnapshot($...)`,
+  `import { $imports } from $module` where {
+    $imports <: contains $name where { $name <: r"^fetchSnapshot$" }
+  }
+} as $call where {
+  register_diagnostic(
+    span = $call,
+    message = "Use requestRefreshDomainState from dataAccess so snapshot reads share a lease.",
+    severity = "error"
+  )
+}

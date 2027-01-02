@@ -13,7 +13,7 @@ path crosses that boundary.
 | Docking, placement, close, handoffs or panel lifetime | [dockable-panels](../../../docs/frontend/dockable-panels.md) |
 | Overview descriptors or derived detail sections | [component-structure](../../../docs/frontend/component-structure.md#object-panel-overview-rendering-descriptor-driven) |
 | Adding a kind's typed detail fetcher, Overview, or capabilities | [add-resource skill](../add-resource/SKILL.md) |
-| Object actions and their dialogs, or what a denied one shows | [permissions](../../../docs/architecture/permissions.md#object-actions) |
+| Object actions and their dialogs, or what a denied one shows | [shared action path](../../../docs/architecture/ownership.md#add-an-object-action), [permissions](../../../docs/architecture/permissions.md#object-actions) |
 | YAML editor mechanics | [yaml-editor](../../../docs/frontend/yaml-editor.md) |
 | YAML read, save, merge or field ownership | [yaml-editing](../../../docs/architecture/yaml-editing.md) |
 | Object refs, status, facts, links, finalizer removal | [shared-resource-model](../../../docs/architecture/shared-resource-model.md); panel ref types under Frontend Reference Types |

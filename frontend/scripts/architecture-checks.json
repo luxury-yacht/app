@@ -1,0 +1,83 @@
+{
+  "headless-engine": ["cmd/engine-check", "TestHeadlessEngineBuildExcludesWails"],
+  "owner-dependencies": ["backend", "TestBackendOwnersReferenceOtherOwnersOnlyThroughInterfaces"],
+  "desktop-delegation": ["backend", "TestDesktopServiceCommandsDelegateToTheirDeclaredOwners"],
+  "session-and-workspace-writes": ["backend", "TestSessionAndWorkspaceOwnership"],
+  "cluster-isolation": ["backend", "TestIsolation_AuthFailureDoesNotAffectOtherClusters"],
+  "retired-login": ["backend", "TestDelayedAuthFailureCannotTearDownReopenedCluster"],
+  "single-feed": ["backend", "TestProductionCodeHasOneFeedTechnology"],
+  "refresh-contract": ["backend", "TestRefreshTypeScriptContractGeneratedInSync"],
+  "refresh-policy": ["backend", "TestRefreshGoDomainPolicyGeneratedInSync"],
+  "resource-kinds": ["backend", "TestGeneratedKindFacetsAreCurrent"],
+  "resource-actions": ["backend", "TestGeneratedObjectActionContractIsCurrent"],
+  "resource-details": ["backend", "TestObjectDetailFetchersGeneratedInSync"],
+  "preferences": ["backend", "TestGeneratedAppPreferencesContractIsCurrent"],
+  "best-practices": ["backend", "TestGeneratedBestPracticeChecksAreCurrent"],
+  "required-checks": ["cmd/project", "TestArchitectureChecksCannotDisappearFromBothGates"],
+  "table-queries": ["backend/refresh/system", "TestRegisteredTypedTablesUseSharedQuery"],
+  "shared-work": ["backend/refresh/livequery", "TestNewViewerSharesTheRebuildAlreadyInProgress"],
+  "independent-windows": [
+    "backend/refresh/livequery",
+    "TestClosingOneWindowCannotCancelOtherWindowRead"
+  ],
+  "slow-consumers": [
+    "backend/refresh/streammux",
+    "TestSlowWriterSendsOnlyTheLatestUnsentPagePerWatch"
+  ],
+  "stale-writers": [
+    "internal/panelwindow",
+    "TestRecoveryReadsOneWorkspaceRevisionAndFencesOldRenderers"
+  ],
+  "late-results": [
+    "src/core/refresh/headlessScenario.test.ts",
+    "restores a reopened namespace from the engine and keeps its route and rows when the retired query arrives late"
+  ],
+  "pause": [
+    "src/core/refresh/orchestrator.demand.test.ts",
+    "stops live queries but still serves foreground and user reads"
+  ],
+  "hidden-windows": [
+    "src/core/refresh/orchestrator.demand.test.ts",
+    "stops passive work while hidden and opens one fresh query when shown"
+  ],
+  "access-changes": [
+    "src/modules/resource-grid/useTypedResourceQuery.test.tsx",
+    "withholds the mounted page until the changed cluster access has been checked"
+  ],
+  "feature-polling": [
+    "scripts/check-biome-boundaries.test.mjs",
+    "rejects feature bypass setInterval(() => refresh(), 5000);"
+  ],
+  "feature-workspace": [
+    "scripts/check-biome-boundaries.test.mjs",
+    "rejects feature bypass GetClusterWorkspaceStateForWindow(windowName);"
+  ],
+  "feature-permissions": [
+    "scripts/check-biome-boundaries.test.mjs",
+    "rejects feature bypass QueryPermissions([]);"
+  ],
+  "feature-resources": [
+    "scripts/check-biome-boundaries.test.mjs",
+    "rejects feature bypass GetPodContainers(target);"
+  ],
+  "feature-app-state": [
+    "scripts/check-biome-boundaries.test.mjs",
+    "rejects feature bypass runtime.GetKubeconfigs();"
+  ],
+  "feature-streams": [
+    "scripts/check-biome-boundaries.test.mjs",
+    "rejects feature bypass export const duplicate = new ResourceStreamManager();"
+  ],
+  "feature-snapshots": [
+    "scripts/check-biome-boundaries.test.mjs",
+    "rejects feature bypass fetchSnapshot('pods', { scope });"
+  ],
+  "object-identity": [
+    "src/shared/utils/objectIdentity.test.ts",
+    "requires cluster and GVK at read, action and panel boundaries"
+  ],
+  "guard-integrity": [
+    "scripts/check-architecture.test.mjs",
+    "cannot remove a guarantee with its test or point both guarantees at the same proof"
+  ]
+}

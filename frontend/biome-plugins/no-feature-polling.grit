@@ -1,0 +1,21 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// UI clocks and animation timers are valid. Reject a periodic data read
+// whether the timer is given the refresh function or wraps it in a callback.
+or {
+  `setInterval($callback, $...)`,
+  `$receiver.setInterval($callback, $...)`
+} as $timer where {
+  $callback <: contains or {
+    identifier() as $read,
+    member_expression(property=$read)
+  } where {
+    $read <: r"^(?:(?:refresh|refetch|fetch|poll)(?:[A-Z].*)?|request(?:RefreshDomain(?:State)?|Data|ContextRefresh))$"
+  },
+  register_diagnostic(
+    span = $timer,
+    message = "Use useRefreshDomainHandle or a dataAccess lease. The cluster schedules periodic reads.",
+    severity = "error"
+  )
+}

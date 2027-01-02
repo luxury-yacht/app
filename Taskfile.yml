@@ -89,6 +89,15 @@ tasks:
     cmds:
       - go test ./cmd/project -run '^(TestRepositoryMarkdownLinks|TestMarkdownLinks.*)$' -count=1
 
+  qc:architecture:
+    desc: Check source boundaries, types and required architectural regressions
+    cmds:
+      - task: qc:lint
+      - task: qc:typecheck
+      # The project owns the Go command and platform flags. The runner selects
+      # packages and tests from the same inventory it uses to verify results.
+      - "{{.DARWIN_CGO_ENV}}node frontend/scripts/check-architecture.mjs go test -json -count=1"
+
   qc:file-names:
     desc: Checks that no two names in a folder differ only by case
     cmds:
@@ -181,8 +190,7 @@ tasks:
       - task: qc:vet
       - task: test:race
       - task: qc:lint-fix
-      - task: qc:lint
-      - task: qc:typecheck
+      - task: qc:architecture
       - task: test:frontend
       - task: qc:knip
       - task: qc:trivy

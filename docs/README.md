@@ -6,7 +6,9 @@ doc answers: which invariant must not break, who owns it, where to start, and
 what to validate. It is not for implementation inventories, UI walkthroughs,
 completed plans, or test lists that `rg` can find.
 
-Use the matching question below. Within a long document, read its shared
+Start with [Architecture in five minutes](architecture/ownership.md) for the
+owner, implementation path and a regression example. Use the matching question
+below for the detailed contract. Within a long document, read its shared
 invariants and the sections selected by the task. Follow links only when the
 changed producer/consumer path needs that contract; links are not a recursive
 reading checklist.
@@ -82,6 +84,7 @@ be read in full.
 | Question | Start here |
 | --- | --- |
 | Which recurring implementation mistakes must agents prevent? | [workflows/common-mistakes.md](workflows/common-mistakes.md) |
+| Which checks enforce the architecture and how do I run them? | [workflows/architecture-checks.md](workflows/architecture-checks.md) |
 | Which tests are worth adding or retaining? | [workflows/testing.md](workflows/testing.md) |
 | What evidence does finished work need? | [workflows/completion.md](workflows/completion.md) |
 | How do local Kind clusters, restricted credentials, and optional stress workloads work? | [workflows/kind-clusters.md](workflows/kind-clusters.md) |

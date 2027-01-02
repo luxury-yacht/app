@@ -5,6 +5,9 @@ resources. The backend is Go; the frontend is React and TypeScript. Scoped
 instructions in `backend/AGENTS.md` and `frontend/AGENTS.md` apply when work
 touches those trees.
 
+Before your first code change, read the [architecture map](docs/architecture/ownership.md).
+Trace the relevant example to the owner, its callers and its regression tests.
+
 ## Non-negotiable contracts
 
 - **Prioritize consistency in design and implementation.** Follow the app's
@@ -12,6 +15,15 @@ touches those trees.
   Before introducing an exception, explain the requirement the existing pattern
   cannot meet and justify the added complexity. Extensibility or fewer lines of
   code alone do not justify a separate implementation pattern.
+- **Justify new state and work before editing.** For a new cache, store,
+  manager, abstraction, subscription, background task or lifecycle, name the
+  existing owner, the requirement it cannot meet, and what you can reuse.
+  Explain who creates, cancels and cleans up the work and how another cluster,
+  window or replacement session stays isolated. Prefer extending the owner.
+- **Protect the checks.** Never make a failure pass by skipping a test, narrowing
+  a rule or granting a new exception. When the contract itself changes, follow
+  [architecture checks](docs/workflows/architecture-checks.md) and demonstrate
+  the replacement catches the failure before retiring the old protection.
 - **Verify before you claim.** Check a claim about the code or the app before
   making it, and say plainly what you checked and what you did not. A code path
   is not runtime behavior, a producer is not its consumers, and a microbenchmark

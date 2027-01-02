@@ -22,19 +22,36 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-// Catch transitive dependencies too. Even importing a Wails adapter registers
-// desktop event handlers at init time and requires native webview libraries.
+// Check the selected graph, including indirect imports. Update staging and
+// persistence can leak into a headless engine without importing Wails at all.
 func TestHeadlessEngineBuildExcludesWails(t *testing.T) {
-	cmd := exec.Command("go", "list", "-deps", "-tags=headless", ".")
+	const app = "github.com/luxury-yacht/app/"
+	cmd := exec.Command("go", "list", "-deps", "-tags=headless", "-f", `{{.ImportPath}} {{join .Imports " "}}`, ".", app+"backend")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("headless dependency graph: %v\n%s", err, output)
 	}
-	for pkg := range strings.Lines(string(output)) {
-		if strings.HasPrefix(pkg, "github.com/wailsapp/") {
-			t.Fatalf("headless build depends on desktop package %s", pkg)
+	for line := range strings.Lines(string(output)) {
+		pkg, imports, _ := strings.Cut(line, " ")
+		for dependency := range strings.FieldsSeq(imports) {
+			if desktopDependency(dependency) {
+				t.Errorf("headless import %s -> %s: put native and updater dependencies behind !headless", pkg, dependency)
+			}
 		}
 	}
+}
+
+func desktopDependency(path string) bool {
+	const app = "github.com/luxury-yacht/app/"
+	for _, root := range []string{
+		"github.com/wailsapp", app + "internal/appwindow", app + "internal/bootstrap",
+		app + "backend/internal/appupdates", app + "internal/updatestate", app + "internal/updatetemp",
+	} {
+		if path == root || strings.HasPrefix(path, root+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func TestCheckRejectsImplicitClusterSelection(t *testing.T) {

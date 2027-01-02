@@ -1,0 +1,19 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+  `$receiver.$method($...)`,
+  `$method($...)`,
+  `import { $method } from $module` where {
+    $module <: r".*/backend-api(?:/index)?(?:\.ts)?['\"]$"
+  }
+} as $call where {
+  $method <: contains $name where {
+    $name <: r"^(?:Get(?:AppInfo|AppLogs(?:Since)?|AppSettings|ClusterFindingIgnores|CostProviders|Kubeconfigs|PanelWorkspace|ShellSessionBacklog|Themes|ZoomLevel)|List(?:NamedWorkspaces|NodeDrains|PortForwards|RuntimeOperations|ShellSessions))$"
+  },
+  register_diagnostic(
+    span = $call,
+    message = "Route app state reads through appStateAccess (core/app-state-access/readers.ts).",
+    severity = "error"
+  )
+}

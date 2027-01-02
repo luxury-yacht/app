@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const temporaryDirectories = [];
 
@@ -36,28 +36,121 @@ const lintWithPlugin = (pluginName, source) => {
   );
 };
 
-const lintWithProjectConfig = (
-  source,
-  baseDirectory = path.join(process.cwd(), 'src'),
-  fileName = 'adversarial.ts'
-) => {
-  const directory = mkdtempSync(path.join(baseDirectory, '.biome-boundary-'));
-  temporaryDirectories.push(directory);
-  const sourcePath = path.join(directory, fileName);
+// A concurrent lint or typecheck must never see the intentional violations.
+// Mirror the project paths and configs, including the root extended by Biome.
+let project;
+beforeAll(() => {
+  const root = mkdtempSync(path.join(tmpdir(), 'luxury-yacht-biome-project-'));
+  project = path.join(root, 'frontend');
+  cpSync('../biome.jsonc', path.join(root, 'biome.jsonc'));
+  for (const file of ['biome.jsonc', 'tsconfig.json', 'biome-plugins']) {
+    cpSync(file, path.join(project, file), { recursive: true });
+  }
+  symlinkSync(path.resolve('bindings'), path.join(project, 'bindings'), 'junction');
+  return () => rmSync(root, { recursive: true, force: true });
+});
+
+const lintWithProjectConfig = (source, file = 'src/feature/adversarial.ts') => {
+  const sourcePath = path.join(project, file);
+  mkdirSync(path.dirname(sourcePath), { recursive: true });
   writeFileSync(sourcePath, source);
-  return spawnSync(
-    path.join(process.cwd(), 'node_modules', '.bin', 'biome'),
-    ['lint', sourcePath],
-    { encoding: 'utf8' }
-  );
+  return spawnSync(path.resolve('node_modules', '.bin', 'biome'), ['lint', file], {
+    cwd: project,
+    encoding: 'utf8',
+  });
 };
 
 describe('Biome architectural boundary plugins', () => {
+  // Exercise the feature paths with the project configuration, including the
+  // plugin includes and exclusions. A plugin-only run cannot prove those.
+  const lintFeature = (source) => lintWithProjectConfig(source, 'src/modules/feature/View.tsx');
+
+  it.each(['runtime.QueryPermissions([]);', 'orchestrator.fetchScopedDomain("pods", scope);'])(
+    'keeps feature tests behind data access for %s',
+    (source) => {
+      const result = lintWithProjectConfig(source, 'src/modules/feature/View.test.tsx');
+      expect(result.status).toBe(1);
+      expect(`${result.stdout}\n${result.stderr}`).toContain('dataAccess');
+    }
+  );
+
+  it.each([
+    ['setInterval(() => refresh(), 5000);', 'useRefreshDomainHandle'],
+    ['window.setInterval(refreshPods, 5000);', 'useRefreshDomainHandle'],
+    [
+      'globalThis.setInterval(async () => { await requestRefreshDomainState(request); }, 5000);',
+      'useRefreshDomainHandle',
+    ],
+    ['setInterval(() => void dataAccess.requestData(request), 5000);', 'useRefreshDomainHandle'],
+    ['QueryPermissions([]);', 'dataAccess'],
+    ["import { QueryPermissions as query } from '@/core/backend-api'; query([]);", 'dataAccess'],
+    ['GetPodContainers(target);', 'dataAccess'],
+    ['runtime.GetKubeconfigs();', 'appStateAccess'],
+    ['GetClusterWorkspaceStateForWindow(windowName);', 'clusterWorkspaceStore'],
+    [
+      "import { GetClusterWorkspaceStateForWindow as load } from '@core/backend-api'; load(id);",
+      'clusterWorkspaceStore',
+    ],
+    ["onEvent('cluster:pause:changed', handler);", 'clusterWorkspaceStore'],
+    ["runtime.onEvent('cluster:permissions:changed', handler);", 'clusterWorkspaceStore'],
+    ['export const duplicate = new ClusterWorkspaceStore(options);', 'clusterWorkspaceStore'],
+    ["refreshOrchestrator.readQuery('catalog', scope);", 'dataAccess'],
+    ["fetchSnapshot('pods', { scope });", 'dataAccess'],
+    [
+      "import { fetchSnapshot as load } from '@core/refresh/client'; load(domain, options);",
+      'dataAccess',
+    ],
+    ['export const duplicate = new ResourceStreamManager();', 'dataAccess'],
+    ["refreshOrchestrator.acquireScopedDomainLease('pods', scope);", 'dataAccess'],
+    ["setScopedDomainState('pods', scope, rows);", 'dataAccess'],
+  ])('rejects feature bypass %s', (source, owner) => {
+    const result = lintFeature(source);
+    expect(result.status).toBe(1);
+    expect(`${result.stdout}\n${result.stderr}`).toContain(owner);
+  });
+
+  it.each([
+    ['src/core/data-access/readers.ts', 'void QueryPermissions(queries);'],
+    ['src/core/app-state-access/readers.ts', 'void GetKubeconfigs();'],
+    ['src/core/data-access/dataAccess.ts', 'void refreshOrchestrator.readQuery(domain, scope);'],
+    [
+      'src/core/cluster-workspace/clusterWorkspaceStore.ts',
+      'export const clusterWorkspaceStore = new ClusterWorkspaceStore(options);',
+    ],
+    [
+      'src/ui/command-palette/usePaletteCatalogSearch.ts',
+      "void fetchSnapshot('catalog', { scope, signal });",
+    ],
+  ])('allows the owning implementation in %s', (file, source) => {
+    const result = lintWithProjectConfig(source, file);
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it('allows UI clocks, user refreshes, shared selectors and application events', () => {
+    const result = lintFeature(`
+      window.setInterval(() => setNow(Date.now()), 1000);
+      setInterval(tickClock, 1000);
+      void requestRefreshDomain(request);
+      clusterWorkspaceStore.getCluster(clusterId);
+      eventBus.on('cluster:lifecycle', handler);
+      onEvent('menu:close', handler);
+    `);
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it.each([
     ['no-direct-fetch', 'fetch("/api/resources");', 'direct fetch calls'],
-    ['no-direct-permission-read', 'runtime.QueryPermissions([]);', 'dataAccess'],
-    ['no-direct-cluster-workspace', 'runtime.GetClusterWorkspaceState();', 'clusterWorkspaceStore'],
-    ['no-direct-cluster-workspace', 'GetClusterWorkspaceState();', 'clusterWorkspaceStore'],
+    ['no-direct-resource-read', 'runtime.QueryPermissions([]);', 'dataAccess'],
+    [
+      'no-direct-cluster-workspace',
+      'runtime.GetClusterWorkspaceStateForWindow(windowName);',
+      'clusterWorkspaceStore',
+    ],
+    [
+      'no-direct-cluster-workspace',
+      'GetClusterWorkspaceStateForWindow(windowName);',
+      'clusterWorkspaceStore',
+    ],
     [
       'no-direct-cluster-workspace',
       'runtime.onEvent("cluster:lifecycle", handler);',
@@ -71,13 +164,9 @@ describe('Biome architectural boundary plugins', () => {
     [
       'no-direct-refresh-orchestrator',
       'orchestrator.fetchScopedDomain("cluster", {});',
-      'fetchScopedDomain',
+      'dataAccess',
     ],
-    [
-      'no-direct-refresh-orchestrator',
-      'orchestrator.triggerManualRefreshForContext({});',
-      'triggerManualRefreshForContext',
-    ],
+    ['no-direct-refresh-orchestrator', 'orchestrator.refreshCluster(clusterId);', 'dataAccess'],
     ['no-direct-console-error', 'console.error("load failed", error);', 'errorHandler'],
     ['no-direct-clipboard-write', 'navigator.clipboard.writeText(text);', 'writeClipboardText'],
     ['no-direct-clipboard-write', 'clipboard.writeText(text);', 'writeClipboardText'],
@@ -140,7 +229,7 @@ describe('Biome architectural boundary plugins', () => {
 
   it.each([
     ['no-direct-fetch', 'dataAccess.readResources();'],
-    ['no-direct-permission-read', 'dataAccess.readPermissions();'],
+    ['no-direct-resource-read', 'dataAccess.readPermissions();'],
     ['no-direct-refresh-orchestrator', 'dataAccess.refreshContext();'],
     ['no-direct-clipboard-write', 'void writeClipboardText(text);'],
     ['no-direct-clipboard-read', 'void readClipboardText();'],
@@ -162,12 +251,12 @@ describe('Biome architectural boundary plugins', () => {
   it.each([
     ['fetch("/api/resources");', 'direct fetch calls'],
     ['runtime.QueryPermissions([]);', 'dataAccess'],
-    ['runtime.GetClusterWorkspaceState();', 'clusterWorkspaceStore'],
-    ['GetClusterWorkspaceState();', 'clusterWorkspaceStore'],
+    ['runtime.GetClusterWorkspaceStateForWindow(windowName);', 'clusterWorkspaceStore'],
+    ['GetClusterWorkspaceStateForWindow(windowName);', 'clusterWorkspaceStore'],
     ['runtime.onEvent("cluster:auth:failed", handler);', 'clusterWorkspaceStore'],
     ['onEvent("cluster:auth:failed", handler);', 'clusterWorkspaceStore'],
-    ['orchestrator.fetchScopedDomain("cluster", {});', 'fetchScopedDomain'],
-    ['orchestrator.triggerManualRefreshForContext({});', 'triggerManualRefreshForContext'],
+    ['orchestrator.fetchScopedDomain("cluster", {});', 'dataAccess'],
+    ['orchestrator.refreshCluster(clusterId);', 'dataAccess'],
     ['console.error("load failed", error);', 'errorHandler'],
     ['void navigator.clipboard.writeText("copied");', 'writeClipboardText'],
     ['void navigator.clipboard.readText();', 'readClipboardText'],
@@ -181,8 +270,7 @@ describe('Biome architectural boundary plugins', () => {
   it('rejects inline error text through the real project TSX configuration', () => {
     const result = lintWithProjectConfig(
       'const loadError = "failed"; const View = () => <div>{loadError}</div>;',
-      path.join(process.cwd(), 'src'),
-      'adversarial.tsx'
+      'src/feature/adversarial.tsx'
     );
 
     expect(result.status).not.toBe(0);
@@ -214,7 +302,7 @@ describe('Biome architectural boundary plugins', () => {
   it('allows the generated backend DesktopService binding inside the approved facade', () => {
     const result = lintWithProjectConfig(
       'import { GetAppInfo } from "@bindings/github.com/luxury-yacht/app/backend/desktopservice"; void GetAppInfo;',
-      path.join(process.cwd(), 'src', 'core', 'backend-api')
+      'src/core/backend-api/index.ts'
     );
 
     expect(result.status).toBe(0);
@@ -224,11 +312,7 @@ describe('Biome architectural boundary plugins', () => {
 describe('owned-state mock guard', () => {
   const HARNESS_MESSAGE = 'installAppStateHarness';
   const lintTest = (source) => {
-    const result = lintWithProjectConfig(
-      source,
-      path.join(process.cwd(), 'src'),
-      'adversarial.test.tsx'
-    );
+    const result = lintWithProjectConfig(source, 'src/feature/adversarial.test.tsx');
     return { status: result.status, output: `${result.stdout}\n${result.stderr}` };
   };
 
@@ -264,8 +348,7 @@ describe('owned-state mock guard', () => {
   it('allows owner mocks in a benchmark file', () => {
     const result = lintWithProjectConfig(
       "vi.mock('@/core/refresh/orchestrator', () => ({}));",
-      path.join(process.cwd(), 'src'),
-      'adversarial.benchmark.test.tsx'
+      'src/feature/adversarial.benchmark.test.tsx'
     );
 
     expect(`${result.stdout}\n${result.stderr}`).not.toContain(HARNESS_MESSAGE);

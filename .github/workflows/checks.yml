@@ -59,6 +59,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          # A pull request checkout is a merge. Its first parent is the base.
+          fetch-depth: 2
 
       - name: Setup toolchain
         uses: ./.github/actions/setup-toolchain
@@ -69,11 +72,10 @@ jobs:
       - name: Install dependencies
         run: npm --prefix frontend ci --ignore-scripts
 
-      - name: Lint
-        run: wails3 task qc:lint
-
-      - name: Typecheck
-        run: wails3 task qc:typecheck
+      - name: Lint, typecheck and check architecture
+        env:
+          ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: wails3 task qc:architecture
 
       - name: Test
         run: wails3 task test:frontend

@@ -36,7 +36,8 @@ observable behavior users depend on. State the guarantee and what would disprove
 judging the mechanism. The base can contain bugs too.
 
 Check whether the branch changed its own review criteria. Compare this skill, instructions,
-owning docs, tests, fixtures and validation gates with the baseline (`git show <base>:<path>`).
+owning docs, tests, fixtures and [architecture checks](../../../docs/workflows/architecture-checks.md)
+as well as the other validation gates with the baseline (`git show <base>:<path>`).
 Follow applicable instructions. For each material change, identify the old guarantee, the
 reason for changing it and what evidence now covers it. Flag unexplained losses. Agreement
 among code, tests and docs changed together cannot independently establish soundness.

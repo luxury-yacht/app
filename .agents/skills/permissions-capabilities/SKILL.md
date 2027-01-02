@@ -10,7 +10,8 @@ path crosses that boundary.
 
 | Change | Read |
 | --- | --- |
-| RBAC checks, capability policy, object actions, denied actions | [permissions](../../../docs/architecture/permissions.md) |
+| RBAC checks and capability policy | [evaluators](../../../docs/architecture/ownership.md#add-a-permission-requirement), [permissions](../../../docs/architecture/permissions.md) |
+| Object actions, eligibility and execution | [shared action path](../../../docs/architecture/ownership.md#add-an-object-action), [action rules](../../../docs/architecture/permissions.md#object-actions) |
 | Object identity, reference construction or resolution | [shared-resource-model](../../../docs/architecture/shared-resource-model.md#identity) |
 | Permission-denied domains, stream gates or readiness | [refresh-system](../../../docs/architecture/refresh-system.md#permission-and-readiness), [fail-fast contract](../../../docs/architecture/namespace-scope.md#fail-fast-contract-for-denied-domains) |
 | Namespace-scoped identities, check scope vs source scope | [namespace-scope](../../../docs/architecture/namespace-scope.md#the-source-scope-rule) |
@@ -18,7 +19,7 @@ path crosses that boundary.
 
 ## Entry Points
 
-- Backend: `backend/capabilities`, `backend/resource_gateway.go`,
+- Backend: `backend/capabilities`, `backend/resource_gateway_permissions.go`,
   `backend/resource_permission.go`, `backend/runtime_setting_policies.go`
   (`PermissionFetchPolicy`), `backend/refresh/permissions/resource_requirement.go`,
   `backend/refresh/snapshot/permission.go`,
@@ -55,7 +56,7 @@ path crosses that boundary.
 Use focused checks while iterating:
 
 ```sh
-mise exec -- go test ./backend/capabilities ./backend/refresh/snapshot ./backend/refresh/system ./backend
+mise exec -- go test ./backend/capabilities ./backend/refresh/domainpermissions ./backend/refresh/snapshot ./backend/refresh/system ./backend
 mise exec -- npm run typecheck --prefix frontend
-mise exec -- npm run test --prefix frontend -- capabilities ObjectPanel ActionsMenu diagnostics
+mise exec -- npm run test --prefix frontend -- capabilities objectAction ObjectPanel ActionsMenu diagnostics
 ```

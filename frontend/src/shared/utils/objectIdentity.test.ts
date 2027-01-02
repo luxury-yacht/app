@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import type { readKindSchema, readPodContainers } from '@core/data-access';
+import type { ResourceRef } from '@core/refresh/types';
+import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
+import type { ObjectActionRequest } from '@shared/actions/objectActionClient';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import type { KubernetesObjectReference } from '@/types/view-state';
 import {
@@ -271,6 +275,18 @@ describe('objectIdentity', () => {
 });
 
 describe('ClusterObjectReference', () => {
+  // Checked by tsc. Assert the actual boundary types independently of the
+  // shared wire type, so making a field optional there fails this contract.
+  it('requires cluster and GVK at read, action and panel boundaries', () => {
+    type KindIdentity = { clusterId: string; group: string; version: string; kind: string };
+    type ConcreteIdentity = KindIdentity & { name: string };
+    expectTypeOf<ResourceRef>().toMatchTypeOf<KindIdentity>();
+    expectTypeOf<Parameters<typeof readKindSchema>[0]>().toMatchTypeOf<KindIdentity>();
+    expectTypeOf<Parameters<typeof readPodContainers>[0]>().toMatchTypeOf<ConcreteIdentity>();
+    expectTypeOf<ObjectActionRequest['target']>().toMatchTypeOf<ConcreteIdentity>();
+    expectTypeOf<ObjectPanelRef>().toMatchTypeOf<ConcreteIdentity>();
+  });
+
   it('requires clusterId in the type; the strict builder provides it', () => {
     const ref: ClusterObjectReference = buildRequiredObjectReference({
       kind: 'Pod',

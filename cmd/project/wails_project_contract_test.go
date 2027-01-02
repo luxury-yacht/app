@@ -783,6 +783,26 @@ func TestDarwinGoChecksUseProductionDeploymentTarget(t *testing.T) {
 	})
 }
 
+// Comparing the two lists alone would miss a guard removed from both at once.
+func TestArchitectureChecksCannotDisappearFromBothGates(t *testing.T) {
+	taskfile := repositoryPath("Taskfile.yml")
+	release := taskCommands(t, taskfile, "qc:prerelease")
+	for _, name := range []string{"qc:architecture", "test:frontend", "test:race"} {
+		require.Contains(t, release, "task: "+name, "keep %s in the prerelease gate", name)
+	}
+	architecture := taskCommands(t, taskfile, "qc:architecture")
+	require.Contains(t, architecture, "task: qc:lint", "check the actual source as well as the adversarial fixtures")
+	require.Contains(t, architecture, "task: qc:typecheck", "Vitest alone does not enforce type contracts")
+	require.Contains(t, architecture, "{{.DARWIN_CGO_ENV}}node frontend/scripts/check-architecture.mjs go test -json -count=1",
+		"the project supplies the Go toolchain and fresh per-test evidence")
+	frontend := readWorkflow(t, "checks.yml").Jobs["frontend"]
+	require.Empty(t, frontend.ContinueOnError)
+	require.True(t, slices.ContainsFunc(frontend.Steps, func(step releaseWorkflowStep) bool {
+		return step.Run == "wails3 task qc:architecture" && step.If == "" && step.ContinueOnError == "" &&
+			step.Env["ARCHITECTURE_BASE"] == "${{ github.event.pull_request.base.sha }}"
+	}), "architecture checks must run on every PR against its base and fail the job on regressions")
+}
+
 // A check that runs only locally or on a tag push lets a broken change merge and
 // stop the release after its tag exists.
 func TestPullRequestsRunEveryPrereleaseCheck(t *testing.T) {
@@ -1077,11 +1097,12 @@ type releaseWorkflowDefinition struct {
 }
 
 type releaseWorkflowJob struct {
-	Needs       []string          `yaml:"needs"`
-	If          string            `yaml:"if"`
-	RunsOn      string            `yaml:"runs-on"`
-	Permissions map[string]string `yaml:"permissions"`
-	Strategy    struct {
+	ContinueOnError string            `yaml:"continue-on-error"`
+	Needs           []string          `yaml:"needs"`
+	If              string            `yaml:"if"`
+	RunsOn          string            `yaml:"runs-on"`
+	Permissions     map[string]string `yaml:"permissions"`
+	Strategy        struct {
 		Matrix struct {
 			Include []map[string]string `yaml:"include"`
 		} `yaml:"matrix"`
@@ -1090,11 +1111,13 @@ type releaseWorkflowJob struct {
 }
 
 type releaseWorkflowStep struct {
-	Name string            `yaml:"name"`
-	ID   string            `yaml:"id"`
-	With map[string]string `yaml:"with"`
-	Env  map[string]string `yaml:"env"`
-	Run  string            `yaml:"run"`
+	If              string            `yaml:"if"`
+	ContinueOnError string            `yaml:"continue-on-error"`
+	Name            string            `yaml:"name"`
+	ID              string            `yaml:"id"`
+	With            map[string]string `yaml:"with"`
+	Env             map[string]string `yaml:"env"`
+	Run             string            `yaml:"run"`
 }
 
 func (job releaseWorkflowJob) stepIndex(name string) int {
