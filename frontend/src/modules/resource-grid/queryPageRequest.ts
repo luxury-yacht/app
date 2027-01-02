@@ -1,9 +1,15 @@
-import { requestRefreshDomainState } from '@/core/data-access';
+import {
+  acquireRefreshDomainLease,
+  releaseRefreshDomainLease,
+  requestRefreshDomain,
+  type requestRefreshDomainState,
+} from '@/core/data-access';
 import {
   localFailure,
   permissionDeniedFailure,
   type RefreshFailure,
 } from '@/core/refresh/refreshFailure';
+import { getScopedDomainState, subscribe } from '@/core/refresh/store';
 
 export type QueryPageRequestResult = Awaited<ReturnType<typeof requestRefreshDomainState>>;
 
@@ -12,6 +18,7 @@ interface QueryPageRequestCallbacks {
   onResult: (result: QueryPageRequestResult) => void;
   onError: (error: unknown) => void;
   onSettled: () => void;
+  onPending?: () => void;
   // Browse reports failures in the same scope even after a quiet request was
   // superseded. Typed requests discard every outcome after cancellation.
   acceptsError?: () => boolean;
@@ -33,22 +40,49 @@ export const failureOfState = (
   return state?.status === 'error' ? (error ?? SNAPSHOT_REQUEST_FAILED) : null;
 };
 
-// Data access owns acquire/fetch/read/release. This boundary owns delivery to
-// the current page session; adapters interpret blocked/warm-up/error payloads.
-export async function executeQueryPageRequest(
-  request: Parameters<typeof requestRefreshDomainState>[0],
+// Keep the exact page leased until its consumer changes the declaration.
+// The transport commits complete replacements into the scoped store.
+export function watchQueryPage(
+  request: Omit<Parameters<typeof requestRefreshDomainState>[0], 'reason'>,
   callbacks: QueryPageRequestCallbacks
-): Promise<void> {
-  try {
-    const result = await requestRefreshDomainState(request);
-    if (callbacks.isCurrent()) {
-      callbacks.onResult(result);
+): () => void {
+  const { domain, scope } = request;
+  const lease = { domain, scope, preserveState: request.preserveState };
+  let active = true;
+  const read = () => {
+    void requestRefreshDomain({ ...request, reason: 'foreground' }).catch((error: unknown) => {
+      if (active && (callbacks.acceptsError ?? callbacks.isCurrent)()) {
+        callbacks.onError(error);
+        callbacks.onSettled();
+      }
+    });
+  };
+  acquireRefreshDomainLease(lease);
+  let previous: ReturnType<typeof getScopedDomainState> | undefined;
+  const onChange = () => {
+    const data = getScopedDomainState(domain, scope);
+    if (previous === data || !active || !callbacks.isCurrent()) {
+      return;
     }
-  } catch (error) {
-    if ((callbacks.acceptsError ?? callbacks.isCurrent)()) {
-      callbacks.onError(error);
+    const retrying = previous?.status === 'error';
+    previous = data;
+    if (data.status === 'initialising' && retrying) {
+      callbacks.onPending?.();
+      return;
     }
-  } finally {
+    if (data.status !== 'ready' && data.status !== 'error') {
+      return;
+    }
+    callbacks.onResult({ status: 'executed', data });
     callbacks.onSettled();
-  }
+  };
+  const unsubscribe = subscribe(onChange);
+  // A second observer of an already delivered page gets the current result.
+  onChange();
+  read();
+  return () => {
+    active = false;
+    unsubscribe();
+    releaseRefreshDomainLease(lease);
+  };
 }

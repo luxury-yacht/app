@@ -45,7 +45,6 @@ export interface BrowseCatalogPlanInput {
   pinnedNamespaces: string[];
   filters: BrowseFilters;
   sort?: { key: string; direction: 'asc' | 'desc' | null } | null;
-  availableNamespaces: string[];
   pageLimit: number;
 }
 
@@ -54,7 +53,6 @@ export interface BrowseCatalogPlan {
   resourceScope: 'cluster' | 'namespace';
   scopeNamespaces: string[];
   isNamespaceScoped: boolean;
-  hasUserNamespaceScope: boolean;
   namespacesToQuery: string[];
   catalogScope: string;
   metadataScope: string;
@@ -72,19 +70,16 @@ export interface BrowseCatalogApplyResult {
   totalIsExact: boolean;
 }
 
-const catalogNamespaces = (
-  clusterScopedOnly: boolean,
-  pinned: string[],
-  selected: string[],
-  available: string[]
-) => {
+const catalogNamespaces = (clusterScopedOnly: boolean, pinned: string[], selected: string[]) => {
   if (clusterScopedOnly) {
     return ['cluster'];
   }
   if (pinned.length > 0) {
     return pinned;
   }
-  return selected.length > 0 ? selected : available;
+  // An empty selection lets the catalog include future namespaces without
+  // changing the query and discarding the current page.
+  return selected;
 };
 
 export const buildBrowseCatalogPlan = ({
@@ -95,7 +90,6 @@ export const buildBrowseCatalogPlan = ({
   pinnedNamespaces,
   filters,
   sort,
-  availableNamespaces,
   pageLimit,
 }: BrowseCatalogPlanInput): BrowseCatalogPlan => {
   const isNamespaceScoped = pinnedNamespaces.length > 0;
@@ -103,12 +97,10 @@ export const buildBrowseCatalogPlan = ({
   const scopeNamespaces = pinnedNamespaces;
   const sortScope = catalogSortScope(sort);
   const selectedNamespaces = filters.namespaces ?? [];
-  const hasUserNamespaceScope = isNamespaceScoped || selectedNamespaces.length > 0;
   const namespacesToQuery = catalogNamespaces(
     clusterScopedOnly,
     pinnedNamespaces,
-    selectedNamespaces,
-    availableNamespaces
+    selectedNamespaces
   );
 
   const baseScope = buildCatalogScope({
@@ -129,7 +121,7 @@ export const buildBrowseCatalogPlan = ({
     normalizeCatalogScope(baseScope, pageLimit, pinnedNamespaces, clusterId) ??
     buildClusterRefreshScope('catalog', clusterId);
 
-  const metadataNamespaces = catalogNamespaces(clusterScopedOnly, pinnedNamespaces, [], []);
+  const metadataNamespaces = catalogNamespaces(clusterScopedOnly, pinnedNamespaces, []);
 
   const metadataBaseScope = buildCatalogScope({
     limit: 1,
@@ -152,7 +144,6 @@ export const buildBrowseCatalogPlan = ({
     resourceScope,
     scopeNamespaces,
     isNamespaceScoped,
-    hasUserNamespaceScope,
     namespacesToQuery,
     catalogScope,
     metadataScope,
@@ -201,7 +192,7 @@ export const buildBrowseCatalogPageScope = (
   );
 };
 
-export const catalogSortScope = (
+const catalogSortScope = (
   sort?: { key: string; direction: 'asc' | 'desc' | null } | null
 ): { sort?: string; sortDirection?: string } => {
   const key = sort?.key?.trim();
@@ -271,6 +262,3 @@ export const deriveBrowseFilterOptions = ({
     partialData: partialDataFromIssues(payload?.issues),
   };
 };
-
-export const namespacesChanged = (left: string[], right: string[]): boolean =>
-  left.length !== right.length || left.some((namespace, index) => namespace !== right[index]);

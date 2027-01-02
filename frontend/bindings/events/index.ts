@@ -329,9 +329,19 @@ export const SettingsAppearanceModeChanged = "settings:appearance-mode-changed";
 export const SettingsCostProvidersChanged = "settings:cost-providers-changed";
 
 /**
+ * Name of the custom event "settings:factory-reset".
+ */
+export const SettingsFactoryReset = "settings:factory-reset";
+
+/**
  * Name of the custom event "settings:preferences-changed".
  */
 export const SettingsPreferencesChanged = "settings:preferences-changed";
+
+/**
+ * Name of the custom event "settings:views-reset".
+ */
+export const SettingsViewsReset = "settings:views-reset";
 
 /**
  * Name of the custom event "toggle-app-logs-panel".

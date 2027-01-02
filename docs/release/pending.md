@@ -1,33 +1,61 @@
-### Added
-
-- Control over paused clusters. To save memory and CPU, the app keeps a limited number of open clusters updating and pauses the rest until you switch to them.
-  - Settings → Advanced sets how many clusters stay live, and how much memory cluster data can use before more are paused. Clusters in view are never paused.
-  - Global → Clusters shows which clusters are paused and how old their data is. Global → Namespaces marks their namespaces.
-
 ### Changed
 
-- Default max memory use for cluster data is now 25% of your computer's memory instead of 1 GiB.
-- Up to 10 clusters now stay live by default, across all windows. Before, only the clusters in view and two others did.
-- Tables that are missing data say what is missing in a note below the table, instead of showing "Partial". They also say when some of a cluster's namespaces can't be read.
+- Live updates
+  - Refresh errors name the cluster that failed, even after you switch tabs.
+  - Rows and totals update together for the page you’re viewing. When updates arrive in quick succession, the window skips outdated pages.
+  - A view waiting for its first result shows when the connection drops and resumes when it reconnects.
+- Workloads
+  - Deployment figures now use Kubernetes ownership records. Restart counts, CPU usage and memory usage can be lower if the app previously matched Pods by ReplicaSet name alone.
+  - The table explains when missing ReplicaSet access prevents it from matching Pods to Deployments.
+- Windows
+  - Switching cluster tabs reuses recent permission checks. Changing accounts or reconnecting still refreshes access.
+  - Reloading a window restores its open tabs, views, table layouts and docked panels.
+  - Moving a cluster tab brings its panels with it. The destination keeps its own view and table layouts if the cluster is already open there.
 
 ### Fixed
 
-- Large clusters
-  - Clusters where many objects are changing use far less CPU, both in view and in the background.
-  - Very large clusters in the background no longer reload over and over.
-- Switching to a paused cluster
-  - It no longer shows "object catalog service unavailable" or "context canceled" errors.
-  - Browse no longer stays empty while auto-refresh is off, or changes your saved Kinds filter.
-  - The sidebar picks up optional views, such as cert-manager, that were added or removed while the cluster was paused.
-- Diff Objects
-  - Comparing with a paused cluster works: Match finds its objects, and its lists load.
-  - Match shows an error when it isn't allowed to look or the lookup fails, instead of "No match found".
-- The command palette says when a cluster's objects can't be searched yet, instead of finding nothing, and searches again by itself.
-- Windows and tabs
-  - Panels in their own window keep updating while the main window shows another cluster.
-  - Clusters are paused in the right order when you use several windows.
-  - Closing a cluster lets a paused one resume right away.
-- Edit YAML, debug containers, and Remove finalizer say clearly when you don't have permission.
-- Colors
-  - Text on a custom accent color is white or near-black, whichever is easier to read.
-  - In dark mode, warnings stay amber instead of taking on your accent color.
+- Windows
+  - Factory Reset checks for unsaved edits and ongoing panel operations in every window. After a reset, all windows clear their favorites and view settings.
+- Object actions
+  - Switching accounts hides actions that still need a permission check for the selected object.
+  - Opening a Pod menu or panel with auto-refresh off shows the actions your account permits, including Logs and Shell.
+  - A row menu closes when another window switches the active cluster, so its commands cannot act on a row from the previous cluster.
+  - Scale shows the target cluster and asks for confirmation when you enter zero replicas.
+  - Failed actions identify the cluster. After a write times out, the app prompts you to check the result before repeating it.
+  - Returning to a panel during a restart or cordon keeps the confirmation busy until the request finishes.
+- Tables
+  - Clearing filters keeps your columns, page size and sort order. Reset All Views clears those settings across open windows.
+  - A saved filter no longer hides an access denial behind an empty search result.
+  - Events show when a namespace is inaccessible, even if you can read events in another namespace.
+  - Resizing a column several times in quick succession saves its final width.
+  - Switching clusters no longer briefly shows the previous table’s search or page controls.
+  - Jumping from All Namespaces to an object’s namespace highlights the destination row.
+  - Page turns keep the right rows when objects are added or removed ahead of a middle page.
+  - Go to Table highlights the selected object even when its page is already open.
+  - If rows are added or removed while you’re on the last page, the table corrects the range or returns to the first page when the last page disappears.
+  - Go to Table opens the page containing the selected custom resource in views such as Argo CD.
+  - With auto-refresh paused, opening a custom resource page still loads details such as project and health.
+  - Previous from page two shows new rows that sort ahead of the old first row, including in Browse, Pods and Workloads.
+  - If a page change fails, the current page keeps receiving updates and the page number stays in sync.
+  - Pod tables explain when missing ReplicaSet or Job access prevents them from finding a Deployment’s or CronJob’s Pods.
+  - If a permission check fails to get an answer, the table keeps readable resources visible and retries the check.
+- Clusters
+  - When a namespace is confirmed missing, the app leaves that namespace and disables favorites that lead to it.
+  - The app picks up permission changes on the first check after cached access expires.
+  - You can open resources and warning events in a configured namespace even when you lack permission to read the Namespace object. The namespace picker skips names confirmed missing.
+  - With auto-refresh paused, opening or moving a cluster into a new window loads its namespaces and installed extensions.
+  - Switching clusters while a favorite loads keeps it from changing the destination tab. A missing namespace leaves the current view intact.
+  - Windows with no cluster selected no longer offer to end another window’s shells or port forwards.
+  - Removing a kubeconfig folder keeps a hidden panel open while its action is still running.
+  - With auto-refresh paused, opening a cluster loads its namespaces and installed extensions even when no other cluster is open.
+  - Removing a kubeconfig search path waits for you to save or discard unsaved edits in affected windows, including undocked panels.
+  - With auto-refresh paused, switching to a cluster that’s still connecting loads its namespaces once it’s ready.
+  - Changing kubeconfig search paths in Settings updates all windows and keeps closed cluster tabs closed.
+  - After access changes, views discard data from the old permissions, including retained log lines.
+  - With auto-refresh paused, Refresh Now updates custom resource details even when the same objects are still listed.
+- Object panels
+  - Failed manual reads show their errors when auto-refresh is off.
+  - API Resources clears the previous schema while permissions are checked again and when access is denied.
+  - ServiceAccount details show the token automount setting only when the account explicitly sets it.
+  - Losing access to a container’s logs removes its lines even when you’ve scrolled back. Other containers keep streaming.
+  - Diff clears the previous YAML when access changes, including when you switch accounts.

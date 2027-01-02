@@ -17,6 +17,8 @@
 import { Browser } from '@wailsio/runtime';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { requestContextRefresh } from '@/core/data-access';
+import { eventBus } from '@/core/events';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { CatalogItem, CustomResourceSummary } from '@/core/refresh/types';
@@ -24,6 +26,7 @@ import {
   installAppStateHarness,
   type MountedApp,
   type ObjectIdentity,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
@@ -197,6 +200,61 @@ beforeEach(() => {
 });
 
 describe('NsViewCustom', () => {
+  it('reads details for the namespace the user opens while auto-refresh is paused', async () => {
+    const instance = { ...rdsInstance };
+    serveCustomResources([
+      instance,
+      { ...rdsInstance, namespace: 'team-b', name: 'db-2', hydrated: { status: 'Rebuilding' } },
+    ]);
+    await start({ namespace: 'team-a', view: 'custom' });
+    expect(rowTexts()).toEqual([expect.stringMatching(/db-1.*Available/)]);
+    await activate(() => setAutoRefresh(false));
+    await view.goTo({ namespace: 'team-b', view: 'custom' });
+    expect(rowTexts()).toEqual([expect.stringMatching(/db-2.*Rebuilding/)]);
+    await view.goTo({ namespace: 'team-a', view: 'custom' });
+    expect(rowTexts()).toEqual([expect.stringMatching(/db-1.*Available/)]);
+    instance.hydrated = { status: 'Failed' };
+    await activate(() => setAutoRefresh(true));
+    expect(rowTexts()).toEqual([expect.stringMatching(/db-1.*Failed/)]);
+  });
+
+  it('refreshes details for unchanged catalog rows after access changes while paused', async () => {
+    const instance = { ...rdsInstance };
+    serveCustomResources([instance]);
+    await start({ namespace: 'team-a', view: 'custom' });
+    expect(rowTexts()).toEqual([expect.stringMatching(/Available/)]);
+    await activate(() => setAutoRefresh(false));
+    const reads = app.backend.calls('HydrateCatalogCustomRows').length;
+    let finishRead!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finishRead = resolve;
+    });
+    app.snapshots.respond(async ({ domain }) => {
+      if (domain === 'catalog') {
+        await held;
+      }
+      return undefined;
+    });
+    await activate(() =>
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId })
+    );
+    expect(rowTexts().join('')).not.toContain('Available');
+    expect(app.backend.calls('HydrateCatalogCustomRows')).toHaveLength(reads);
+    instance.hydrated = { status: 'Checking' };
+    await activate(finishRead);
+    expect(rowTexts().join('')).toContain('Checking');
+    expect(app.backend.calls('HydrateCatalogCustomRows')).toHaveLength(reads + 1);
+
+    for (const status of ['Rebuilding', 'Recovered']) {
+      instance.hydrated = { status };
+      await act(async () => {
+        await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+      });
+      await app.settle();
+      expect(rowTexts().join('')).toContain(status);
+    }
+  });
+
   it('lists the namespace’s custom resources from the catalog with their hydrated status, in the visible cluster', async () => {
     serveCustomResources([rdsInstance, { ...rdsInstance, namespace: 'team-b', name: 'db-2' }]);
     await start({ namespace: 'team-a', view: 'custom' });

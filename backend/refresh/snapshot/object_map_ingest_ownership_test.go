@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/stretchr/testify/require"
@@ -24,7 +23,7 @@ func TestObjectMapHPAEnrichmentDoesNotMutateRetainedIngestFacts(t *testing.T) {
 	builder := newObjectMapTestBuilder(t, fake.NewSimpleClientset(deployment, hpa))
 	// The graph may see an intake row before the independently published catalog.
 	builder.catalogService = nil
-	stored := builder.ingest.(*fakeObjectMapIngestSource).rows[DeploymentGVR][0].(objectmapnode.Node)
+	stored := builder.ingest.(*fakeObjectMapIngestSource).rows[DeploymentGVR][0]
 	require.NotNil(t, stored.ActionFacts)
 	require.Nil(t, stored.ActionFacts.HPAManaged)
 	ctx := WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a"})
@@ -35,7 +34,7 @@ func TestObjectMapHPAEnrichmentDoesNotMutateRetainedIngestFacts(t *testing.T) {
 	require.True(t, *row.ActionFacts.HPAManaged)
 	require.Nil(t, stored.ActionFacts.HPAManaged, "a graph-specific join must not publish back into the shared intake row")
 	// Losing HPA visibility must restore unknown, without inheriting an earlier build.
-	builder.permissions = denyPermissions{denied: map[string]bool{"horizontalpodautoscalers": true}}
+	ctx = withoutMapResource(ctx, "horizontalpodautoscalers")
 	next, err := builder.Build(ctx, "default:apps/v1:Deployment:web")
 	require.NoError(t, err)
 	nextRow := nodeByKindName(t, next.Payload.(ObjectMapSnapshotPayload), "Deployment", "web")

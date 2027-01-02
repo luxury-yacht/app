@@ -29,6 +29,8 @@ poisons other selected clusters.
 - Durable state lives in the per-cluster auth manager as explicit states, never derived
   from error strings or stderr. Captured stderr is only logged.
 - Every `cluster:auth:*` event names its cluster, and a consumer updates only that one.
+- State-change callbacks run in commit order after releasing the manager lock.
+  Both hosts can read the workspace from a notification.
 - Frontend consumers read auth through the store or its facade; never install
   another set of Wails auth listeners or another cluster-keyed auth map
   ([state plane](multi-cluster.md#cluster-workspace-state-plane)).
@@ -48,8 +50,9 @@ or cancellation. Each failed probe has a class (`authstate.ErrorClass`):
 
 Rules:
 
-- Only probe results change the verdict. `TriggerRetry` probes at once without touching
-  the state.
+- Only the current probe can change the verdict or resume traffic. A request
+  sent before rejection may still succeed. `TriggerRetry` probes at once and
+  retires the earlier attempt, even if its login helper is still running.
 - No public attempt counter. Progress carries `secondsUntilRetry` and the last verdict.
 - The blocking auth overlay appears only for confirmed auth verdicts (settled
   `invalid`, or a probe rejected by the cluster), with one message and a
@@ -66,12 +69,17 @@ Rules:
 
 - Auth and namespace callbacks wait only for their cluster's work slot, never in the
   selection queue ([multi-cluster](multi-cluster.md#open-and-selection-ordering)), and
-  never cancel the client construction that produced them.
-- client-go drops a credential helper's stderr. The app's exec wrapper forwards it and
+  never cancel the client construction that produced them. Before teardown or
+  recovery, auth callbacks check that the installed clients still use the
+  manager that issued the callback. Publishing an authentication failure
+  also checks the session under the same lock as the lifecycle update.
+  A late callback cannot recreate a closed session.
+- client-go drops a credential helper's stderr. The desktop's exec wrapper forwards it and
   hands back only a recognized diagnostic kind, never provider output or credentials,
   through a private per-cluster file. The file's identity stays the same for the process,
   so client-go's authenticator cache does not grow with each probe. A storage failure
-  keeps ordinary auth.
+  keeps ordinary auth. Headless engines run the configured provider directly
+  because the embedding executable has no desktop wrapper entry point.
 - Restricted exec plugin policies keep client-go's original command check and
   are not rewritten for capture; their errors keep the available client-go
   detail. Process-global stderr never supplies a cluster's diagnosis.
@@ -83,14 +91,17 @@ Rules:
 
 ### Rebuild wiring invariant
 
-`rebuildClusterSubsystem` wires rebuilt client transports to the cluster's
-EXISTING auth manager (`buildClusterClientsWithManager`). Rejected: building
-around a fresh manager and swapping afterwards — transports then report to a
-discarded manager, auth failures block all traffic forever while the tracked
-manager stays valid, and `RetryClusterAuth` no-ops.
+`rebuildClusterSubsystem` wires rebuilt clients to the cluster's existing auth
+manager before discovery (`buildClusterClientsWithManager`). Every client
+generation has its own `authstate.ClientTransport`. Replacing or removing the
+clients retires that transport's failure reports. Late requests still return
+their own errors to the caller.
 
 ### Refresh runtime invariant
 
+- Before recovery withdraws a serving cluster's routes, its lifecycle moves
+  to `reconnecting`. Even when the first probe succeeds, refresh waits for
+  the replacement routes. A successful probe alone cannot resume reads.
 - Recovery order: rebuild clients → establish a never-started refresh runtime →
   schedule the rebuilt manager → update aggregate routing → start catalog state
   and streams.

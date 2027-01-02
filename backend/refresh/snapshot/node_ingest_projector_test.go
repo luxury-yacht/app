@@ -85,12 +85,12 @@ func TestNewNodeIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 	}
 
 	wantAgg := projectNodeOverviewFact(node)
-	gotAgg, ok := bundle.Aggregate.(nodeOverviewFact)
+	gotAgg, ok := nodeObservation.Read(bundle.Facts)
 	if !ok {
-		t.Fatalf("Aggregate half is %T, want nodeOverviewFact", bundle.Aggregate)
+		t.Fatalf("retained fact is %T, want nodeOverviewFact", bundle.Facts)
 	}
 	if !reflect.DeepEqual(gotAgg, wantAgg) {
-		t.Fatalf("Aggregate half mismatch:\n got=%#v\nwant=%#v", gotAgg, wantAgg)
+		t.Fatalf("retained fact mismatch:\n got=%#v\nwant=%#v", gotAgg, wantAgg)
 	}
 
 	catalogProject := objectcatalog.SummaryProjector(meta.ClusterID, nodepkg.Identity)
@@ -108,12 +108,12 @@ func TestNewNodeIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 
 	nodeProject := objectmapnode.NewNodeProjector(nodepkg.ObjectMapNode.Status, nodepkg.ObjectMapNode.ActionFacts, nil)
 	wantNode := nodeProject(meta.ClusterID, node)
-	gotNode, ok := bundle.ObjectMap.(objectmapnode.Node)
+	gotNode, ok := bundle.Relationships, bundle.Relationships != nil
 	if !ok {
-		t.Fatalf("ObjectMap half is %T, want objectmapnode.Node", bundle.ObjectMap)
+		t.Fatalf("relationship node is %T, want objectmapnode.Node", bundle.Relationships)
 	}
-	if !reflect.DeepEqual(gotNode, wantNode) {
-		t.Fatalf("ObjectMap half mismatch:\n got=%#v\nwant=%#v", gotNode, wantNode)
+	if !reflect.DeepEqual(*gotNode, wantNode) {
+		t.Fatalf("relationship node mismatch:\n got=%#v\nwant=%#v", gotNode, wantNode)
 	}
 }
 

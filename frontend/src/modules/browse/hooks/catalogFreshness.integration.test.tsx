@@ -12,7 +12,7 @@
  */
 
 import { act } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { CatalogItem } from '@/core/refresh/types';
@@ -90,18 +90,11 @@ const ringCatalog = async (cluster: TestCluster) => {
       'catalog',
       `catalog:${doorbell}`
     );
-    // Doorbells coalesce before the view re-reads (resourceStreamManager.ts UPDATE_COALESCE_MS).
-    await vi.advanceTimersByTimeAsync(200);
   });
   await app.settle();
 };
 
-afterEach(() => {
-  vi.useRealTimers();
-});
-
 beforeEach(() => {
-  vi.useFakeTimers();
   dev = app.cluster({ name: 'dev', context: 'alpha' });
   stg = app.cluster({ name: 'stg', context: 'beta' });
   app.namespaces(dev, ['argocd']);

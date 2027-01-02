@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -18,9 +19,8 @@ func podSchedulingFailure(pod *corev1.Pod) string {
 	return ""
 }
 
-func podAttentionConditionCauses(aggregate any) []AttentionCause {
-	pod, ok := aggregate.(streamrows.PodAggregate)
-	if !ok || pod.SchedulingFailure == "" {
+func podAttentionConditionCauses(pod streamrows.PodAggregate) []AttentionCause {
+	if pod.SchedulingFailure == "" {
 		return nil
 	}
 	return []AttentionCause{signalCause(attentionSignalPodUnschedulable, attentionPolicyForSignal(attentionSignalPodUnschedulable), pod.SchedulingFailure)}
@@ -43,8 +43,8 @@ func nodeAttentionConditions(conditions []corev1.NodeCondition) []corev1.NodeCon
 	return active
 }
 
-func nodeAttentionConditionCauses(aggregate any) []AttentionCause {
-	node, ok := aggregate.(nodeOverviewFact)
+func nodeAttentionConditionCauses(aggregate observation.Value) []AttentionCause {
+	node, ok := nodeObservation.Read(aggregate)
 	if !ok || len(node.AttentionConditions) == 0 {
 		return nil
 	}

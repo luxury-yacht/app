@@ -31,6 +31,17 @@ Shared rules and table modes live in [large data](large-data.md).
   resource) and no flat identity copies, plus stable projected fields; the
   envelope carries backend predicates, facets, exactness flags,
   partial/degraded issues, and an object revision reference.
+- A maintained table reads the rows, cursor or anchor, order revision,
+  totals, filter choices and source version from one publication. Concurrent
+  readers share the index. A watch update waits until the page and its metadata
+  are complete. A namespace relist publishes its deletes and upserts together,
+  leaving sibling namespaces intact.
+- The Network table copies Service endpoint counts, the EndpointSlice source
+  revision and table rows under the source read lock. Release it before
+  filtering or sorting. The copy must never read another source.
+- Cached results stay immutable through delivery. A page that downgrades
+  facet accuracy owns the descriptors it changes, even if another page
+  uses the same cached rows and filter choices.
 - CPU/memory usage is joined at serve, with no metric-domain query contracts
   ([resource metrics](resource-metrics.md)); metric sorts (`usageSortValue`)
   use the same keyset cursor as every sort.
@@ -46,11 +57,11 @@ Shared rules and table modes live in [large data](large-data.md).
   `backend/refresh/snapshot/typed_table_query.go`).
 - Typed builders serve a query page when the scope carries a query
   (`query.Enabled`), otherwise a bounded window. The window is the canonical
-  snapshot for object panels, counts, and other snapshot consumers. Rejected:
-  deleting it as a "path consolidation" — it is not redundant. A query-backed
-  table holds `query` demand (base live scope plus current page); a consumer
-  needing the window holds separate `snapshot` demand. Both share one live
-  source and its readiness/permission/source clocks.
+  snapshot for object panels, counts, and other bounded consumers. A
+  `query` lease is a placeholder for a table. It opens no subscription.
+  A `snapshot` lease requests the exact page or bounded window its owner
+  consumes. The two answers have distinct scopes, even when the backend
+  shares one underlying source observation.
 - Single-namespace tables are query-backed too (`baseScope =
   namespace:<name>`), so paging semantics match every scope.
 - Every issue has a `summary` (the few words the table's footer shows, and the same for issues
@@ -76,7 +87,7 @@ A request addresses its page exactly one way (validated server-side):
 
 | Field | Contract |
 | --- | --- |
-| `continue` | Opaque backend-minted keyset cursor. Every engine-served response carries `previous` and `continue`; the client keeps no token stack. |
+| `continue` | An opaque keyset cursor from the backend. The client holds only the current page's `previous` and `continue` cursors for adjacent pages. Previous from page two opens the query without a cursor so page one includes new leading rows. |
 | `anchor.*` | Full object reference (`clusterId` equals the request cluster; version, kind, name required). Serves the page-aligned window containing it plus `anchor: {found, rank, reason}`. A missing anchor serves the first page with `reason: "filtered" \| "not-found" \| "unlisted" \| "unavailable"` in one round trip. API Resources uses `unlisted` for a definition that exists without a served kind row and `unavailable` when the catalog cannot verify the definition. |
 | `startRank` | 0-based offset for numbered jumps, offered only while `totalIsExact`; past-the-end starts clamp to the last aligned page. |
 
@@ -86,6 +97,11 @@ A request addresses its page exactly one way (validated server-side):
   footer positions stay client-derived. Rejected: rank on every cursor page —
   the O(rank) walk failed the position-honesty gate at ~2× the worst page-serve
   budget at 250k ([Current Browse Budget](large-data-measurements.md#current-browse-budget)).
+- `orderRevision` is an opaque equality token for matching row keys and their
+  active sort values. Compare it only within the same query. The store maintains
+  the unfiltered token with its sort index. Filtered queries combine the matching
+  entries during the existing count scan. A change to another column leaves the
+  token alone unless the row enters or leaves the result.
 - Anchors resolve to engine row keys in the serve layer, never the engine. A typed kind
   whose adapter has no `AnchorKey` cannot be anchor-jumped to, and a typed jump does not
   check the UID. The catalog does, and reports a recreated object as `not-found`.
@@ -93,46 +109,80 @@ A request addresses its page exactly one way (validated server-side):
   never replay jumps. A held jump re-fires on sort, filter, or page-size change
   (no bounce to page 1), clears on manual pagination, and retries with the
   anchor when a cursor is rejected mid-jump.
-- Export walks compare the raw `sourceVersions["object"]` clock per page, never
-  the folded `sourceVersion` token, which differs per page. The first drift restarts the
-  walk once; a second delivers the export with a visible "data changed during export"
+- Export walks compare the raw `sourceVersions["object"]` clock across pages.
+  The folded `sourceVersion` token varies by page. Browse computes the clock
+  from the keys and resource versions of all matching objects, independent of
+  the cursor. An off-page edit counts even if the sort order is unchanged.
+  Changes outside the result have no effect. The first change restarts the walk.
+  A second delivers the export with a visible "data changed during export"
   notification. Failed, blocked, or empty pages reject outright.
 
 ## Liveness Contract for Query-Backed Tables
 
-Query pages are one-shot; liveness comes from refetching, never from mutating
-displayed rows in place.
+Each mounted page declares a complete cluster-scoped query. The server sends
+the initial answer and replaces the page when its inputs change. The renderer
+treats each published result as immutable.
 
 ### Shared frontend mechanics
 
-- `useCursorPageSession` owns cursors and footer position for typed and Browse queries, and
-  its `useQuerySearch` owns the search debounce.
-- `executeQueryPageRequest` delivers results only to the current request owner;
-  data access still owns acquisition, fetch, read, and release. Adapter policies
-  stay out of it: typed queries own declarative scopes, warm-up retry,
-  anchors, and failed-navigation rollback; Browse owns imperative cursor
-  requests, quiet-request coalescing with one trailing re-read, and its warm-up and error
-  policies.
-- Every query scope is one-shot for every domain (`hasOneShotQuery`); only base
-  scopes stream.
-- `useLiveScope` (`modules/resource-grid/useLiveQueryRead.ts`) is a reader's live lease:
-  query demand on the domain's base scope. `useLiveQueryRead` reads one whole query (Browse
-  facets, resource discovery) once per scope and again per live signal.
-- `useQueryStreamSignal` (core refresh hooks) owns query signal identity. Snapshot leases
-  need no hook: the orchestrator refetches each scope with snapshot demand once per
-  declared clock advance, however many consumers hold it.
+- `useCursorPageSession` owns cursors and footer position for typed and Browse
+  queries. It exposes controls only for the applied page. A table reused
+  across clusters waits for the destination's saved filters and sort before
+  the first query. `useQuerySearch` owns the search debounce.
+- A jump belongs to the destination cluster, view and namespace. An All
+  Namespaces table must leave a jump into one namespace for that table,
+  even when both tables share the same view ID.
+- A failed page change, including a numbered jump, restores the previous
+  page's controls and subscription. An anchor landing on page one resumes
+  at the start of the query so later inserts cannot move the view with the object.
+- When no matches remain beyond a cursor in its direction, the engine
+  signals `cursorInvalid` so the table returns to page one. The shared page
+  session also resets when a settled exact total rules out the page number
+  despite a surviving cursor. An empty first page is a valid result.
+- A cursor can survive an insert ahead of it paired with a removal after
+  it. The total and the rows on a full middle page can both stay the same
+  while its position changes. After page one, a changed exact total or
+  `orderRevision` triggers one seek to the intended position unless the
+  last page still lines up. This can cost one seek for changes entirely
+  after the page. During the handoff to the new cursor, keep the counted
+  position for comparison on the next ordinary update. This defers a second
+  correction without starting a seek loop. A failed correction during navigation restores
+  the previous page. Approximate totals never trigger a seek.
+- A denied page clears the rows and controls. A retry at the same address
+  compares the last exact total and order revision to repair a moved cursor.
+  A new access generation discards that address and comparison state.
+- Browse and custom resource queries send namespace filters only for explicit
+  selections or pinned namespaces. In All Namespaces a change in the list of
+  available namespaces updates the choices without changing the page address.
+- `watchQueryPage` leases a page through data access and follows its scoped
+  store entry. A second viewer receives the existing result. Releasing one
+  viewer keeps the query alive until its last consumer leaves.
+- Typed queries reset paging on a changed filter, sort or page size. They
+  retain a held anchor for the new order and restore the previous cursor on
+  failed navigation. A cluster, domain or selector change clears the applied
+  page before the next render. Permissions and namespace access changes
+  invalidate in-flight work even when the query string stays the same.
+- Browse metadata and the layout's resource discovery lease use complete
+  queries. Export walks use fresh finite reads and retain their own cursors,
+  even when the visible table has the same page size. A failed page or a
+  catalog still loading rejects the walk before any file is offered.
 
 ### Guarantees
 
-- Typed queries refetch when a declared `signalVersions` source clock or stream
-  acknowledgement identity changes, never on payload applies or refresh timestamps, so
-  responses cannot echo into queries. Older in-flight responses are rejected.
-- When a query lease reads, and what a fallback poll does, is in
-  [data freshness](data-freshness.md#retention-and-leases). A fallback reread asks for the
-  current cursor page, which keeps the position and the one-page retention bound.
-- Update latency is one stream coalescing window (`UPDATE_COALESCE_MS`) plus one query
-  round-trip (tens of milliseconds at 100k rows), or the poll cadence plus the
-  round-trip for poll-backed domains.
+- Each exact scope receives its own result, including a newly selected page
+  on a healthy connection. The live watch finishes partial catalog pages.
+  While paused, the refresh orchestrator retries a partial catalog read
+  once per leased address until a final answer, release, or resume. This
+  applies to discovery and filter choices as well as the visible page.
+  Partial and final deliveries advance the page position only once.
+  Replacement results for an old subscription cannot overwrite a new page.
+- [Refresh leases and readiness](data-freshness.md#retention-and-leases)
+  govern startup and reactivation. A foreground request while paused uses a
+  finite read. The orchestrator holds it through cluster warm-up while the
+  lease is active. Automatic replacements resume with a fresh watch.
+- The backend owns coalescing, periodic builds and recovery. A stream
+  acknowledgement, quiet connection or failed live read cannot start a
+  client polling loop.
 - Value-based keyset cursors (sort value + row key) survive concurrent inserts
   and deletes without skips or duplicates, and metric sorts tolerate
   metrics-revision advances. A cursor whose anchor context disappears reports
@@ -141,4 +191,4 @@ displayed rows in place.
   ([quiet refresh](../frontend/gridtable-resource-tables.md#quiet-refresh)).
 - Unchanged rows and refs are reused between refetches of the same query page. Metric-bearing
   and event-churn families share refs only, because their projected values normally
-  change ([measurements](large-data-measurements.md#resource-row-efficiency-measurements)).
+  change. Sharing stays local to the consumer ([measurements](large-data-measurements.md#resource-row-efficiency-measurements)).

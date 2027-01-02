@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -63,11 +65,11 @@ func (s *DesktopService) RequestPanelView(ctx context.Context, windowName, clust
 	return s.panelWindows.RequestPanelView(windowName, clusterID, panelID, request)
 }
 
-func (s *DesktopService) PublishDockedPanels(ctx context.Context, windowName string, groups []panelwindow.WorkspaceGroup) error {
+func (s *DesktopService) ApplyWorkspaceCommand(ctx context.Context, windowName string, edit panelwindow.WorkspaceEdit) (uint64, error) {
 	if err := validatePanelCommandCaller(ctx, windowName); err != nil {
-		return err
+		return 0, err
 	}
-	return s.panelWindows.PublishDockedPanels(windowName, groups)
+	return s.panelWindows.ApplyWorkspaceCommand(windowName, edit)
 }
 
 func (s *DesktopService) RequestClusterTabTransfer(ctx context.Context, windowName string, request panelwindow.ClusterTabTransferRequest) error {
@@ -98,11 +100,11 @@ func (s *DesktopService) FailClusterTabTransfer(ctx context.Context, windowName,
 	return s.panelWindows.FailClusterTabTransfer(windowName, transferID)
 }
 
-func (s *DesktopService) CloseClusterView(ctx context.Context, windowName, clusterID string) (bool, error) {
+func (s *DesktopService) CloseClusterView(ctx context.Context, windowName, clusterID string, page int64) (bool, error) {
 	if err := validatePanelCommandCaller(ctx, windowName); err != nil {
 		return false, err
 	}
-	return s.panelWindows.CloseClusterView(ctx, windowName, clusterID)
+	return s.panelWindows.CloseClusterView(ctx, windowName, clusterID, page)
 }
 
 func (s *DesktopService) AcknowledgeClusterPanelClose(ctx context.Context, windowName, transactionID string, allowed bool) error {

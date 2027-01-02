@@ -12,7 +12,7 @@ import (
 )
 
 func TestClusterOperationCoordinatorSameClusterSupersedes(t *testing.T) {
-	coord := newClusterOperationCoordinator()
+	coord := &clusterOperationCoordinator{sessions: &clusterSessions{}}
 
 	firstStarted := make(chan struct{})
 	firstCanceled := make(chan struct{})
@@ -68,7 +68,7 @@ func TestClusterOperationCoordinatorSameClusterSupersedes(t *testing.T) {
 }
 
 func TestClusterOperationCoordinatorDifferentClustersRunConcurrently(t *testing.T) {
-	coord := newClusterOperationCoordinator()
+	coord := &clusterOperationCoordinator{sessions: &clusterSessions{}}
 
 	release := make(chan struct{})
 	startA := make(chan struct{})
@@ -133,7 +133,6 @@ func TestClusterOperationCoordinatorDifferentClustersRunConcurrently(t *testing.
 
 func TestAppRunClusterOperationSuppressesCancellation(t *testing.T) {
 	app := newClusterRuntimeTestFixture(t)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
 
 	firstStarted := make(chan struct{})
 
@@ -166,7 +165,7 @@ func TestAppRunClusterOperationSuppressesCancellation(t *testing.T) {
 }
 
 func TestBackgroundClusterOperationYieldsToForegroundWork(t *testing.T) {
-	coord := newClusterOperationCoordinator()
+	coord := &clusterOperationCoordinator{sessions: &clusterSessions{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	started, done := make(chan struct{}), make(chan struct{})
@@ -190,38 +189,38 @@ func TestBackgroundClusterOperationYieldsToForegroundWork(t *testing.T) {
 }
 
 func TestQueuedClusterCallbackSurvivesForegroundSupersession(t *testing.T) {
-	coord := newClusterOperationCoordinator()
-	slot, first, _, cancelFirst := coord.begin(context.Background(), "cluster-a", clusterOperationSupersede)
-	defer coord.end("cluster-a", slot, first, cancelFirst)
-	_, queued, queuedCtx, cancelQueued := coord.begin(context.Background(), "cluster-a", clusterOperationQueue)
-	defer coord.end("cluster-a", slot, queued, cancelQueued)
-	_, foreground, _, cancelForeground := coord.begin(context.Background(), "cluster-a", clusterOperationSupersede)
-	defer coord.end("cluster-a", slot, foreground, cancelForeground)
+	coord := &clusterOperationCoordinator{sessions: &clusterSessions{}}
+	slot, first, _, cancelFirst := coord.sessions.acquireOperation(context.Background(), "cluster-a", clusterOperationSupersede)
+	defer coord.sessions.releaseOperation("cluster-a", slot, first, cancelFirst)
+	_, queued, queuedCtx, cancelQueued := coord.sessions.acquireOperation(context.Background(), "cluster-a", clusterOperationQueue)
+	defer coord.sessions.releaseOperation("cluster-a", slot, queued, cancelQueued)
+	_, foreground, _, cancelForeground := coord.sessions.acquireOperation(context.Background(), "cluster-a", clusterOperationSupersede)
+	defer coord.sessions.releaseOperation("cluster-a", slot, foreground, cancelForeground)
 	require.NoError(t, queuedCtx.Err(), "admitted callback must retain its opportunity to check current intent and reconcile")
 }
 
 func TestQueuedClusterCallbackRunsAfterSupersessionAndHonorsParentCancellation(t *testing.T) {
 	for _, cancelParent := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelParent), func(t *testing.T) {
-			coord := newClusterOperationCoordinator()
+			coord := &clusterOperationCoordinator{sessions: &clusterSessions{}}
 			parent, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			slot, producer, _, endProducer := coord.begin(t.Context(), "cluster-a", clusterOperationSupersede)
+			slot, producer, _, endProducer := coord.sessions.acquireOperation(t.Context(), "cluster-a", clusterOperationSupersede)
 			slot.running <- struct{}{}
 			ran := false
 			finished := make(chan error, 1)
 			go func() {
 				finished <- coord.runWithAdmission(parent, "cluster-a", func(context.Context) error { ran = true; return nil }, clusterOperationQueue)
 			}()
-			require.Eventually(t, func() bool { coord.mu.Lock(); defer coord.mu.Unlock(); return len(slot.cancels) == 2 }, time.Second, time.Millisecond)
-			_, next, _, endNext := coord.begin(t.Context(), "cluster-a", clusterOperationSupersede)
+			require.Eventually(t, func() bool { return coord.sessions.activeOperations("cluster-a") == 2 }, time.Second, time.Millisecond)
+			_, next, _, endNext := coord.sessions.acquireOperation(t.Context(), "cluster-a", clusterOperationSupersede)
 			if cancelParent {
 				cancel()
 			}
 			<-slot.running
 			err := <-finished
-			coord.end("cluster-a", slot, producer, endProducer)
-			coord.end("cluster-a", slot, next, endNext)
+			coord.sessions.releaseOperation("cluster-a", slot, producer, endProducer)
+			coord.sessions.releaseOperation("cluster-a", slot, next, endNext)
 			if cancelParent {
 				require.ErrorIs(t, err, context.Canceled)
 				require.False(t, ran)
@@ -236,7 +235,7 @@ func TestQueuedClusterCallbackRunsAfterSupersessionAndHonorsParentCancellation(t
 // A login helper can go on after it was cancelled. Work that waits for it, and is no longer
 // wanted, must not go on waiting too.
 func TestCancelledClusterOperationStopsWaitingForTheRunningOne(t *testing.T) {
-	coord := newClusterOperationCoordinator()
+	coord := &clusterOperationCoordinator{sessions: &clusterSessions{}}
 	started, login, loggedIn := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(loggedIn)
@@ -252,9 +251,7 @@ func TestCancelledClusterOperationStopsWaitingForTheRunningOne(t *testing.T) {
 		finished <- coord.runWithAdmission(ctx, "cluster-a", func(context.Context) error { return errors.New("ran beside the login") }, clusterOperationWait)
 	}()
 	require.Eventually(t, func() bool {
-		coord.mu.Lock()
-		defer coord.mu.Unlock()
-		return len(coord.slots["cluster-a"].cancels) == 2
+		return coord.sessions.activeOperations("cluster-a") == 2
 	}, time.Second, time.Millisecond)
 	cancel()
 
@@ -264,4 +261,12 @@ func TestCancelledClusterOperationStopsWaitingForTheRunningOne(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("cancelled work still waits for the login")
 	}
+}
+
+func TestClusterWorkRequiresAnExplicitIdentity(t *testing.T) {
+	coord := &clusterOperationCoordinator{sessions: &clusterSessions{}}
+	ran := false
+	err := coord.run(t.Context(), "", func(context.Context) error { ran = true; return nil })
+	require.ErrorIs(t, err, errOperationRequiresCluster)
+	require.False(t, ran)
 }

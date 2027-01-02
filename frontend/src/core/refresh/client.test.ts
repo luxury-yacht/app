@@ -77,6 +77,22 @@ describe('fetchSnapshot', () => {
     }
   });
 
+  test('releasing a page during backoff cancels the retry before another GET', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    globalThis.fetch = fetchMock;
+    const { fetchSnapshot } = await import('./client');
+    const controller = new AbortController();
+    const outcome = fetchSnapshot('catalog', { signal: controller.signal }).catch(
+      (error: unknown) => error
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+    await vi.runAllTimersAsync();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
+  });
+
   test('stops after three network attempts and preserves the final failure', async () => {
     vi.useFakeTimers();
     const failure = new TypeError('Failed to fetch');
@@ -167,9 +183,21 @@ describe('fetchSnapshot', () => {
     }
   });
 
+  test('sends a fresh page read without resubmitting a completed job or reusing its old validator', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ status: 304 });
+    globalThis.fetch = fetchMock;
+    const { fetchSnapshot } = await import('./client');
+    await fetchSnapshot('nodes', { scope: 'cluster-a|', fresh: true, ifNoneMatch: 'old-page' });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(new URL(url, 'http://wails.localhost').searchParams.get('fresh')).toBe('true');
+    expect(init.headers?.['If-None-Match']).toBeUndefined();
+  });
+
   test('fetches snapshot data with scope and conditional headers', async () => {
     const responseBody = {
       domain: 'namespace-workloads',
+      scope: 'team-a',
       version: 2,
       checksum: 'abc123',
       generatedAt: 1700000000000,
@@ -218,6 +246,7 @@ describe('fetchSnapshot', () => {
   test('manual refresh waits for the uncached backend job before reading the snapshot', async () => {
     const snapshot = {
       domain: 'object-details',
+      scope: 'cluster-a|object',
       version: 2,
       checksum: 'fresh',
       generatedAt: 1700000000000,

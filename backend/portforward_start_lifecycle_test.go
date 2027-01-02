@@ -16,7 +16,7 @@ func TestPortForwardStartupResultOwnsSessionLifetime(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fixture := newOperationsCoordinatorFixture(t)
 				operations := fixture.coordinator
-				setTestAppRuntimeReady(t, fixture.runtime.Lifecycle, context.Background())
+				setTestAppRuntimeReady(t, fixture.runtime.signals, context.Background())
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				session := &portForwardSessionInternal{

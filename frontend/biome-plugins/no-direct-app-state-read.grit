@@ -1,0 +1,91 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+  // A namespace exposes every read as a callback, even through re-exports.
+  // Named commands let each read rule validate the exact method selected.
+  or {
+    `import * as $api from $facade`,
+    `export * from $facade`,
+    `export * as $api from $facade`,
+    `import($facade)`
+  } as $wildcard where {
+    $facade <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$",
+    register_diagnostic(
+      span = $wildcard,
+      message = "Use named commands from backend-api. Route reads through dataAccess or appStateAccess.",
+      severity = "error"
+    )
+  },
+  or {
+    member_expression(object=$owner, property=$method),
+    subscript_expression(index=$method),
+    or {
+      `const $method = $source`,
+      `let $method = $source`
+    } where { $method <: r"(?s)^\{.*" },
+    call_expression(function=$callee) where {
+      $callee <: or {
+        r"^\w+$" as $method,
+        `$method.bind`,
+        `$method.call`,
+        `$method.apply`,
+        member_expression(property=$method),
+        subscript_expression(index=$method),
+        // Preserve calls through a parenthesized or type-asserted expression.
+        $method where { $callee <: not call_expression() }
+      }
+    },
+    or {
+      `import { $method } from $module`,
+      `export { $method } from $module`
+    } where { $module <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$" }
+  } as $reference where {
+    $method <: contains $name where {
+      or {
+        // These stores own their own callbacks into the app-state broker.
+        and {
+          $name <: r"^['\"]?GetFavorite(?:Clusters|s)['\"]?$",
+          $filename <: not r".*src/core/persistence/favorites\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?GetClusterTabOrder['\"]?$",
+          $filename <: not r".*src/core/persistence/clusterTabOrder\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?GetClusterAllowedNamespaces['\"]?$",
+          $filename <: not r".*src/core/settings/clusterAllowedNamespaces\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?MatchThemeForCluster['\"]?$",
+          $filename <: not r".*src/core/settings/appPreferences\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?GetNativeWindowDescriptor['\"]?$",
+          $filename <: not r".*src/core/panel-windows/index\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?GetGridTablePersistence['\"]?$",
+          $filename <: not r".*src/shared/components/tables/persistence/gridTablePersistence\.ts$"
+        },
+        and {
+          $name <: r"^['\"]?Get(?:Selection|KubernetesAPIClient)Diagnostics['\"]?$",
+          $filename <: not r".*src/core/refresh/client\.ts$"
+        },
+        $name <: r"^['\"]?(?:Get(?:AppInfo|AppLogs(?:Since)?|AppSettings|ClusterFindingIgnores|CostProviders|Kubeconfigs|PanelWorkspace|ShellSessionBacklog|Themes|ZoomLevel)|List(?:NamedWorkspaces|NodeDrains|PortForwards|RuntimeOperations|ShellSessions))['\"]?$"
+      }
+    },
+    // Saving an override for restoration does not perform a read. Calling
+    // the saved method still goes through this check.
+    $reference <: not within `const $saved = $reference` where {
+      $program <: contains `const $owner = window.__storybookBackendOverrides`,
+      $program <: contains `$owner.$method = $saved`,
+      $program <: not contains call_expression(function=$saved)
+    },
+    register_diagnostic(
+      span = $reference,
+      message = "Route app state reads through appStateAccess (core/app-state-access/readers.ts).",
+      severity = "error"
+    )
+  }
+}

@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => ({
     OpenClusterWindow: vi.fn(),
     GetNativeWindowDescriptor: vi.fn(),
     OpenPanelWorkspaceObject: vi.fn(),
-    PublishDockedPanels: vi.fn(),
     AcknowledgePanelWorkspaceReady: vi.fn(),
     BeginPanelWindowOpen: vi.fn(),
     AcknowledgePanelWindowReady: vi.fn(),
@@ -64,7 +63,6 @@ import {
   onWorkspaceCloseRequested,
   openClusterWindow,
   openPanelWorkspaceObject,
-  publishDockedPanels,
   publishPanelWindowGroup,
   requestPanelTabClose,
   requestPanelTabTransfer,
@@ -155,9 +153,9 @@ describe('native panel-window transport', () => {
   it('delegates every command with complete owner, cluster, and object identity', async () => {
     await openClusterWindow('workspace-2', 'cluster-1');
     expect(mocks.backend.OpenClusterWindow).toHaveBeenCalledWith('workspace-2', 'cluster-1');
-    expect(await closeClusterView('workspace-2', 'cluster-1')).toBe(false);
+    expect(await closeClusterView('workspace-2', 'cluster-1', 7)).toBe(false);
     await acknowledgeClusterPanelClose('panel-1', 'close-1', false);
-    expect(mocks.backend.CloseClusterView).toHaveBeenCalledWith('workspace-2', 'cluster-1');
+    expect(mocks.backend.CloseClusterView).toHaveBeenCalledWith('workspace-2', 'cluster-1', 7);
     expect(mocks.backend.AcknowledgeClusterPanelClose).toHaveBeenCalledWith(
       'panel-1',
       'close-1',
@@ -165,7 +163,6 @@ describe('native panel-window transport', () => {
     );
     const group = { clusterId: 'cluster-1', groupId: 'group-1', tabs: [], activePanelId: '' };
     await openPanelWorkspaceObject('workspace-2', tabTransfer.tab);
-    await publishDockedPanels('workspace-2', []);
     await acknowledgePanelWorkspaceReady('workspace-2', 7);
     await beginPanelWindowOpen('workspace-1', snapshot);
     await acknowledgePanelWindowReady('panel-1', 'transfer-1');
@@ -185,7 +182,6 @@ describe('native panel-window transport', () => {
       'workspace-2',
       tabTransfer.tab
     );
-    expect(mocks.backend.PublishDockedPanels).toHaveBeenCalledWith('workspace-2', []);
     expect(mocks.backend.AcknowledgePanelWorkspaceReady).toHaveBeenCalledWith('workspace-2', 7);
     expect(mocks.backend.BeginPanelWindowOpen).toHaveBeenCalledWith('workspace-1', snapshot);
     expect(mocks.backend.AcknowledgePanelWindowReady).toHaveBeenCalledWith('panel-1', 'transfer-1');

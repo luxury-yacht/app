@@ -10,7 +10,7 @@ import './NsViewMap.css';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { ALL_NAMESPACES_SCOPE, isAllNamespaces } from '@modules/namespace/constants';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
-import { isMapSnapshotLoading } from '@modules/object-map/mapSnapshotStatus';
+import { useMapSnapshotStatus } from '@modules/object-map/mapSnapshotStatus';
 import ObjectMap from '@modules/object-map/ObjectMap';
 import { useObjectMapNavigation } from '@modules/object-map/objectMapNavigation';
 import {
@@ -18,6 +18,7 @@ import {
   OBJECT_MAP_MAX_NODES,
 } from '@modules/object-map/objectMapScope';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
+import ClusterDataPausedState from '@shared/components/ClusterDataPausedState';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import { useNavigateToView } from '@shared/hooks/useNavigateToView';
 import { useRefreshDomainHandle } from '@/core/data-access';
@@ -47,10 +48,11 @@ const NsViewMap: React.FC<NsViewMapProps> = ({ namespace }) => {
       source: 'namespace-map-fetch',
     });
   }, []);
+  const enabled = Boolean(mapScope);
   const { state: snapshot } = useRefreshDomainHandle({
     domain: 'object-map',
     scope: mapScope,
-    enabled: Boolean(mapScope),
+    enabled,
     preserveState: true,
     fetchOnEnable: 'startup',
     onFetchError: handleFetchError,
@@ -62,7 +64,11 @@ const NsViewMap: React.FC<NsViewMapProps> = ({ namespace }) => {
   );
 
   const payload = snapshot.data as ObjectMapSnapshotPayload | null;
-  const loading = isMapSnapshotLoading(snapshot.status) && !payload;
+  const { loading, showPausedEmptyState } = useMapSnapshotStatus(
+    snapshot.status,
+    enabled,
+    Boolean(payload)
+  );
 
   if (namespace === ALL_NAMESPACES_SCOPE) {
     return (
@@ -90,7 +96,9 @@ const NsViewMap: React.FC<NsViewMapProps> = ({ namespace }) => {
           />
         )}
         {!loading && !payload && !snapshot.error && (
-          <div className="namespace-map__message">No data yet.</div>
+          <div className="namespace-map__message">
+            {showPausedEmptyState ? <ClusterDataPausedState /> : 'No data yet.'}
+          </div>
         )}
       </div>
     </div>

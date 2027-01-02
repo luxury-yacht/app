@@ -3,8 +3,6 @@ package backend
 import (
 	"fmt"
 	"os"
-	"sync"
-	"time"
 
 	"github.com/luxury-yacht/app/backend/refresh/system"
 )
@@ -86,14 +84,4 @@ func (a *RefreshCoordinator) handlePermissionIssues(issues []system.PermissionIs
 		// NOTE: Per-cluster auth recovery is now handled by the auth manager via 401 responses.
 		// Permission issues without cluster context are logged but not auto-recovered.
 	}
-}
-
-// transportFailureState tracks transport failures for a single cluster.
-// This allows isolated recovery per-cluster without affecting other clusters.
-type transportFailureState struct {
-	mu                sync.Mutex
-	failureCount      int
-	windowStart       time.Time
-	rebuildInProgress bool
-	lastRebuild       time.Time
 }

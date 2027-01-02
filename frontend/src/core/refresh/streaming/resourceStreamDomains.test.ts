@@ -6,20 +6,15 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { type ResourceStreamDomain, refreshDomainContract } from '../domainRegistry';
 import {
-  COMPLETE_RESYNC_STREAM_DOMAINS,
   DOORBELL_STREAM_DOMAINS,
   type DoorbellDomain,
-  domainSupportsSourceClock,
-  isClusterScopedDomain,
-  isCompleteResyncStreamDomain,
   isSupportedDomain,
   RESOURCE_STREAM_DOMAINS,
-  type ResourceDomain,
-  resourceStreamDomainDescriptors,
 } from './resourceStreamDomains';
 
-const EXPECTED_DOMAINS: ResourceDomain[] = [
+const EXPECTED_DOMAINS: ResourceStreamDomain[] = [
   'pods',
   'namespace-workloads',
   'namespace-config',
@@ -35,7 +30,7 @@ const EXPECTED_DOMAINS: ResourceDomain[] = [
   'nodes',
 ];
 
-const CLUSTER_SCOPED_DOMAINS = new Set<ResourceDomain>([
+const CLUSTER_SCOPED_DOMAINS = new Set<ResourceStreamDomain>([
   'cluster-rbac',
   'cluster-storage',
   'cluster-config',
@@ -56,81 +51,64 @@ const EXPECTED_DOORBELL_DOMAINS: DoorbellDomain[] = [
   'cluster-identities',
   'cluster-best-practices',
   'cluster-api-resources',
+  'catalog-diff',
+  'object-map',
+  'object-yaml',
+  'object-helm-values',
+  'object-helm-manifest',
+  'object-maintenance',
 ];
 
 describe('resource stream domain descriptors', () => {
   it('covers every streamed resource domain exactly once', () => {
     expect(RESOURCE_STREAM_DOMAINS).toEqual(EXPECTED_DOMAINS);
     expect(new Set(RESOURCE_STREAM_DOMAINS).size).toBe(EXPECTED_DOMAINS.length);
-    expect(resourceStreamDomainDescriptors).toHaveLength(EXPECTED_DOMAINS.length);
   });
 
-  it('declares scope and metrics behavior for every domain', () => {
-    resourceStreamDomainDescriptors.forEach((descriptor) => {
-      expect(isClusterScopedDomain(descriptor.domain)).toBe(
-        CLUSTER_SCOPED_DOMAINS.has(descriptor.domain)
+  it('identifies the cluster-only tables and the table requiring complete resync', () => {
+    const inventory = refreshDomainContract.domainInventory;
+    expect(
+      RESOURCE_STREAM_DOMAINS.filter(
+        (domain) => inventory[domain].behaviorClass === 'complete-resync-stream'
+      )
+    ).toEqual(['namespace-helm']);
+    for (const domain of RESOURCE_STREAM_DOMAINS) {
+      const { selectors } = inventory[domain].scopeContract;
+      expect(selectors.length === 1 && selectors[0] === 'cluster').toBe(
+        CLUSTER_SCOPED_DOMAINS.has(domain)
       );
-      expect('supportsMultiCluster' in descriptor).toBe(false);
-    });
-  });
-
-  it('derives COMPLETE-only resource stream domains from the shared inventory', () => {
-    expect(Array.from(COMPLETE_RESYNC_STREAM_DOMAINS)).toEqual(['namespace-helm']);
-    EXPECTED_DOMAINS.forEach((domain) => {
-      expect(isCompleteResyncStreamDomain(domain)).toBe(domain === 'namespace-helm');
-    });
-  });
-
-  it('exposes domain guards from the descriptor table', () => {
-    EXPECTED_DOMAINS.forEach((domain) => {
-      expect(isSupportedDomain(domain)).toBe(true);
-      expect(isClusterScopedDomain(domain)).toBe(CLUSTER_SCOPED_DOMAINS.has(domain));
-    });
-    expect(isSupportedDomain('not-a-domain')).toBe(false);
+    }
   });
 
   it('keeps doorbell domains distinct from resource table domains', () => {
-    expect(DOORBELL_STREAM_DOMAINS).toEqual(EXPECTED_DOORBELL_DOMAINS);
+    expect(new Set(DOORBELL_STREAM_DOMAINS)).toEqual(new Set(EXPECTED_DOORBELL_DOMAINS));
     expect(RESOURCE_STREAM_DOMAINS).toEqual(EXPECTED_DOMAINS);
-    expect(isSupportedDomain('catalog')).toBe(true);
-    expect(isSupportedDomain('cluster-events')).toBe(true);
-    expect(isSupportedDomain('namespace-events')).toBe(true);
-    expect(isSupportedDomain('namespace-metrics')).toBe(true);
-
-    expect(domainSupportsSourceClock('catalog', 'catalog')).toBe(true);
-    expect(domainSupportsSourceClock('cluster-events', 'event')).toBe(true);
-    expect(domainSupportsSourceClock('namespace-events', 'event')).toBe(true);
-    expect(domainSupportsSourceClock('namespace-metrics', 'metric')).toBe(true);
-    expect(domainSupportsSourceClock('catalog', 'object')).toBe(false);
-    expect(domainSupportsSourceClock('cluster-attention', 'attention')).toBe(true);
+    for (const domain of EXPECTED_DOORBELL_DOMAINS) {
+      expect(isSupportedDomain(domain)).toBe(true);
+    }
+    expect(isSupportedDomain('container-logs')).toBe(false);
+    expect(isSupportedDomain('not-a-domain')).toBe(false);
   });
 
-  // Locks the frontend descriptor table to the backend-authored projection
-  // contract. The same JSON file (refresh-domain-contract.json) is the
-  // source of truth for both: this test ensures scopeKind on the frontend
-  // matches the backend descriptor's ScopeKind, and pins which stream
-  // domains declare the metric source clock (live usage is joined onto the
-  // base rows at serve by the backend).
-  it('matches the backend-authored projection contract', async () => {
-    const { refreshDomainContract: loadedRefreshDomainContract } = await import(
-      '@/core/refresh/domainRegistry'
+  it('declares the clocks and scope-level completion required by the resource projections', () => {
+    const clocks = new Map(
+      refreshDomainContract.domains.map((entry) => [entry.domain, entry.sourceClocks ?? []])
     );
-    const contractDomains = loadedRefreshDomainContract.resourceStream.domains;
-    const sourceClocksByDomain = new Map(
-      loadedRefreshDomainContract.domains.map((entry) => [entry.domain, entry.sourceClocks ?? []])
-    );
-    expect(Object.keys(contractDomains).sort()).toEqual([...EXPECTED_DOMAINS].sort());
+    expect(clocks.get('catalog')).toContain('catalog');
+    expect(clocks.get('catalog')).not.toContain('object');
+    expect(clocks.get('cluster-events')).toContain('event');
+    expect(clocks.get('namespace-events')).toContain('event');
+    expect(clocks.get('namespace-metrics')).toContain('metric');
+    expect(clocks.get('cluster-attention')).toContain('attention');
 
-    const metricClockDomains = resourceStreamDomainDescriptors
-      .filter((descriptor) => sourceClocksByDomain.get(descriptor.domain)?.includes('metric'))
-      .map((descriptor) => descriptor.domain)
-      .sort();
+    const metricClockDomains = RESOURCE_STREAM_DOMAINS.filter((domain) =>
+      clocks.get(domain)?.includes('metric')
+    ).sort();
     expect(metricClockDomains).toEqual(['namespace-workloads', 'nodes', 'pods']);
 
-    for (const descriptor of resourceStreamDomainDescriptors) {
-      const entry = contractDomains[descriptor.domain];
-      expect(entry, `contract missing entry for ${descriptor.domain}`).toBeDefined();
-      expect(entry.completeIsScopeLevel, `${descriptor.domain} completeIsScopeLevel`).toBe(true);
+    for (const domain of RESOURCE_STREAM_DOMAINS) {
+      const entry = refreshDomainContract.resourceStream.domains[domain];
+      expect(entry.completeIsScopeLevel, `${domain} completeIsScopeLevel`).toBe(true);
     }
   });
 });

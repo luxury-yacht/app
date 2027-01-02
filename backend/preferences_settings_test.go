@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -18,7 +20,6 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
-	"k8s.io/client-go/rest"
 )
 
 type settingsMetricsPoller struct {
@@ -51,25 +52,6 @@ func (r *failingSettingsReporter) SetEnabled(enabled bool) error {
 	return r.err
 }
 
-func ensurePreferencesLoaded(t testing.TB, preferences *PreferencesService) PreferencesSnapshot {
-	t.Helper()
-	snapshot, err := preferences.EnsureLoaded()
-	require.NoError(t, err)
-	return snapshot
-}
-
-func updatePreference(preferences *PreferencesService, key string, value any) error {
-	_, err := preferences.UpdateAppPreferences(UpdateAppPreferencesRequest{
-		Changes: []AppPreferenceChange{{Key: key, Value: value}},
-	})
-	return err
-}
-
-func updatePreferences(preferences *PreferencesService, changes ...AppPreferenceChange) error {
-	_, err := preferences.UpdateAppPreferences(UpdateAppPreferencesRequest{Changes: changes})
-	return err
-}
-
 func TestAppStatePathResolversDoNotCreateDirectories(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("HOME", filepath.Join(base, "home"))
@@ -77,7 +59,7 @@ func TestAppStatePathResolversDoNotCreateDirectories(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(base, "cache"))
 	t.Setenv("APPDATA", filepath.Join(base, "appdata"))
 	preferences := NewPreferencesService(nil, nil, nil)
-	uiState := NewUIStateStore()
+	uiState := newTestUIStateStore()
 	favorites := NewFavoritesService()
 
 	settingsPath, err := preferences.getSettingsFilePath()
@@ -93,21 +75,6 @@ func TestAppStatePathResolversDoNotCreateDirectories(t *testing.T) {
 	require.Equal(t, filepath.Dir(settingsPath), filepath.Dir(persistencePath))
 	require.Equal(t, filepath.Dir(settingsPath), filepath.Dir(favoritesPath))
 	require.NoDirExists(t, cachePath)
-}
-
-func setTestConfigEnv(t *testing.T) {
-	t.Helper()
-	baseDir := t.TempDir()
-	t.Setenv("HOME", baseDir)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(baseDir, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(baseDir, ".cache"))
-	t.Setenv("APPDATA", filepath.Join(baseDir, "AppData", "Roaming"))
-}
-
-func writeTestFileWithParents(t *testing.T, path string, data []byte, mode os.FileMode) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, data, mode))
 }
 
 func TestClearAppStateRemovesCacheDir(t *testing.T) {
@@ -716,36 +683,37 @@ func TestAppPreferenceFractionalIntegersTruncateTowardZero(t *testing.T) {
 	require.Equal(t, 500, settings.ObjectPanelDockedRightWidth)
 }
 
+func installRateLimitedTestClient(t *testing.T, runtime *ClusterRuntimeManager) *mutableKubernetesRateLimiter {
+	t.Helper()
+	meta := ClusterMeta{ID: "cluster-a", Name: "Cluster A"}
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, "http://127.0.0.1:1"), Context: "test-context"}
+	cfg, err := runtime.buildRestConfig(t.Context(), readKubeconfig(selection), meta, nil)
+	require.NoError(t, err)
+	runtime.sessions.seedClient(meta.ID, &clusterClients{meta: meta, restConfig: cfg})
+	return cfg.RateLimiter.(*mutableKubernetesRateLimiter)
+}
+
 func TestAppSetKubernetesClientRateLimitsUpdatesExistingClients(t *testing.T) {
 	setTestConfigEnv(t)
 
 	app := newSettingsEffectsTestFixture(t)
-	app.ClusterRuntime.kubeAPIMetrics = newKubernetesAPIMetricsRegistry()
-	limiter := newMutableKubernetesRateLimiter(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
-		"cluster-a": {
-			meta:        ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
-			rateLimiter: limiter,
-			restConfig:  &rest.Config{QPS: float32(preferenceschema.DefaultKubernetesClientQPS), Burst: preferenceschema.DefaultKubernetesClientBurst},
-		},
-	}
-	app.ClusterRuntime.kubeAPIMetrics.getOrCreate(ClusterMeta{ID: "cluster-a", Name: "Cluster A"}, preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
+	limiter := installRateLimitedTestClient(t, app.ClusterRuntime)
 
 	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyKubernetesClientQPS, 150))
 	qps, burst := limiter.Limits()
 	require.Equal(t, 150, qps)
 	require.Equal(t, preferenceschema.DefaultKubernetesClientBurst, burst)
-	require.Equal(t, float32(150), app.ClusterRuntime.clusterClients["cluster-a"].restConfig.QPS)
-	require.Equal(t, preferenceschema.DefaultKubernetesClientBurst, app.ClusterRuntime.clusterClients["cluster-a"].restConfig.Burst)
+	require.Equal(t, float32(150), app.ClusterRuntime.clusterClientsForID("cluster-a").requestConfig().QPS)
+	require.Equal(t, preferenceschema.DefaultKubernetesClientBurst, app.ClusterRuntime.clusterClientsForID("cluster-a").requestConfig().Burst)
 
 	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyKubernetesClientBurst, 450))
 	qps, burst = limiter.Limits()
 	require.Equal(t, 150, qps)
 	require.Equal(t, 450, burst)
-	require.Equal(t, float32(150), app.ClusterRuntime.clusterClients["cluster-a"].restConfig.QPS)
-	require.Equal(t, 450, app.ClusterRuntime.clusterClients["cluster-a"].restConfig.Burst)
+	require.Equal(t, float32(150), app.ClusterRuntime.clusterClientsForID("cluster-a").requestConfig().QPS)
+	require.Equal(t, 450, app.ClusterRuntime.clusterClientsForID("cluster-a").requestConfig().Burst)
 
-	rows := app.ClusterRuntime.kubeAPIMetrics.snapshot(time.Now())
+	rows := app.ClusterRuntime.sessions.snapshotMetrics(time.Now())
 	require.Len(t, rows, 1)
 	require.Equal(t, 150, rows[0].ConfiguredQPS)
 	require.Equal(t, 450, rows[0].ConfiguredBurst)
@@ -1116,35 +1084,6 @@ func TestNormalizeSettingsFileNilUsesCompleteDefaults(t *testing.T) {
 	require.Equal(t, []Theme{defaultTheme()}, settings.Preferences.Themes)
 }
 
-// nonDefaultValue picks a valid value other than the preference's default.
-func nonDefaultValue(p preferenceschema.Preference) any {
-	switch p.Type {
-	case preferenceschema.Boolean:
-		return !p.Default.(bool)
-	case preferenceschema.Enum:
-		for _, option := range p.Options {
-			if option != p.Default {
-				return option
-			}
-		}
-	case preferenceschema.Color:
-		return "#123456"
-	case preferenceschema.String:
-		return "HH:mm"
-	case preferenceschema.Integer:
-		for _, option := range p.IntOptions {
-			if option != p.Default {
-				return option
-			}
-		}
-		if p.Max != nil {
-			return *p.Max
-		}
-		return p.Default.(int) + 1
-	}
-	panic("no non-default value for " + p.Key)
-}
-
 // appSettingsJSON reads AppSettings by the JSON names the frontend uses.
 func appSettingsJSON(t *testing.T, settings *AppSettings) map[string]any {
 	t.Helper()
@@ -1214,15 +1153,7 @@ func TestEveryPreferenceSurvivesSaveAndReload(t *testing.T) {
 func TestAppUpdateAppPreferencesAppliesAtomicBatch(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
-	app.ClusterRuntime.kubeAPIMetrics = newKubernetesAPIMetricsRegistry()
-	limiter := newMutableKubernetesRateLimiter(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
-		"cluster-a": {
-			meta:        ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
-			rateLimiter: limiter,
-			restConfig:  &rest.Config{QPS: float32(preferenceschema.DefaultKubernetesClientQPS), Burst: preferenceschema.DefaultKubernetesClientBurst},
-		},
-	}
+	limiter := installRateLimitedTestClient(t, app.ClusterRuntime)
 
 	response, err := app.Preferences.UpdateAppPreferences(UpdateAppPreferencesRequest{Changes: []AppPreferenceChange{
 		{Key: preferenceschema.KeyAppearanceMode, Value: "dark"},
@@ -1344,12 +1275,12 @@ func TestSettingsEffectDispatcherRetimesEveryConnectedCluster(t *testing.T) {
 	app := newSettingsEffectsTestFixture(t)
 	first := &settingsMetricsPoller{}
 	second := &settingsMetricsPoller{}
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{
 		"cluster-a": {Manager: refresh.NewManager(nil, nil, nil, first, nil)},
 		"cluster-b": {Manager: refresh.NewManager(nil, nil, nil, second, nil)},
 		"cluster-c": nil,
 		"cluster-d": {},
-	}
+	})
 	settings := getDefaultAppSettings()
 	settings.MetricsRefreshIntervalMs = 4321
 
@@ -1404,19 +1335,11 @@ func TestSettingsEffectDispatcherAppliesEveryRoute(t *testing.T) {
 	reporter := &recordingErrorReporter{}
 	app := newSettingsEffectsTestFixture(t)
 	app.ErrorReporting.reporter = reporter
-	app.ClusterRuntime.kubeAPIMetrics = newKubernetesAPIMetricsRegistry()
-	rateLimiter := newMutableKubernetesRateLimiter(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
-		"cluster-a": {
-			meta:        ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
-			rateLimiter: rateLimiter,
-			restConfig:  &rest.Config{QPS: float32(preferenceschema.DefaultKubernetesClientQPS), Burst: preferenceschema.DefaultKubernetesClientBurst},
-		},
-	}
+	rateLimiter := installRateLimitedTestClient(t, app.ClusterRuntime)
 	metricsPoller := &settingsMetricsPoller{}
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{
 		"cluster-a": {Manager: refresh.NewManager(nil, nil, nil, metricsPoller, nil)},
-	}
+	})
 	require.NotNil(t, app.Refresh.containerLogsTargetLimiter)
 	initialSession := app.Refresh.containerLogsTargetLimiter.StartSession("cluster-a", "initial-default")
 	initialTargets := make([]string, preferenceschema.DefaultObjPanelLogsTargetGlobalLimit+1)
@@ -1623,13 +1546,4 @@ func TestSettingsFileWithRemovedBackgroundRefreshKeyStillLoads(t *testing.T) {
 	saved, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	require.NotContains(t, string(saved), `"background"`)
-}
-
-// clusterIDOf is the ID of the cluster a "path:context" selection opens.
-func clusterIDOf(selection string) string {
-	parsed, err := parseKubeconfigSelection(selection)
-	if err != nil {
-		panic(err)
-	}
-	return clusterMetaForSelection(parsed).ID
 }

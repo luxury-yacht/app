@@ -18,6 +18,7 @@ import {
   buildGridTableStorageKey,
   computeClusterHash,
 } from '@shared/components/tables/persistence/gridTablePersistence';
+import { clearAllGridTableState } from '@shared/components/tables/persistence/gridTablePersistenceReset';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -162,7 +163,7 @@ describe('useNamespaceGridTablePersistence', () => {
     expect(table('namespace-config').sortConfig).toEqual({ key: 'name', direction: 'asc' });
 
     await act(async () => {
-      table('namespace-config').onSortChange({ key: 'name', direction: 'desc' });
+      table('namespace-config').setSortConfig({ key: 'name', direction: 'desc' });
     });
     await flushSaves();
     expect(saved()).toEqual({
@@ -172,14 +173,14 @@ describe('useNamespaceGridTablePersistence', () => {
       },
     });
 
+    app.backend.answer('ClearGridTablePersistence', () => ({ revision: 1, removed: 1 }));
     await act(async () => {
-      table('namespace-config').resetState();
+      await clearAllGridTableState();
     });
     await flushSaves();
 
     expect(table('namespace-config').sortConfig).toEqual(DEFAULT_SORT);
-    expect(app.backend.calls('DeleteGridTablePersistence')).toEqual([
-      [await namespaceTableKey(dev, 'namespace-config')],
-    ]);
+    expect(app.backend.calls('ClearGridTablePersistence')).toHaveLength(1);
+    expect(app.backend.calls('DeleteGridTablePersistence')).toHaveLength(0);
   });
 });

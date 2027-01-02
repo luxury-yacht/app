@@ -18,6 +18,7 @@ import { isTableNoValueText } from '@shared/components/tables/tableNoValue';
 
 import type { BrokerReadDiagnosticsEntry } from '@/core/read-diagnostics';
 import { REFRESH_DOMAIN_DESCRIPTORS } from '../../domainRegistry';
+import type { ResourceStreamTelemetrySummary } from '../../streaming/resourceStreamManager';
 import type { RefreshDomain } from '../../types';
 import type { TelemetryStreamStatus } from '../../types.generated';
 import type {
@@ -30,13 +31,6 @@ import type {
   DiagnosticsRow,
 } from './diagnosticsPanelTypes';
 import { formatLastUpdated } from './diagnosticsPanelUtils';
-
-export interface ResourceStreamRecoveryStats {
-  resyncCount: number;
-  fallbackCount: number;
-  lastResyncReason?: string;
-  lastFallbackReason?: string;
-}
 
 const STREAM_LABELS: Record<string, string> = {
   resources: 'Resources',
@@ -118,13 +112,13 @@ const callerStatsFor = (
   };
 };
 
-const TRANSPORT_TOOLTIP_SUFFIX = 'its poll interval is only the stream-down fallback';
-
 // resolveHealth folds status, health and staleness into ONE badge. The previous
 // table stated the same fact in three columns (HEALTH, STATUS and part of
 // TELEMETRY), which made a healthy row as loud as a broken one.
-const resolveHealth = (row: DiagnosticsRow): ClusterDataHealth => {
-  const error = scopeError(row);
+const isInactive = (row: DiagnosticsRow, health: string) =>
+  health.includes('inactive') || (row.status === 'idle' && !row.streamActive);
+
+const healthTooltip = (row: DiagnosticsRow): string => {
   const parts = [`Status: ${row.status}`, `Health: ${row.healthStatus}`];
   if (row.healthTooltip) {
     parts.push(row.healthTooltip);
@@ -132,7 +126,12 @@ const resolveHealth = (row: DiagnosticsRow): ClusterDataHealth => {
   if (row.stale) {
     parts.push('Data is stale');
   }
-  const tooltip = parts.join(' • ');
+  return parts.join(' • ');
+};
+
+const resolveHealth = (row: DiagnosticsRow): ClusterDataHealth => {
+  const tooltip = healthTooltip(row);
+  const error = scopeError(row);
   const health = row.healthStatus.toLowerCase();
 
   // A recorded error or a permission denial is a real fault even on a scope
@@ -143,7 +142,7 @@ const resolveHealth = (row: DiagnosticsRow): ClusterDataHealth => {
   // Inactivity outranks every remaining failure classification. A scope that is
   // not running has no stream to be unhealthy about and no refresh to be stale
   // from; reporting it as degraded implies a problem the user does not have.
-  if (health.includes('inactive') || row.status === 'idle') {
+  if (isInactive(row, health)) {
     return { label: 'inactive', tone: 'inactive', tooltip };
   }
   if (health.includes('unhealthy')) {
@@ -163,29 +162,15 @@ const resolveFeed = (
   transport: { label: string; streamed: boolean }
 ): { feed: string; feedTooltip: string } => {
   const interval = row.interval && row.interval !== NO_VALUE ? row.interval : null;
-  const pollingOff = row.pollingStatus === 'disabled' || row.pollingStatus === 'paused';
-
-  if (!transport.streamed) {
-    return {
-      feed: interval ? `Poll ${interval}` : 'Poll',
-      feedTooltip: `${row.domain} has no stream; ${row.pollingTooltip ?? 'it refreshes on its poll interval'}`,
-    };
-  }
-  let suffix = 'poll';
-  if (pollingOff) {
-    suffix = `poll ${row.pollingStatus}`;
-  } else if (interval) {
-    suffix = `${interval} poll`;
-  }
+  const poll = interval && row.pollingStatus !== 'disabled' ? `${interval} poll` : null;
+  const schedule = row.pollingStatus === 'paused' ? 'paused' : poll;
   return {
-    feed: `${transport.label} · ${suffix}`,
-    feedTooltip:
-      `${row.domain} is fed by the ${transport.label} stream; ${TRANSPORT_TOOLTIP_SUFFIX}. ${row.pollingTooltip ?? ''}`.trim(),
+    feed: schedule ? `${transport.label} · ${schedule}` : transport.label,
+    feedTooltip: [row.modeTooltip, row.pollingTooltip].filter(Boolean).join(' • '),
   };
 };
 
-// resolveActivity is the work this scope has done: polls that succeeded and
-// failed, plus how long the last build took.
+// Count result builds for this exact scope and report the duration of its latest build.
 const resolveActivity = (row: DiagnosticsRow): { activity: string; activityTooltip: string } => {
   const segments: string[] = [];
   if (row.telemetrySuccess !== undefined) {
@@ -240,7 +225,7 @@ const buildScopeDetails = (
 export interface ClusterDataRowInput {
   rows: DiagnosticsRow[];
   clusterNames: Record<string, string>;
-  streamStatsByClusterDomain: Record<string, ResourceStreamRecoveryStats>;
+  streamStatsByClusterDomain: Record<string, ResourceStreamTelemetrySummary>;
   brokerReads: BrokerReadDiagnosticsEntry[];
 }
 
@@ -295,101 +280,130 @@ export const buildClusterDataRows = ({
     });
 
     domainNames.forEach((domain, domainIndex) => {
-      // A level-1 row is the cluster's last child when no domain follows it;
-      // its children then draw no pass-through rule at level 1.
-      const lastDomain = domainIndex === domainNames.length - 1;
       const scopeRows = (domains.get(domain) ?? [])
         .slice()
         .sort((left, right) => compareStrings(left.rowKey, right.rowKey));
-      const transport = transportForDomain(domain);
-      const stats = streamStatsByClusterDomain[`${clusterId}::${domain}`];
-      const callers = callerStatsFor(brokerReads, clusterId, domain);
-      const label = scopeRows[0]?.label ?? domain;
-
-      // Domain-level facts ride on the scope row when there is only one scope,
-      // and on a group row when several scopes share the domain.
-      const domainFacts: ClusterDataDetail[] = [
-        ...(transport.streamed
-          ? [
-              { label: 'Resyncs', value: String(stats?.resyncCount ?? 0) },
-              {
-                label: 'Fallbacks',
-                value: String(stats?.fallbackCount ?? 0),
-                ...(stats?.lastFallbackReason ? { tooltip: stats.lastFallbackReason } : {}),
-              },
-            ]
-          : []),
-        { label: 'Callers', value: String(callers.callerCount) },
-        { label: 'Requests', value: String(callers.callerRequests) },
-        ...(callers.callerBlocked > 0
-          ? [{ label: 'Blocked', value: String(callers.callerBlocked) }]
-          : []),
-        ...(callers.callerErrors > 0
-          ? [{ label: 'Caller errors', value: String(callers.callerErrors) }]
-          : []),
-      ];
-
-      const grouped = scopeRows.length > 1;
-      if (grouped) {
-        out.push({
-          kind: 'domain',
-          rowKey: `domain::${clusterId}::${domain}`,
-          clusterId,
-          domain,
-          label,
-          summary: [
-            transport.streamed ? transport.label : 'Poll only',
-            ...domainFacts.map((fact) => `${fact.label} ${fact.value}`),
-            pluralize(scopeRows.length, 'scope'),
-          ].join(' · '),
-          summaryTooltip: callers.callerTooltip ?? '',
-          depth: 1,
-          guides: [],
-          connector: lastDomain ? 'end' : 'tee',
-        });
-      }
-
-      scopeRows.forEach((row, scopeIndex) => {
-        const lastScope = scopeIndex === scopeRows.length - 1;
-        const { feed, feedTooltip } = resolveFeed(row, transport);
-        const { activity, activityTooltip } = resolveActivity(row);
-        const parentGuide: ClusterDataGuide = lastDomain ? 'blank' : 'line';
-        const guides = grouped ? [parentGuide] : [];
-        let connector: ClusterDataConnector = lastDomain ? 'end' : 'tee';
-        if (grouped) {
-          connector = lastScope ? 'end' : 'tee';
-        }
-        out.push({
-          kind: 'scope',
-          rowKey: `scope::${clusterId}::${domain}::${row.rowKey}`,
-          clusterId,
-          domain,
-          domainLabel: grouped ? '' : label,
-          depth: grouped ? 2 : 1,
-          guides,
-          connector,
-          scope: scopeWithoutCluster(row.scope, clusterName),
-          // The tooltip keeps the untrimmed scope so nothing is lost.
-          scopeTooltip: row.scopeTooltip ?? row.scope,
-          ...(row.scopeEntry ? { scopeEntry: row.scopeEntry } : {}),
-          health: resolveHealth(row),
-          feed,
-          feedTooltip,
-          count: row.countDisplay,
-          ...(row.countTooltip ? { countTooltip: row.countTooltip } : {}),
-          ...(row.countClassName ? { countClassName: row.countClassName } : {}),
-          updated: row.lastUpdated,
-          updatedTooltip: row.lastUpdatedTooltip,
-          activity,
-          activityTooltip,
-          error: scopeError(row),
-          details: buildScopeDetails(row, grouped ? [] : domainFacts),
-        });
+      appendDomainRows(out, {
+        domain,
+        clusterId,
+        clusterName,
+        scopeRows,
+        lastDomain: domainIndex === domainNames.length - 1,
+        stats: streamStatsByClusterDomain[`${clusterId}::${domain}`],
+        callers: callerStatsFor(brokerReads, clusterId, domain),
       });
     });
   });
   return out;
 };
+
+interface DomainBranch {
+  clusterId: string;
+  clusterName: string;
+  domain: RefreshDomain;
+  scopeRows: DiagnosticsRow[];
+  lastDomain: boolean;
+  stats?: ResourceStreamTelemetrySummary;
+  callers: ReturnType<typeof callerStatsFor>;
+}
+
+function appendDomainRows(out: ClusterDataRow[], branch: DomainBranch) {
+  const { clusterId, domain, scopeRows, lastDomain, stats, callers } = branch;
+  const transport = transportForDomain(domain);
+  const label = scopeRows[0]?.label ?? domain;
+
+  // Domain-level facts ride on the scope row when there is only one scope,
+  // and on a group row when several scopes share the domain.
+  const domainFacts: ClusterDataDetail[] = [
+    ...(transport.streamed
+      ? [
+          {
+            label: 'Resyncs',
+            value: String(stats?.resyncCount ?? 0),
+            tooltip: stats?.lastResyncReason,
+          },
+        ]
+      : []),
+    { label: 'Callers', value: String(callers.callerCount) },
+    { label: 'Requests', value: String(callers.callerRequests) },
+    ...(callers.callerBlocked > 0
+      ? [{ label: 'Blocked', value: String(callers.callerBlocked) }]
+      : []),
+    ...(callers.callerErrors > 0
+      ? [{ label: 'Caller errors', value: String(callers.callerErrors) }]
+      : []),
+  ];
+
+  const grouped = scopeRows.length > 1;
+  if (grouped) {
+    out.push({
+      kind: 'domain',
+      rowKey: `domain::${clusterId}::${domain}`,
+      clusterId,
+      domain,
+      label,
+      summary: [
+        transport.label,
+        ...domainFacts.map((fact) => `${fact.label} ${fact.value}`),
+        pluralize(scopeRows.length, 'scope'),
+      ].join(' · '),
+      summaryTooltip: callers.callerTooltip ?? '',
+      depth: 1,
+      guides: [],
+      connector: lastDomain ? 'end' : 'tee',
+    });
+  }
+
+  scopeRows.forEach((row, index) => {
+    out.push(scopeLeaf(branch, row, index === scopeRows.length - 1, domainFacts));
+  });
+}
+
+function scopeLeaf(
+  branch: DomainBranch,
+  row: DiagnosticsRow,
+  lastScope: boolean,
+  domainFacts: ClusterDataDetail[]
+): ClusterDataRow {
+  const { clusterId, clusterName, domain, scopeRows, lastDomain } = branch;
+  const transport = transportForDomain(domain);
+  const grouped = scopeRows.length > 1;
+  const label = row.label;
+  const { feed, feedTooltip } = resolveFeed(row, transport);
+  const { activity, activityTooltip } = resolveActivity(row);
+  const parentGuide: ClusterDataGuide = lastDomain ? 'blank' : 'line';
+  const guides = grouped ? [parentGuide] : [];
+  let connector: ClusterDataConnector = lastDomain ? 'end' : 'tee';
+  if (grouped) {
+    connector = lastScope ? 'end' : 'tee';
+  }
+  return {
+    kind: 'scope',
+    rowKey: `scope::${clusterId}::${domain}::${row.rowKey}`,
+    clusterId,
+    domain,
+    domainLabel: grouped ? '' : label,
+    depth: grouped ? 2 : 1,
+    guides,
+    connector,
+    scope: scopeWithoutCluster(row.scope, clusterName),
+    // The tooltip keeps the untrimmed scope so nothing is lost.
+    scopeTooltip: row.scopeTooltip ?? row.scope,
+    scopeEntry: row.scopeEntry,
+    health: resolveHealth(row),
+    feed,
+    feedTooltip,
+    count: row.countDisplay,
+    countTooltip: row.countTooltip,
+    countClassName: row.countClassName,
+    updated: row.lastUpdated,
+    updatedTooltip: row.lastUpdatedTooltip,
+    activity,
+    activityTooltip,
+    error: scopeError(row),
+    details: buildScopeDetails(row, grouped ? [] : domainFacts),
+  };
+}
 
 export const buildClusterDataSummary = (rows: ClusterDataRow[]): string => {
   const clusters = rows.filter((row) => row.kind === 'cluster').length;
@@ -491,7 +505,7 @@ export const buildConnectionsSummary = (rows: ConnectionsRow[]): string => {
     `${sessions} session${sessions === 1 ? '' : 's'}`,
   ];
   if (leaves > 0) {
-    parts.push(`${leaves} other leaf${leaves === 1 ? '' : 'ves'}`);
+    parts.push(`${leaves} other ${leaves === 1 ? 'leaf' : 'leaves'}`);
   }
   if (errors > 0) {
     parts.push(`${errors} error${errors === 1 ? '' : 's'}`);

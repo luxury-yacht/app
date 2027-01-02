@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,43 +11,13 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-func TestOpenKubeconfigSearchPathDialogUsesWailsDirectoryOptions(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	var options application.OpenFileDialogOptions
-	app.DesktopShell.openFileDialog = func(input *application.OpenFileDialogOptions) (string, error) {
-		options = *input
-		return "/selected", nil
-	}
-
-	selected, err := app.DesktopShell.OpenKubeconfigSearchPathDialog()
-
-	require.NoError(t, err)
-	require.Equal(t, "/selected", selected)
-	require.True(t, options.CanChooseDirectories)
-	require.False(t, options.CanChooseFiles)
-	require.Equal(t, "Select kubeconfig directory", options.Title)
-	require.NotEmpty(t, options.Directory)
-}
-
-// Dismissing the folder picker selects nothing and is not an error, including
-// Windows' "cancelled by user" dismissal.
-func TestOpenKubeconfigSearchPathDialogTreatsADismissedPickerAsNoSelection(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.DesktopShell.openFileDialog = func(*application.OpenFileDialogOptions) (string, error) {
-		return "", errors.New("cancelled by user")
-	}
-
-	selected, err := app.DesktopShell.OpenKubeconfigSearchPathDialog()
-
-	require.NoError(t, err)
-	require.Empty(t, selected)
+// Fixtures install an entire list at once. Windows can edit only a single path.
+func (a *WorkspaceCoordinator) SetKubeconfigSearchPaths(paths []string) error {
+	return a.runPreemptingSelectionMutation("set-kubeconfig-search-paths", func(*selectionMutation) error {
+		return a.saveKubeconfigSearchPaths(paths)
+	})
 }
 
 // createTempKubeconfig creates a temporary kubeconfig file for testing
@@ -442,9 +411,29 @@ func TestApp_GetKubeconfigSearchPathsDefaults(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 
-	paths, err := app.Preferences.GetKubeconfigSearchPaths()
+	paths, err := app.Preferences.KubeconfigSearchPaths()
 	require.NoError(t, err)
 	require.Equal(t, defaultKubeconfigSearchPaths(), paths)
+}
+
+func TestKubeconfigFolderEditsKeepChangesMadeWhilePickingAnotherFolder(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	first, peer, mine := t.TempDir(), t.TempDir(), t.TempDir()
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{first}))
+	// Both windows started with just the first directory.
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(peer, true))
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(mine, true))
+	paths, err := app.Preferences.KubeconfigSearchPaths()
+	require.NoError(t, err)
+	require.Equal(t, []string{first, peer, mine}, paths)
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(first, false))
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(first, false))
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPath(mine, false))
+	require.Error(t, app.Workspace.SetKubeconfigSearchPath(peer, false))
+	discovery, err := app.ClusterRuntime.GetKubeconfigs()
+	require.NoError(t, err)
+	require.Equal(t, []string{peer}, discovery.SearchPaths)
 }
 
 func TestApp_SetKubeconfigSearchPathsPersistsAndDiscovers(t *testing.T) {
@@ -475,7 +464,7 @@ func TestApp_SetKubeconfigSearchPathsPersistsAndDiscovers(t *testing.T) {
 func TestApp_SetKubeconfigSearchPathsPrunesSelectionsFromRemovedPaths(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.Preferences.appSettings = getDefaultAppSettings()
 	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{})
 	setRefreshServiceReadyForTest(app.Refresh)
@@ -502,28 +491,53 @@ func TestApp_SetKubeconfigSearchPathsPrunesSelectionsFromRemovedPaths(t *testing
 	metaA := clusterMetaForSelection(kubeconfigSelection{Path: configA, Context: "ctx-a"})
 	metaB := clusterMetaForSelection(kubeconfigSelection{Path: configB, Context: "ctx-b"})
 
-	app.ClusterRuntime.clusterClients[metaA.ID] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(metaA.ID, &clusterClients{
 		meta:              metaA,
 		kubeconfigPath:    configA,
 		kubeconfigContext: "ctx-a",
-	}
-	app.ClusterRuntime.clusterClients[metaB.ID] = &clusterClients{
+	})
+	app.ClusterRuntime.sessions.seedClient(metaB.ID, &clusterClients{
 		meta:              metaB,
 		kubeconfigPath:    configB,
 		kubeconfigContext: "ctx-b",
-	}
-	app.Refresh.refreshSubsystems[metaA.ID] = &system.Subsystem{}
-	app.Refresh.refreshSubsystems[metaB.ID] = &system.Subsystem{}
+	})
+	app.Refresh.resourceProjection.sessions.replaceRefresh(metaA.ID, &system.Subsystem{})
+	app.Refresh.resourceProjection.sessions.replaceRefresh(metaB.ID, &system.Subsystem{})
+
+	app.Workspace.workspaceSelectionsMu.Lock()
+	app.Workspace.setWorkspaceSelectionsLocked("reader", []string{selectionB})
+	app.Workspace.setWorkspaceSelectionsLocked("other", []string{selectionA, selectionB})
+	app.Workspace.workspaceSelectionsMu.Unlock()
+	app.Refresh.SetWindowVisibleCluster("reader", metaB.ID)
+	app.Refresh.SetWindowVisibleCluster("other", metaA.ID, metaB.ID)
 
 	require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{dirA}))
+
+	reader := app.Workspace.GetClusterWorkspaceStateForWindow("reader")
+	assert.Empty(t, reader.SelectedKubeconfigs)
+	assert.Empty(t, reader.VisibleClusterID)
+	assert.Equal(t, metaA.ID, app.Workspace.GetClusterWorkspaceStateForWindow("other").VisibleClusterID)
+	// Commands sent before the Settings change can arrive after retirement.
+	late := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
+		WindowID: "reader", VisibleClusterID: metaB.ID,
+	})
+	assert.Empty(t, late.State.VisibleClusterID)
+	other := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
+		WindowID: "other", VisibleClusterID: metaA.ID, ComparedClusterIDs: []string{metaB.ID},
+	})
+	assert.Equal(t, metaA.ID, other.State.VisibleClusterID)
+	app.Refresh.governorMu.Lock()
+	assert.NotContains(t, app.Refresh.comparedClustersLocked(), metaB.ID)
+	assert.NotContains(t, app.Refresh.governorPlanned, metaB.ID)
+	app.Refresh.governorMu.Unlock()
 
 	assert.Equal(t, []string{selectionA}, app.Workspace.GetSelectedKubeconfigs())
 	require.NotNil(t, app.Preferences.appSettings)
 	assert.Equal(t, []string{selectionA}, app.Preferences.appSettings.SelectedKubeconfigs)
 
-	_, kept := app.ClusterRuntime.clusterClients[metaA.ID]
+	_, kept := app.ClusterRuntime.snapshotClusterClients()[metaA.ID]
 	assert.True(t, kept)
-	_, removed := app.ClusterRuntime.clusterClients[metaB.ID]
+	_, removed := app.ClusterRuntime.snapshotClusterClients()[metaB.ID]
 	assert.False(t, removed)
 
 	settings, err := app.Preferences.loadSettingsFile()
@@ -579,7 +593,7 @@ func TestApp_SetKubeconfig(t *testing.T) {
 	t.Setenv("HOME", tempDir)
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Discover kubeconfigs first
 	err = app.ClusterRuntime.discoverKubeconfigs()
@@ -659,7 +673,7 @@ func TestApp_SetSelectedKubeconfigs(t *testing.T) {
 	t.Setenv("HOME", tempDir)
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.Workspace.kubeClientInitializer = func(context.Context) error { return nil }
 
 	require.NoError(t, app.ClusterRuntime.discoverKubeconfigs())
@@ -690,7 +704,7 @@ func TestApp_SetSelectedKubeconfigsAllowsSameContextNameFromDifferentFiles(t *te
 	t.Setenv("HOME", tempDir)
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.Workspace.kubeClientInitializer = func(context.Context) error { return nil }
 
 	require.NoError(t, app.ClusterRuntime.discoverKubeconfigs())
@@ -712,7 +726,7 @@ func TestApp_SetSelectedKubeconfigsRejectsDuplicateSelections(t *testing.T) {
 	t.Setenv("HOME", tempDir)
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.Workspace.kubeClientInitializer = func(context.Context) error { return nil }
 
 	require.NoError(t, app.ClusterRuntime.discoverKubeconfigs())
@@ -730,51 +744,11 @@ func TestApp_SetSelectedKubeconfigsClearsSelection(t *testing.T) {
 	t.Setenv("HOME", tempDir)
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.Workspace.selectedKubeconfigs = []string{"/path/to/config:ctx"}
 
 	require.NoError(t, app.Workspace.SetSelectedKubeconfigs(nil))
 	assert.Empty(t, app.Workspace.selectedKubeconfigs)
 	require.NotNil(t, app.Preferences.appSettings)
 	assert.Empty(t, app.Preferences.appSettings.SelectedKubeconfigs)
-}
-
-func TestApp_discoverKubeconfigs_noAutoSelection(t *testing.T) {
-	setTestConfigEnv(t)
-	// Setup temp directory with multiple kubeconfigs
-	tempDir := t.TempDir()
-	kubeDir := filepath.Join(tempDir, ".kube")
-	err := os.MkdirAll(kubeDir, 0755)
-	require.NoError(t, err)
-
-	configPath := createTempKubeconfig(t, kubeDir, "config", "default-context")
-	createTempKubeconfig(t, kubeDir, "test-config", "test-context")
-
-	// Override home directory for kubeconfig expansion.
-	t.Setenv("HOME", tempDir)
-
-	app := newWorkspaceCoordinatorTestFixture(t)
-	ctx := context.Background()
-
-	// Setup app state (avoid startup which has runtime calls)
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
-	app.Lifecycle.setupEnvironment()
-	err = app.ClusterRuntime.discoverKubeconfigs()
-	require.NoError(t, err)
-
-	// Verify kubeconfigs were discovered but not auto-selected
-	assert.True(t, app.Lifecycle.runtimeAvailable())
-	assert.NoError(t, app.Lifecycle.CtxOrBackground().Err())
-	assert.Len(t, app.ClusterRuntime.availableKubeconfigs, 2)
-	assert.Empty(t, app.Workspace.selectedKubeconfigs) // No auto-selection
-
-	// Verify default config is marked correctly
-	foundDefault := false
-	for _, kc := range app.ClusterRuntime.availableKubeconfigs {
-		if kc.IsDefault {
-			foundDefault = true
-			assert.Equal(t, configPath, kc.Path)
-		}
-	}
-	assert.True(t, foundDefault)
 }

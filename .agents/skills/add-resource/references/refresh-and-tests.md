@@ -2,8 +2,9 @@
 
 ## Tables and live updates
 
-- Rows come from the kind's `Stream` facet, with its row DTO in `backend/kind/streamrows`.
-  Snapshot and stream projections share row helpers and parity tests.
+- Identify the table's [projection path](../../refresh-subsystem/references/domain-wiring.md#streamed-tables)
+  before choosing a kind facet. Check [table and column consumers](../../../../docs/architecture/ownership.md#add-a-table-or-column)
+  of the row DTO.
 - Follow [domain wiring](../../refresh-subsystem/references/domain-wiring.md) for the
   snapshot builder, registration, permission gates, generated types, change signals,
   diagnostics, and frontend mappings. Frontend stream domains derive from the generated

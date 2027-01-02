@@ -341,9 +341,6 @@ const (
 
 	// ResourceStreamSubscriberBufferSize buffers per-subscriber resource stream deliveries.
 	ResourceStreamSubscriberBufferSize = 256
-
-	// ResourceStreamResumeBufferSize caps buffered resource updates per scope for resume tokens.
-	ResourceStreamResumeBufferSize = 1000
 )
 
 // Stream mux settings.

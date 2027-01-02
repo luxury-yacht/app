@@ -102,8 +102,8 @@ func helmSecretBundle(secret *corev1.Secret) ingest.Bundle {
 		secret.ResourceVersion = "1"
 	}
 	return ingest.Bundle{
-		Catalog:   objectcatalog.SummaryProjector("", secretpkg.Identity)(secret),
-		Aggregate: secretpkg.StreamDescriptor.AggregateRow(secret),
+		Catalog: objectcatalog.SummaryProjector("", secretpkg.Identity)(secret),
+		Facts:   secretpkg.StreamDescriptor.ProjectFacts(secret),
 	}
 }
 
@@ -170,6 +170,15 @@ func TestMapHelmReleaseCarriesCanonicalRef(t *testing.T) {
 		ClusterID: "cluster-a", Group: "helm.sh", Version: "v3", Kind: "HelmRelease",
 		Resource: "releases", Namespace: "default", Name: "app",
 	}, row.Ref)
+}
+
+func TestHelmReleaseCannotMoveOutOfItsStorageNamespace(t *testing.T) {
+	secret := helmReleaseSecret(t, newHelmRelease("app", "dev", 1, releasecommon.StatusDeployed, time.Now()))
+	secret.Namespace = "prod"
+	builder := syncedHelmBuilder(t, secret)
+	snap, err := builder.Build(t.Context(), "namespace:dev")
+	require.NoError(t, err)
+	require.Empty(t, snap.Payload.(NamespaceHelmSnapshot).Rows)
 }
 
 func TestNamespaceHelmBuilderAllNamespaces(t *testing.T) {

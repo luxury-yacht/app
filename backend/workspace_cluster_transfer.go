@@ -39,7 +39,7 @@ func (a *WorkspaceCoordinator) CommitClusterViewTransfer(source, target, cluster
 		if selection == "" || !slices.Contains(a.workspaceSelections[source], selection) || !slices.Contains(a.workspaceSelections[target], selection) {
 			return fmt.Errorf("cluster view transfer participant no longer displays the cluster")
 		}
-		if err := a.PanelWorkspaceDirectory().CommitGroupTransfer(transferID); err != nil {
+		if err := a.PanelWorkspaceDirectory().CommitViewTransfer(transferID, source, target, clusterID); err != nil {
 			return err
 		}
 		remaining := slices.DeleteFunc(slices.Clone(a.workspaceSelections[source]), func(value string) bool { return value == selection })

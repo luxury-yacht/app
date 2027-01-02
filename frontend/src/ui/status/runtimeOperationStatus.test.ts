@@ -144,7 +144,7 @@ describe('runtimeOperationStatusReducer', () => {
       ],
       portForwardSessions: [portForwardSession],
     };
-    expect(selectRuntimeOperationRows(state).portForwardSessions).toEqual([]);
+    expect(selectRuntimeOperationRows(state, 'cluster-a').portForwardSessions).toEqual([]);
     const next = runtimeOperationStatusReducer(state, {
       type: 'runtime-operations:list',
       operations: state.operations,
@@ -201,6 +201,38 @@ describe('runtimeOperationStatusReducer', () => {
 });
 
 describe('selectRuntimeOperationRows', () => {
+  it('hides other windows’ live sessions after the last tab closes without losing them on reopen', () => {
+    const state: RuntimeOperationStatusState = {
+      operationsLoaded: true,
+      operations: [
+        {
+          id: 'shell-1',
+          type: 'shell',
+          clusterId: 'cluster-a',
+          status: 'open',
+          startedAt: shellSession.startedAt,
+        },
+        {
+          id: 'pf-1',
+          type: 'port-forward',
+          clusterId: 'cluster-a',
+          status: 'active',
+          startedAt: portForwardSession.startedAt,
+        },
+      ],
+      shellSessions: [shellSession],
+      portForwardSessions: [portForwardSession],
+    };
+    expect(selectRuntimeOperationRows(state, '')).toEqual({
+      shellSessions: [],
+      portForwardSessions: [],
+    });
+    expect(selectRuntimeOperationRows(state, 'cluster-a')).toEqual({
+      shellSessions: [shellSession],
+      portForwardSessions: [portForwardSession],
+    });
+  });
+
   it('shows workflow detail rows before the runtime operation registry loads', () => {
     const state: RuntimeOperationStatusState = {
       operationsLoaded: false,
@@ -216,7 +248,7 @@ describe('selectRuntimeOperationRows', () => {
       ],
     };
 
-    const rows = selectRuntimeOperationRows(state);
+    const rows = selectRuntimeOperationRows(state, 'cluster-a');
 
     expect(rows.shellSessions.map((session) => session.sessionId)).toEqual(['newer', 'older']);
     expect(rows.portForwardSessions.map((session) => session.id)).toEqual([

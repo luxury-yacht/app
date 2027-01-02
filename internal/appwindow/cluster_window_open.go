@@ -1,8 +1,6 @@
 package appwindow
 
 import (
-	"fmt"
-
 	"github.com/google/uuid"
 	"github.com/luxury-yacht/app/internal/panelwindow"
 )
@@ -21,9 +19,6 @@ func (r *Registry) OpenClusterWindow(source, clusterID string) error {
 	if err := r.validateClusterTabRequest(source, request); err != nil {
 		return err
 	}
-	if err := r.validateClusterWindowOpen(clusterID); err != nil {
-		return err
-	}
 	transfer, err := r.reserveClusterTransferLocked(request)
 	if err != nil {
 		return err
@@ -34,11 +29,11 @@ func (r *Registry) OpenClusterWindow(source, clusterID string) error {
 }
 
 func (r *Registry) validateClusterWindowOpen(clusterID string) error {
-	r.clusterCloseMu.Lock()
-	defer r.clusterCloseMu.Unlock()
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
 	for _, pending := range r.clusterPanelCloses {
-		if pending.clusterID == clusterID {
-			return fmt.Errorf("cluster close is already pending")
+		if pending.clusterID == clusterID || (clusterID == "" && pending.caller == "") {
+			return panelwindow.WorkspaceConflict("a cluster is closing. Try again when it finishes.")
 		}
 	}
 	return nil

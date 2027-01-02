@@ -28,7 +28,9 @@ type execDiagnosticStore struct {
 }
 
 func (s *execDiagnosticStore) prepare(clusterID string, config *rest.Config) error {
-	if config.ExecProvider == nil {
+	// Only a host that handles MaybeRunExecWrapper at startup can redirect
+	// client-go back through its executable. Other hosts run the helper directly.
+	if s == nil || config.ExecProvider == nil {
 		return nil
 	}
 	// Keep client-go's command policy intact. Rewriting an allowlisted command
@@ -80,6 +82,9 @@ func (s *execDiagnosticStore) pathForCluster(clusterID string) (string, error) {
 }
 
 func (s *execDiagnosticStore) close() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true

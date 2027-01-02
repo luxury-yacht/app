@@ -137,14 +137,15 @@ export const selectDomainStreamTelemetry = (
   domain: string,
   clusterId = ''
 ): TelemetryStreamStatus | undefined => {
-  const matchingStream = (streams ?? []).filter(
-    (entry) => entry.name === streamName && (entry.clusterId ?? '') === clusterId
-  );
-  // Only a `domain` leaf names a refresh domain; target leaves key by
-  // something else entirely and must never be matched here.
-  return (
-    matchingStream.find((entry) => entry.leafKind === 'domain' && entry.leaf === domain) ??
-    selectStreamSocketTelemetry(streams, streamName, clusterId)
+  if (streamName !== 'resources') {
+    return selectStreamSocketTelemetry(streams, streamName, clusterId);
+  }
+  return (streams ?? []).find(
+    (entry) =>
+      entry.name === streamName &&
+      (entry.clusterId ?? '') === clusterId &&
+      entry.leafKind === 'domain' &&
+      entry.leaf === domain
   );
 };
 
@@ -161,8 +162,8 @@ export const selectDomainSnapshotTelemetry = (
       (entry.scope ?? '') === scope
   );
 
-// Combines a socket's own entries (sessions and connects) with the leaf
-// entries that carry its deliveries, into one status for a summary card.
+// Resource domains count live queries directly. Logs count sessions on
+// the socket and deliveries on individual targets.
 const combineSocketAndLeafTelemetry = (
   identity: Pick<TelemetryStreamStatus, 'name' | 'leafKind' | 'leaf'>,
   socketEntries: TelemetryStreamStatus[],
@@ -172,18 +173,19 @@ const combineSocketAndLeafTelemetry = (
     return undefined;
   }
   const allEntries = [...socketEntries, ...leafEntries];
+  const sessions = identity.leafKind === 'domain' ? leafEntries : socketEntries;
   const error = mostRecentError(allEntries);
   const latestSkip = allEntries
     .filter((entry) => entry.lastSkipReason)
     .sort((left, right) => right.lastEvent - left.lastEvent)[0]?.lastSkipReason;
   return {
     ...identity,
-    activeSessions: sumStreamValue(socketEntries, (entry) => entry.activeSessions),
+    activeSessions: sumStreamValue(sessions, (entry) => entry.activeSessions),
     totalMessages: sumStreamValue(leafEntries, (entry) => entry.totalMessages),
     droppedMessages: sumStreamValue(allEntries, (entry) => entry.droppedMessages),
     skippedTargets: sumStreamValue(allEntries, (entry) => entry.skippedTargets),
     errorCount: sumStreamValue(allEntries, (entry) => entry.errorCount),
-    lastConnect: maxStreamValue(socketEntries, (entry) => entry.lastConnect),
+    lastConnect: maxStreamValue(sessions, (entry) => entry.lastConnect),
     lastEvent: maxStreamValue(leafEntries, (entry) => entry.lastEvent),
     ...(error.message !== '—' ? { lastError: error.message } : {}),
     ...(error.at !== undefined ? { lastErrorAt: error.at } : {}),
@@ -204,14 +206,11 @@ const selectClusterStreamTelemetry = (
   );
   return combineSocketAndLeafTelemetry(
     identity,
-    entries.filter((entry) => !entry.leafKind),
+    identity.leafKind === 'domain' ? [] : entries.filter((entry) => !entry.leafKind),
     entries.filter(isDeliveryLeaf)
   );
 };
 
-// Catalog is a domain on the unified resources socket. Present its domain
-// deliveries together with the owning socket's session/connect state so the
-// summary cannot drift back to the retired standalone catalog stream.
 export const selectCatalogStreamTelemetry = (
   streams: TelemetryStreamStatus[] | null | undefined,
   clusterId: string
@@ -236,9 +235,6 @@ export const selectContainerLogsStreamTelemetry = (
     (entry) => entry.leafKind === 'target'
   );
 
-// The Events tables' doorbells ride the unified resources socket. Present
-// their domain deliveries together with the owning socket's session/connect
-// state, as the catalog summary does.
 const EVENT_TABLE_DOMAINS = new Set(['cluster-events', 'namespace-events']);
 
 export const selectEventStreamTelemetry = (
@@ -912,53 +908,6 @@ export const buildMetricsSummary = (params: {
   };
 };
 
-export const buildEventStreamSummary = (params: {
-  eventStreamTelemetry?: TelemetryStreamStatus;
-  telemetrySummary: TelemetrySummary | null;
-  telemetryError: string | null;
-}): SummaryCardData => {
-  const { eventStreamTelemetry, telemetrySummary, telemetryError } = params;
-  if (eventStreamTelemetry) {
-    const updatedInfo = formatLastUpdated(eventStreamTelemetry.lastConnect);
-    const newestInfo = formatLastUpdated(eventStreamTelemetry.lastEvent);
-    const tooltipParts: string[] = [];
-    if (eventStreamTelemetry.lastError) {
-      tooltipParts.push(eventStreamTelemetry.lastError);
-    }
-    if (updatedInfo.tooltip) {
-      tooltipParts.push(`Updated ${updatedInfo.tooltip}`);
-    }
-    if (newestInfo.tooltip) {
-      tooltipParts.push(`Newest event ${newestInfo.tooltip}`);
-    }
-    tooltipParts.unshift(
-      `Active ${eventStreamTelemetry.activeSessions} • Delivered ${eventStreamTelemetry.totalMessages} • Dropped ${eventStreamTelemetry.droppedMessages} • Newest event ${newestInfo.display}`
-    );
-    return {
-      primary: `${eventStreamTelemetry.totalMessages} delivered`,
-      secondary: `${eventStreamTelemetry.activeSessions} active · ${updatedInfo.display}`,
-      className: streamSummaryClassName(eventStreamTelemetry),
-      title: tooltipParts.join(' | '),
-    };
-  }
-
-  if (telemetryError && !telemetrySummary) {
-    return {
-      primary: '—',
-      secondary: 'no telemetry',
-      className: 'diagnostics-summary-warning',
-      title: telemetryError,
-    };
-  }
-
-  return {
-    primary: '—',
-    secondary: 'idle',
-    className: undefined,
-    title: undefined,
-  };
-};
-
 const streamSummaryClassName = (telemetry: TelemetryStreamStatus): string | undefined => {
   if (telemetry.errorCount > 0) {
     return 'diagnostics-summary-error';
@@ -966,67 +915,41 @@ const streamSummaryClassName = (telemetry: TelemetryStreamStatus): string | unde
   return telemetry.droppedMessages > 0 ? 'diagnostics-summary-warning' : undefined;
 };
 
-const buildCatalogStreamSummary = (
-  telemetry: TelemetryStreamStatus,
-  firstRowLatencyMs: number | null,
-  firstRowDisplay: string
-): SummaryCardData => {
-  const updatedInfo = formatLastUpdated(telemetry.lastConnect);
-  const newestInfo = formatLastUpdated(telemetry.lastEvent);
-  const tooltipParts: string[] = [];
-  if (telemetry.lastError) {
-    tooltipParts.push(telemetry.lastError);
-  }
-  if (firstRowLatencyMs && firstRowLatencyMs > 0) {
-    tooltipParts.push(`First row in ${firstRowDisplay}`);
-  }
-  if (updatedInfo.tooltip) {
-    tooltipParts.push(`Updated ${updatedInfo.tooltip}`);
-  }
-  if (newestInfo.tooltip) {
-    tooltipParts.push(`Latest batch ${newestInfo.tooltip}`);
-  }
-  tooltipParts.unshift(
-    `Active ${telemetry.activeSessions} • Batches ${telemetry.totalMessages} • Dropped ${telemetry.droppedMessages} • Latest batch ${newestInfo.display} • First row ${firstRowDisplay}`
-  );
-  return {
-    primary: `${telemetry.totalMessages} batches`,
-    secondary: `${telemetry.activeSessions} active · ${updatedInfo.display}`,
-    className: streamSummaryClassName(telemetry),
-    title: tooltipParts.join(' | '),
-  };
-};
-
-export const buildCatalogSummary = (params: {
-  catalogState: DomainSnapshotState<unknown>;
-  catalogStreamTelemetry?: TelemetryStreamStatus;
+export const buildQueryStreamSummary = (params: {
+  stream?: TelemetryStreamStatus;
+  catalogState?: DomainSnapshotState<unknown>;
   telemetrySummary: TelemetrySummary | null;
   telemetryError: string | null;
 }): SummaryCardData => {
-  const { catalogState, catalogStreamTelemetry, telemetrySummary, telemetryError } = params;
-  const catalogSnapshot = catalogState.data as CatalogSnapshotPayload | null;
-  const firstRowLatencyMs =
-    catalogState.stats?.timeToFirstRowMs ?? catalogSnapshot?.firstBatchLatencyMs ?? null;
-  const firstRowDisplay = formatDurationMs(firstRowLatencyMs);
-
-  if (catalogStreamTelemetry) {
-    return buildCatalogStreamSummary(catalogStreamTelemetry, firstRowLatencyMs, firstRowDisplay);
+  const { stream, catalogState, telemetrySummary, telemetryError } = params;
+  if (!stream) {
+    if (!telemetrySummary && telemetryError) {
+      return {
+        primary: '—',
+        secondary: 'no telemetry',
+        className: 'diagnostics-summary-warning',
+        title: telemetryError,
+      };
+    }
+    return { primary: '—', secondary: 'idle', className: undefined, title: undefined };
   }
 
-  if (telemetryError && !telemetrySummary) {
-    return {
-      primary: 'Active: — • Batches: — • Dropped: —',
-      secondary: 'Updated: — • Latest Batch: — • First Row: —',
-      className: 'diagnostics-summary-warning',
-      title: telemetryError,
-    };
-  }
-
+  const payload = catalogState?.data as CatalogSnapshotPayload | null;
+  const firstRow = catalogState?.stats?.timeToFirstRowMs ?? payload?.firstBatchLatencyMs ?? 0;
+  const started = formatLastUpdated(stream.lastConnect);
+  const latest = formatLastUpdated(stream.lastEvent);
+  const title = [
+    `Active queries ${stream.activeSessions} • Signals ${stream.totalMessages} • Dropped ${stream.droppedMessages}`,
+    stream.lastError,
+    firstRow > 0 ? `First row in ${formatDurationMs(firstRow)}` : undefined,
+    started.tooltip && `Latest subscription ${started.tooltip}`,
+    latest.tooltip && `Latest signal ${latest.tooltip}`,
+  ];
   return {
-    primary: 'Active: — • Batches: — • Dropped: —',
-    secondary: 'Updated: — • Latest Batch: — • First Row: —',
-    className: undefined,
-    title: undefined,
+    primary: `${stream.totalMessages} ${stream.totalMessages === 1 ? 'signal' : 'signals'}`,
+    secondary: `${stream.activeSessions} active · ${started.display}`,
+    className: streamSummaryClassName(stream),
+    title: title.filter(Boolean).join(' | '),
   };
 };
 

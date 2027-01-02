@@ -42,7 +42,7 @@ interface RollbackModalProps {
   version: string;
   name: string;
   kind: string; // "Deployment" | "StatefulSet" | "DaemonSet" | "HelmRelease"
-  onMutationChange?: (inFlight: boolean) => void;
+  beginMutation?: () => (() => void) | undefined;
 }
 
 const ROLLBACK_DIFF_TOO_LARGE_MESSAGE = 'This diff is too large to display in the current view.';
@@ -224,7 +224,7 @@ const RollbackModal = ({
   version,
   name,
   kind,
-  onMutationChange,
+  beginMutation,
 }: RollbackModalProps) => {
   // Revision history state.
   const [revisions, setRevisions] = useState<backend.RevisionEntry[]>([]);
@@ -320,7 +320,7 @@ const RollbackModal = ({
       return;
     }
     setRollbackLoading(true);
-    onMutationChange?.(true);
+    const finishMutation = beginMutation?.();
     setRollbackError(null);
 
     try {
@@ -340,19 +340,9 @@ const RollbackModal = ({
       setConfirmOpen(false);
     } finally {
       setRollbackLoading(false);
-      onMutationChange?.(false);
+      finishMutation?.();
     }
-  }, [
-    clusterId,
-    namespace,
-    group,
-    version,
-    name,
-    kind,
-    selectedRevision,
-    onClose,
-    onMutationChange,
-  ]);
+  }, [clusterId, namespace, group, version, name, kind, selectedRevision, onClose, beginMutation]);
 
   // Return null when the modal is not open.
   if (!isOpen) {

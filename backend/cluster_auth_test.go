@@ -88,8 +88,7 @@ func TestRebuildClusterSubsystemPreservesAuthManagerWiring(t *testing.T) {
 	defer server.Close()
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	configPath := writeTestKubeconfig(t, server.URL)
 
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{
@@ -109,7 +108,7 @@ func TestRebuildClusterSubsystemPreservesAuthManagerWiring(t *testing.T) {
 		kubeconfigContext: "test-context",
 		authManager:       originalMgr,
 	}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{meta.ID: originalClients}
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{meta.ID: originalClients})
 
 	app.Refresh.rebuildClusterSubsystem(context.Background(), meta.ID)
 
@@ -135,8 +134,8 @@ func TestRebuildClusterSubsystemGuardsMissingInputs(t *testing.T) {
 	app.Refresh.rebuildClusterSubsystem(context.Background(), "")
 	app.Refresh.rebuildClusterSubsystem(context.Background(), "missing")
 
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Cluster A"}}
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
+	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Cluster A"}})
 	app.Refresh.rebuildClusterSubsystem(context.Background(), "cluster-a")
 }
 
@@ -177,8 +176,82 @@ func TestClusterClientsAuthInvalid(t *testing.T) {
 
 	manager := authstate.New(authstate.Config{MaxAttempts: 0})
 	t.Cleanup(manager.Shutdown)
-	manager.ReportFailure("expired")
+	reportTestAuthFailure(manager, "expired")
 	require.True(t, clusterClientsAuthInvalid(&clusterClients{authManager: manager}))
+}
+
+func TestQuickLoginWaitsForTheReplacementRouteBeforeResumingReads(t *testing.T) {
+	const id = "cluster-a"
+	app := newWorkspaceCoordinatorTestFixture(t)
+	setTestAppRuntimeReady(t, app.signals, context.Background())
+	runtime := app.ClusterRuntime
+	runtime.initializeClusterLifecycle()
+	meta := ClusterMeta{ID: id, Name: "Cluster A"}
+	manager := runtime.createClusterAuthManager(meta)
+	defer manager.Shutdown()
+	login, finishLogin := context.WithCancel(context.Background())
+	defer finishLogin()
+	manager.SetRecoveryTest(func() error {
+		<-login.Done()
+		return nil
+	})
+	clients := &clusterClients{meta: meta, authManager: manager}
+	runtime.sessions.seedClient(id, clients)
+	runtime.setClusterLifecycleState(id, ClusterStateReady)
+	runtime.setClusterLifecycleState("other", ClusterStateReady)
+	setRefreshServiceReadyForTest(app.Refresh)
+	service := stubSnapshotService{build: func(context.Context, string, string) (*refresh.Snapshot, error) {
+		return &refresh.Snapshot{Domain: "namespaces"}, nil
+	}}
+	old := &system.Subsystem{SnapshotService: service}
+	app.Refresh.setRefreshSubsystem(id, old)
+	aggregate := newAggregateSnapshotService(map[string]*system.Subsystem{id: old})
+	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
+
+	// The first probe succeeds, so no permanent failure or kubeconfig edit
+	// will tell a window to try its previously denied reads again.
+	recovered := make(chan ClusterLifecycleState, 1)
+	var published *system.Subsystem
+	runtime.emitEvent = func(name string, data ...any) {
+		switch name {
+		case clusterAuthRecoveredEventName:
+			recovered <- runtime.clusterLifecycleState(id)
+		case clusterLifecycleEventName:
+			if data[0].(ClusterLifecycleEvent).State == ClusterStateLoading {
+				published = aggregate.snapshotConfig()[id]
+			}
+		}
+	}
+	reportTestAuthFailure(manager, "token expired")
+	require.Equal(t, ClusterStateReconnecting, runtime.clusterLifecycleState(id))
+	// A manager can report the rejection as it starts, before that
+	// generation finishes publishing and queued teardown gets its turn.
+	app.Refresh.startPublishedClusterReadiness(id)
+	pending := runtime.intents.Drain()
+	require.Len(t, pending, 1)
+	app.Workspace.consumeClusterRuntimeIntent(pending[0])
+	require.True(t, app.Workspace.waitForSelectionMutationIdle(time.Second))
+	require.NotContains(t, aggregate.snapshotConfig(), id)
+	require.Nil(t, published)
+	finishLogin()
+	select {
+	case state := <-recovered:
+		require.Equal(t, ClusterStateReconnecting, state)
+	case <-time.After(time.Second):
+		t.Fatal("the automatic login did not finish")
+	}
+	require.Equal(t, ClusterStateReady, runtime.clusterLifecycleState("other"))
+	require.Nil(t, published)
+
+	next := &system.Subsystem{
+		Manager:         refresh.NewManager(nil, nil, nil, nil, nil),
+		SnapshotService: service,
+	}
+	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: id, clusterName: meta.Name, oldClients: clients}
+	require.NoError(t, rebuild.activateSubsystem(&clusterClients{meta: meta, authManager: manager}, next))
+	defer func() { app.Refresh.detachRefreshRuntimeContext()() }()
+	defer app.Refresh.stopRefreshGeneration(id, next)
+	require.Same(t, next, published)
 }
 
 // When the first selected cluster fails authentication, refresh setup never
@@ -188,14 +261,15 @@ func TestClusterClientsAuthInvalid(t *testing.T) {
 func TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness(t *testing.T) {
 	const clusterID = "cluster-a"
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	t.Cleanup(func() {
 		if app.Refresh.refreshCancel != nil {
 			app.Refresh.refreshCancel()
 		}
 	})
 	emitter, _ := collectingEmitter()
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycleWithSlowThreshold(emitter, time.Minute)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, emitter)
+	app.ClusterRuntime.clusterLifecycle.slowThreshold = time.Minute
 	app.ClusterRuntime.clusterLifecycle.SetState(clusterID, ClusterStateLoading)
 	require.Nil(t, app.Refresh.currentRefreshRuntimeContext(), "precondition: initial auth failure left refresh uninitialised")
 
@@ -207,8 +281,8 @@ func TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness(t *te
 		}, nil
 	}}
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{clusterID: service},
-		onNamespaceSnapshot: func(id string, readiness snapshot.NamespaceWorkloadReadiness) {
+		services: map[string]*system.Subsystem{clusterID: {SnapshotService: service}},
+		onNamespaceSnapshot: func(id string, _ *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) {
 			if readiness != snapshot.NamespaceWorkloadReady {
 				return
 			}
@@ -248,15 +322,13 @@ func TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness(t *te
 
 func openTestClusterTab(runtime *ClusterRuntimeManager, clusterID string) *clusterClients {
 	clients := &clusterClients{meta: ClusterMeta{ID: clusterID, Name: "Cluster A"}}
-	runtime.clusterClientsMu.Lock()
-	defer runtime.clusterClientsMu.Unlock()
-	runtime.setClusterClientLocked(clusterID, clients)
+	runtime.sessions.seedClient(clusterID, clients)
 	return clients
 }
 
 func TestClusterSubsystemRebuildDoesNotPublishWhenRefreshRuntimeStopped(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 	app.Refresh.detachRefreshRuntimeContext()()
 
@@ -277,7 +349,7 @@ func TestClusterSubsystemRebuildDoesNotPublishWhenRefreshRuntimeStopped(t *testi
 func TestClusterSubsystemRebuildPublishesAfterManagerStartIsScheduled(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	previousClients := openTestClusterTab(app.ClusterRuntime, "cluster-a")
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 	setRefreshServiceReadyForTest(app.Refresh)
 	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{})
@@ -300,7 +372,7 @@ func TestClusterSubsystemRebuildPublishesAfterManagerStartIsScheduled(t *testing
 func TestClusterSubsystemRebuildStartsPermissionRevalidation(t *testing.T) {
 	const clusterID = "cluster-a"
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 	setRefreshServiceReadyForTest(app.Refresh)
 	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{})
@@ -324,7 +396,7 @@ func TestClusterSubsystemRebuildStartsPermissionRevalidation(t *testing.T) {
 func TestClusterSubsystemRebuildRoutesReplacementBeforeStoppingPrevious(t *testing.T) {
 	const clusterID = "cluster-a"
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 	setRefreshServiceReadyForTest(app.Refresh)
 

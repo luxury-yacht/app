@@ -23,11 +23,19 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { readKubeconfigs, requestAppState } from '@/core/app-state-access';
 import { ApplyClusterWorkspace } from '@/core/backend-api';
 import { clusterWorkspaceStore } from '@/core/cluster-workspace/clusterWorkspaceStore';
 import { eventBus } from '@/core/events';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
+import { rendererPage } from '@/core/panel-windows/useRendererReadiness';
+import {
+  confirmWorkspaceMembership,
+  openedWindowClusterId,
+  trackWorkspaceAdmission,
+} from '@/core/panel-windows/workspaceCheckpoint';
 import { refreshOrchestrator } from '@/core/refresh';
 import { clusterReadiness } from '@/core/refresh/clusterReadiness';
 import { getWindowIdentity } from '@/core/window-identity';
@@ -100,6 +108,22 @@ const resolveKubeconfigDiscoveryState = (
   return kubeconfigs.length > 0 ? 'available' : 'no_kubeconfigs';
 };
 
+async function readWindowKubeconfigs(refreshWorkspace: boolean) {
+  const [discovery, membership] = await Promise.allSettled([
+    requestAppState({ resource: 'kubeconfigs', read: readKubeconfigs }),
+    refreshWorkspace ? clusterWorkspaceStore.refresh() : clusterWorkspaceStore.hydrate(),
+  ]);
+  if (membership.status === 'rejected') {
+    throw membership.reason;
+  }
+  // Initial admission, including a named workspace restore, requires discovery.
+  // Later transfers and search path edits can retire tabs even if it fails.
+  if (!refreshWorkspace && discovery.status === 'rejected') {
+    throw discovery.reason;
+  }
+  return { discovery, membership: membership.value };
+}
+
 interface KubeconfigContextType {
   /** The contexts that can be opened: the latest discovery. */
   kubeconfigs: types.KubeconfigInfo[];
@@ -112,6 +136,8 @@ interface KubeconfigContextType {
   selectedKubeconfig: string;
   selectedClusterId: string;
   selectedClusterName: string;
+  /** Restoring the window is passive. Opening or switching tabs is foreground. */
+  initialClusterSelection: boolean;
   selectedClusterIds: string[];
   /** Includes closing tabs until native close accepts their removal. */
   managedClusterIds: string[];
@@ -179,6 +205,7 @@ export const FixedClusterProvider: React.FC<FixedClusterProviderProps> = ({
       selectedKubeconfig: clusterId,
       selectedClusterId: clusterId,
       selectedClusterName: clusterName,
+      initialClusterSelection: true,
       selectedClusterIds: [clusterId],
       managedClusterIds: [clusterId],
       kubeconfigsLoading: false,
@@ -241,6 +268,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   const reportedComparedClustersRef = useRef(comparedClustersRef.current);
   const clusterClosePreflightsRef = useRef(new Set<ClusterClosePreflight>());
   const closingClustersRef = useRef(new Map<string, Promise<void>>());
+  const waitingSelectionsRef = useRef<Array<(remaining: readonly string[]) => void>>([]);
   const closingSelectionsRef = useRef(new Set<string>());
   const [closingSelections, setClosingSelections] = useState<ReadonlySet<string>>(new Set());
   const pendingOpenIntentsRef = useRef(new Map<string, symbol>());
@@ -255,6 +283,29 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     () => resolveClusterMeta(selectedKubeconfig, knownKubeconfigs),
     [selectedKubeconfig, knownKubeconfigs]
   );
+
+  // Global keeps the selected tab, but the next visit is foreground even
+  // when navigation returns to it without selecting a kubeconfig again.
+  const workspace = useSyncExternalStore(
+    workspaceViews.subscribe,
+    () => workspaceViews.getSnapshot().workspace
+  );
+
+  // The first tab is passive only during restoration. A native window
+  // explicitly opened for this cluster already has a foreground visit.
+  const [restoredSelection, setRestoredSelection] = useState<string | null>(null);
+  if (restoredSelection === null && !kubeconfigsLoading) {
+    setRestoredSelection(
+      openedWindowClusterId() === selectedClusterMeta.id ? '' : selectedKubeconfig
+    );
+  } else if (
+    restoredSelection &&
+    (workspace === 'global' || restoredSelection !== selectedKubeconfig)
+  ) {
+    setRestoredSelection('');
+  }
+  const initialClusterSelection =
+    restoredSelection === null || restoredSelection === selectedKubeconfig;
 
   useEffect(() => {
     selectedKubeconfigsRef.current = selectedKubeconfigs;
@@ -337,6 +388,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         return clusterWorkspaceStore.reconcileCommand(
           () =>
             ApplyClusterWorkspace({
+              page: rendererPage,
               windowId: getWindowIdentity(),
               selectedKubeconfigs: [],
               updateSelectedKubeconfigs: false,
@@ -345,7 +397,8 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
           () =>
             requestId === latestVisibilityRequestIdRef.current &&
             selectionRequestId === latestSelectionRequestIdRef.current &&
-            !selectionPendingRef.current
+            !selectionPendingRef.current,
+          'visibility'
         );
       };
       const pending = (visibilityQueueRef.current?.then(activate) ?? activate())
@@ -435,6 +488,20 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     committedSelectionsRef.current = selections;
     committedActiveRef.current = activeSelection;
     setCommittedSelectedKubeconfigs(selections);
+    // Only confirmed membership can retire a route. A discovery failure and a
+    // tab hidden for a pending close leave the recovered navigation intact.
+    confirmWorkspaceMembership(
+      new Map(
+        selections.map((selection) => [
+          selection,
+          resolveClusterMeta(selection, knownKubeconfigsRef.current).id,
+        ])
+      )
+    );
+    workspaceViews.reconcileSelection(
+      selectedClusterIdsFor(selections, knownKubeconfigsRef.current),
+      resolveClusterMeta(activeSelection, knownKubeconfigsRef.current).id
+    );
   }, []);
 
   const activateSelection = useCallback(
@@ -446,6 +513,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       setSelectedKubeconfigState(config);
       if (!config || committedSelectionsRef.current.includes(config)) {
         committedActiveRef.current = config;
+        workspaceViews.selectCluster(resolveClusterMeta(config, knownKubeconfigsRef.current).id);
         reportClusterInView(config, clusterWorkspaceStore.getSnapshot().visibleClusterId);
       }
     },
@@ -455,50 +523,82 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   const hydrateSelection = useCallback(
     (selections: string[]) => {
       const normalized = normalizeSelections(selections);
-      const active = retainedActiveSelection(normalized, selectedKubeconfigRef.current);
+      // The last active tab can be hidden behind Global, where the native
+      // visible cluster is intentionally empty. Match only a confirmed ID.
+      const { activeClusterId } = workspaceViews.getSnapshot();
+      const preferred =
+        selectedKubeconfigRef.current ||
+        (activeClusterId &&
+          normalized.find(
+            (selection) =>
+              resolveClusterMeta(selection, knownKubeconfigsRef.current).id === activeClusterId
+          ));
+      const active = retainedActiveSelection(normalized, preferred ?? '');
       applyVisibleSelection(normalized, active);
       applyCommittedSelection(normalized, active);
       const meta = resolveClusterMeta(active, knownKubeconfigsRef.current);
       if (meta.id) {
         activateVisibleCluster(clusterInView(meta.id), { reportFailure: true });
+      } else {
+        // No replacement activation will supersede an in-flight report or
+        // a queued switch when Settings has removed the last tab.
+        latestVisibilityRequestIdRef.current++;
       }
     },
     [activateVisibleCluster, applyVisibleSelection, applyCommittedSelection, clusterInView]
   );
 
+  const applyDiscovery = useCallback(
+    (
+      discovery: Awaited<ReturnType<typeof readKubeconfigs>> | null,
+      currentSelection: Awaited<ReturnType<typeof clusterWorkspaceStore.refresh>>,
+      requestId: number
+    ) => {
+      const configs = discovery?.kubeconfigs || [];
+      knownKubeconfigsRef.current = rememberKubeconfigs(knownKubeconfigsRef.current, [
+        ...configs,
+        ...openKubeconfigs(currentSelection?.clusters),
+      ]);
+      setKnownKubeconfigs(knownKubeconfigsRef.current);
+      setKubeconfigs(configs);
+      if (discovery) {
+        setKubeconfigDiscoveryState(resolveKubeconfigDiscoveryState(discovery.state, configs));
+        setKubeconfigSearchPaths(discovery.searchPaths || []);
+      }
+      if (
+        requestId !== latestSelectionRequestIdRef.current ||
+        selectionPendingRef.current ||
+        closingClustersRef.current.size > 0
+      ) {
+        setDiscoveryRefreshPending(true);
+        return;
+      }
+      hydrateSelection(currentSelection?.selectedKubeconfigs || []);
+    },
+    [hydrateSelection]
+  );
+
+  const discoverySequence = useRef(0);
   const loadKubeconfigs = useCallback(
-    async (refreshWorkspace = false) => {
+    async (refreshWorkspace = true) => {
+      const sequence = ++discoverySequence.current;
       const requestId = latestSelectionRequestIdRef.current;
       setKubeconfigsLoading(true);
       try {
-        // Load both the list of configs and the currently selected list.
-        const [discovery, currentSelection] = await Promise.all([
-          requestAppState({
-            resource: 'kubeconfigs',
-            read: () => readKubeconfigs(),
-          }),
-          refreshWorkspace ? clusterWorkspaceStore.refresh() : clusterWorkspaceStore.hydrate(),
-        ]);
-
-        const configs = discovery.kubeconfigs || [];
-        knownKubeconfigsRef.current = rememberKubeconfigs(knownKubeconfigsRef.current, [
-          ...configs,
-          ...openKubeconfigs(currentSelection?.clusters),
-        ]);
-        setKnownKubeconfigs(knownKubeconfigsRef.current);
-        setKubeconfigs(configs);
-        setKubeconfigDiscoveryState(resolveKubeconfigDiscoveryState(discovery.state, configs));
-        setKubeconfigSearchPaths(discovery.searchPaths || []);
-        if (
-          requestId !== latestSelectionRequestIdRef.current ||
-          selectionPendingRef.current ||
-          closingClustersRef.current.size > 0
-        ) {
-          setDiscoveryRefreshPending(true);
+        const { discovery, membership } = await readWindowKubeconfigs(refreshWorkspace);
+        // Settings and another window's discovery notification can overlap.
+        if (sequence !== discoverySequence.current) {
           return;
         }
-        hydrateSelection(currentSelection?.selectedKubeconfigs || []);
+        if (discovery.status === 'rejected') {
+          applyDiscovery(null, membership, requestId);
+          throw discovery.reason;
+        }
+        applyDiscovery(discovery.value, membership, requestId);
       } catch (error) {
+        if (sequence !== discoverySequence.current) {
+          return;
+        }
         errorHandler.handle(
           error,
           {
@@ -508,10 +608,12 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         );
         setKubeconfigs([]);
       } finally {
-        setKubeconfigsLoading(false);
+        if (sequence === discoverySequence.current) {
+          setKubeconfigsLoading(false);
+        }
       }
     },
-    [hydrateSelection]
+    [applyDiscovery]
   );
 
   const selectionWorkPending = selectionPendingRef.current || closingSelections.size > 0;
@@ -557,13 +659,11 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
 
   const rollbackSelectionTransition = useCallback(() => {
     selectionPendingRef.current = false;
-    const workspaceSelections = normalizeSelections([
+    // Rejected commands also return the current membership, including an
+    // empty window. Transport failures leave the last snapshot intact.
+    const rollbackSelections = normalizeSelections([
       ...clusterWorkspaceStore.getSnapshot().selectedKubeconfigs,
     ]);
-    const rollbackSelections =
-      workspaceSelections.length === 0 && committedSelectionsRef.current.length > 0
-        ? committedSelectionsRef.current
-        : workspaceSelections;
     const rollbackActive = retainedActiveSelection(
       visibleSelectionsFor(rollbackSelections),
       committedActiveRef.current
@@ -598,6 +698,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
           clusterWorkspaceStore.reconcileCommand(
             () =>
               ApplyClusterWorkspace({
+                page: rendererPage,
                 windowId: getWindowIdentity(),
                 selectedKubeconfigs: plan.normalizedSelections,
                 updateSelectedKubeconfigs: true,
@@ -611,6 +712,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
           () => undefined
         );
         selectionQueueRef.current = settled;
+        trackWorkspaceAdmission(settled);
         void settled.then(() => {
           if (selectionQueueRef.current === settled) {
             selectionQueueRef.current = null;
@@ -654,17 +756,43 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     ]
   );
 
+  // A second close can start while a selection waits on the first. All
+  // waiting selections resume in request order after the final close.
+  const waitForCloses = useCallback(
+    () => new Promise<readonly string[]>((resolve) => waitingSelectionsRef.current.push(resolve)),
+    []
+  );
+
+  const finishClusterClose = useCallback(
+    (clusterId: string, selection: string) => {
+      closingClustersRef.current.delete(clusterId);
+      markSelectionClosing(selection, false);
+      if (closingClustersRef.current.size === 0) {
+        for (const resume of waitingSelectionsRef.current.splice(0)) {
+          resume(selectedKubeconfigsRef.current);
+        }
+      }
+    },
+    [markSelectionClosing]
+  );
+
   const setSelectedKubeconfigs = useCallback(
     async (configs: string[]) => {
       const activeIntent = ++latestActiveIntentRef.current;
       pendingOpenIntentsRef.current.clear();
+      let selections = configs;
       if (closingClustersRef.current.size > 0) {
-        await Promise.allSettled(closingClustersRef.current.values());
+        const visible = visibleSelectionsFor(selectedKubeconfigsRef.current);
+        const remaining = await waitForCloses();
+        // Keep deliberate reopens, but omit tabs closed after this request.
+        selections = configs.filter(
+          (config) => !visible.includes(config) || remaining.includes(config)
+        );
       }
       const requestId = latestSelectionRequestIdRef.current + 1;
       latestSelectionRequestIdRef.current = requestId;
       return applySelectionTransition({
-        configs,
+        configs: selections,
         requestId,
         activeSelection:
           activeIntent === latestActiveIntentRef.current
@@ -674,7 +802,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         errorMessage: 'Failed to set kubeconfigs',
       });
     },
-    [applySelectionTransition]
+    [applySelectionTransition, visibleSelectionsFor, waitForCloses]
   );
 
   const openKubeconfig = useCallback(
@@ -686,7 +814,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       if (closingClustersRef.current.size > 0) {
         const openIntent = Symbol();
         pendingOpenIntentsRef.current.set(target, openIntent);
-        await Promise.allSettled(closingClustersRef.current.values());
+        await waitForCloses();
         if (pendingOpenIntentsRef.current.get(target) !== openIntent) {
           return;
         }
@@ -709,7 +837,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         errorMessage: 'Failed to open cluster',
       });
     },
-    [applySelectionTransition]
+    [applySelectionTransition, waitForCloses]
   );
 
   const adoptClosedSelection = useCallback(
@@ -787,15 +915,17 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         } finally {
           preparation?.release();
           resumeRequests();
-          closingClustersRef.current.delete(targetClusterId);
-          markSelectionClosing(targetSelection, false);
+          finishClusterClose(targetClusterId, targetSelection);
+          // A later close can leave this refused tab as the only survivor.
+          // Keep a newer selection, including the tab hidden behind Global.
+          const restorePrevious =
+            previousActive === targetSelection && activeIntent === latestActiveIntentRef.current;
           if (
             !accepted &&
-            previousActive === targetSelection &&
-            selectedKubeconfigsRef.current.includes(previousActive) &&
-            activeIntent === latestActiveIntentRef.current
+            (!selectedKubeconfigRef.current || restorePrevious) &&
+            selectedKubeconfigsRef.current.includes(targetSelection)
           ) {
-            activateSelection(previousActive);
+            activateSelection(targetSelection);
           }
         }
       };
@@ -820,7 +950,13 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       );
       return pending;
     },
-    [adoptClosedSelection, activateSelection, markSelectionClosing, visibleSelectionsFor]
+    [
+      adoptClosedSelection,
+      activateSelection,
+      finishClusterClose,
+      markSelectionClosing,
+      visibleSelectionsFor,
+    ]
   );
 
   const registerClusterClosePreflight = useCallback((preflight: ClusterClosePreflight) => {
@@ -838,9 +974,8 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         return;
       }
       latestActiveIntentRef.current++;
-      if (config === selectedKubeconfigRef.current) {
-        return;
-      }
+      // Global can hide the restored tab without changing its selection.
+      setRestoredSelection('');
       activateSelection(config);
     },
     [activateSelection, visibleSelectionsFor]
@@ -848,7 +983,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
 
   // Load kubeconfigs on mount
   useEffect(() => {
-    loadKubeconfigs();
+    void loadKubeconfigs(false);
   }, [loadKubeconfigs]);
 
   // Listen for backend kubeconfig watcher refresh events.
@@ -901,6 +1036,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       // Cluster-scoped UI follows the selected tab immediately.
       selectedClusterId: selectedClusterMeta.id,
       selectedClusterName: selectedClusterMeta.name,
+      initialClusterSelection,
       selectedClusterIds,
       managedClusterIds,
       kubeconfigsLoading,
@@ -924,6 +1060,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       selectedKubeconfig,
       selectedClusterMeta.id,
       selectedClusterMeta.name,
+      initialClusterSelection,
       selectedClusterIds,
       managedClusterIds,
       kubeconfigsLoading,

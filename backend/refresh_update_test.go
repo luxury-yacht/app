@@ -20,7 +20,7 @@ import (
 func TestSetSelectedKubeconfigsKeepsRefreshServerOnSelectionChange(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Stub refresh wiring so selection updates exercise the in-place path.
 	setRefreshRuntimeContextForTest(app.Refresh, context.Background())
@@ -37,7 +37,7 @@ func TestSetSelectedKubeconfigsKeepsRefreshServerOnSelectionChange(t *testing.T)
 	clusterB := clusterMetaForSelection(selectionB).ID
 
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String()}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterA: {
 			meta:              ClusterMeta{ID: clusterA, Name: "ctx-a"},
 			kubeconfigPath:    selectionA.Path,
@@ -50,11 +50,11 @@ func TestSetSelectedKubeconfigsKeepsRefreshServerOnSelectionChange(t *testing.T)
 			kubeconfigContext: selectionB.Context,
 			client:            cgofake.NewClientset(),
 		},
-	}
+	})
 
 	originalService := app.Refresh.refreshService.Load()
 	existingSubsystem := &system.Subsystem{}
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{clusterA: existingSubsystem}
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{clusterA: existingSubsystem})
 
 	originalBuilder := newRefreshSubsystemWithServices
 	newRefreshSubsystemWithServices = func(context.Context, system.Config) (*system.Subsystem, error) {
@@ -64,14 +64,14 @@ func TestSetSelectedKubeconfigsKeepsRefreshServerOnSelectionChange(t *testing.T)
 
 	require.NoError(t, app.Workspace.SetSelectedKubeconfigs([]string{selectionA.String(), selectionB.String()}))
 	require.Same(t, originalService, app.Refresh.refreshService.Load())
-	require.Same(t, existingSubsystem, app.Refresh.refreshSubsystems[clusterA])
-	require.NotNil(t, app.Refresh.refreshSubsystems[clusterB])
+	require.Same(t, existingSubsystem, app.Refresh.snapshotRefreshSubsystems()[clusterA])
+	require.NotNil(t, app.Refresh.snapshotRefreshSubsystems()[clusterB])
 
-	remainingSubsystem := app.Refresh.refreshSubsystems[clusterB]
+	remainingSubsystem := app.Refresh.snapshotRefreshSubsystems()[clusterB]
 	require.NoError(t, app.Workspace.SetSelectedKubeconfigs([]string{selectionB.String()}))
 	require.Same(t, originalService, app.Refresh.refreshService.Load())
-	require.Equal(t, 1, len(app.Refresh.refreshSubsystems))
-	require.Same(t, remainingSubsystem, app.Refresh.refreshSubsystems[clusterB])
+	require.Equal(t, 1, len(app.Refresh.snapshotRefreshSubsystems()))
+	require.Same(t, remainingSubsystem, app.Refresh.snapshotRefreshSubsystems()[clusterB])
 }
 
 // TestAuthFailedClusterDoesNotBlockNewClusterSelection verifies that when one cluster
@@ -81,7 +81,7 @@ func TestSetSelectedKubeconfigsKeepsRefreshServerOnSelectionChange(t *testing.T)
 func TestAuthFailedClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Stub refresh wiring so selection updates exercise the in-place path.
 	setRefreshRuntimeContextForTest(app.Refresh, context.Background())
@@ -106,12 +106,12 @@ func TestAuthFailedClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	})
 	// Force auth manager into invalid state by reporting a failure.
 	// With MaxAttempts=0, this immediately transitions to StateInvalid.
-	authMgrA.ReportFailure("test auth failure")
+	reportTestAuthFailure(authMgrA, "test auth failure")
 
 	// Set up cluster A as having auth failure (no subsystem, auth manager in failed state).
 	// Set up cluster B as a healthy cluster that we're trying to add.
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String()}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterA: {
 			meta:              ClusterMeta{ID: clusterA, Name: "ctx-a"},
 			kubeconfigPath:    selectionA.Path,
@@ -126,10 +126,10 @@ func TestAuthFailedClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 			kubeconfigContext: selectionB.Context,
 			client:            cgofake.NewClientset(),
 		},
-	}
+	})
 
 	// Cluster A has NO subsystem because auth failed (mirrors real behavior).
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{}
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{})
 
 	// Track whether the subsystem builder was called for each cluster.
 	builderCalls := make(map[string]bool)
@@ -152,8 +152,8 @@ func TestAuthFailedClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	require.False(t, builderCalls[clusterA], "Subsystem builder should NOT be called for auth-failed cluster A")
 
 	// Verify cluster B has a subsystem but cluster A does not.
-	require.NotNil(t, app.Refresh.refreshSubsystems[clusterB], "Cluster B should have a subsystem")
-	require.Nil(t, app.Refresh.refreshSubsystems[clusterA], "Cluster A should NOT have a subsystem (auth failed)")
+	require.NotNil(t, app.Refresh.snapshotRefreshSubsystems()[clusterB], "Cluster B should have a subsystem")
+	require.Nil(t, app.Refresh.snapshotRefreshSubsystems()[clusterA], "Cluster A should NOT have a subsystem (auth failed)")
 }
 
 // TestAuthFailedOnInitClusterDoesNotBlockNewClusterSelection verifies that when one cluster
@@ -161,7 +161,7 @@ func TestAuthFailedClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 func TestAuthFailedOnInitClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Stub refresh wiring so selection updates exercise the in-place path.
 	setRefreshRuntimeContextForTest(app.Refresh, context.Background())
@@ -180,7 +180,7 @@ func TestAuthFailedOnInitClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	// Set up cluster A with authFailedOnInit=true (credential check failed during client init).
 	// Set up cluster B as a healthy cluster that we're trying to add.
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String()}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterA: {
 			meta:              ClusterMeta{ID: clusterA, Name: "ctx-a"},
 			kubeconfigPath:    selectionA.Path,
@@ -194,10 +194,10 @@ func TestAuthFailedOnInitClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 			kubeconfigContext: selectionB.Context,
 			client:            cgofake.NewClientset(),
 		},
-	}
+	})
 
 	// Cluster A has NO subsystem because auth failed on init.
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{}
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{})
 
 	// Track whether the subsystem builder was called for each cluster.
 	builderCalls := make(map[string]bool)
@@ -222,7 +222,7 @@ func TestAuthFailedOnInitClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 func TestSetSelectedKubeconfigsRapidChurnLeavesConsistentClusterState(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Stub refresh wiring so selection updates exercise in-place updates only.
 	setRefreshRuntimeContextForTest(app.Refresh, context.Background())
@@ -283,7 +283,7 @@ users:
 	clusterB := clusterMetaForSelection(selectionB).ID
 	clusterC := clusterMetaForSelection(selectionC).ID
 
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{}
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{})
 
 	originalBuilder := newRefreshSubsystemWithServices
 	newRefreshSubsystemWithServices = func(context.Context, system.Config) (*system.Subsystem, error) {
@@ -299,16 +299,14 @@ users:
 	require.Equal(t, []string{selectionB.String(), selectionC.String()}, app.Workspace.GetSelectedKubeconfigs())
 	require.GreaterOrEqual(t, app.Workspace.selectionGeneration.Load(), uint64(4))
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	clusterClientIDs := make([]string, 0, len(app.ClusterRuntime.clusterClients))
-	for clusterID := range app.ClusterRuntime.clusterClients {
+	clusterClientIDs := make([]string, 0, len(app.ClusterRuntime.snapshotClusterClients()))
+	for clusterID := range app.ClusterRuntime.snapshotClusterClients() {
 		clusterClientIDs = append(clusterClientIDs, clusterID)
 	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
 	require.ElementsMatch(t, []string{clusterB, clusterC}, clusterClientIDs)
 
-	refreshSubsystemIDs := make([]string, 0, len(app.Refresh.refreshSubsystems))
-	for clusterID := range app.Refresh.refreshSubsystems {
+	refreshSubsystemIDs := make([]string, 0, len(app.Refresh.snapshotRefreshSubsystems()))
+	for clusterID := range app.Refresh.snapshotRefreshSubsystems() {
 		refreshSubsystemIDs = append(refreshSubsystemIDs, clusterID)
 	}
 	require.ElementsMatch(t, []string{clusterB, clusterC}, refreshSubsystemIDs)
@@ -333,7 +331,7 @@ func TestSetSelectedKubeconfigsRemovesClusterRuntimeStateOnChurn(t *testing.T) {
 	clusterA := clusterMetaForSelection(selectionA).ID
 	clusterB := clusterMetaForSelection(selectionB).ID
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String(), selectionB.String()}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterA: {
 			meta:              ClusterMeta{ID: clusterA, Name: "ctx-a"},
 			kubeconfigPath:    selectionA.Path,
@@ -346,11 +344,11 @@ func TestSetSelectedKubeconfigsRemovesClusterRuntimeStateOnChurn(t *testing.T) {
 			kubeconfigContext: selectionB.Context,
 			client:            cgofake.NewClientset(),
 		},
-	}
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{
+	})
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{
 		clusterA: {},
 		clusterB: {},
-	}
+	})
 
 	doneA := make(chan struct{})
 	close(doneA)
@@ -358,7 +356,7 @@ func TestSetSelectedKubeconfigsRemovesClusterRuntimeStateOnChurn(t *testing.T) {
 	close(doneB)
 	canceledA := false
 	canceledB := false
-	app.Refresh.objectCatalogEntries = map[string]*objectCatalogEntry{
+	app.Refresh.resourceProjection.sessions.seedCatalogs(map[string]*objectCatalogEntry{
 		clusterA: {
 			done:   doneA,
 			cancel: func() { canceledA = true },
@@ -369,7 +367,7 @@ func TestSetSelectedKubeconfigsRemovesClusterRuntimeStateOnChurn(t *testing.T) {
 			cancel: func() { canceledB = true },
 			meta:   ClusterMeta{ID: clusterB, Name: "ctx-b"},
 		},
-	}
+	})
 
 	app.Operations.shellSessions = map[string]*shellSession{
 		"shell-a": {id: "shell-a", clusterID: clusterA},
@@ -408,22 +406,18 @@ func TestSetSelectedKubeconfigsRemovesClusterRuntimeStateOnChurn(t *testing.T) {
 
 	require.Equal(t, []string{selectionB.String()}, app.Workspace.GetSelectedKubeconfigs())
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	_, hasAClients := app.ClusterRuntime.clusterClients[clusterA]
-	_, hasBClients := app.ClusterRuntime.clusterClients[clusterB]
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	_, hasAClients := app.ClusterRuntime.snapshotClusterClients()[clusterA]
+	_, hasBClients := app.ClusterRuntime.snapshotClusterClients()[clusterB]
 	require.False(t, hasAClients, "removed cluster clients should be dropped")
 	require.True(t, hasBClients, "remaining cluster clients should stay active")
 
-	_, hasASubsystem := app.Refresh.refreshSubsystems[clusterA]
-	_, hasBSubsystem := app.Refresh.refreshSubsystems[clusterB]
+	_, hasASubsystem := app.Refresh.snapshotRefreshSubsystems()[clusterA]
+	_, hasBSubsystem := app.Refresh.snapshotRefreshSubsystems()[clusterB]
 	require.False(t, hasASubsystem, "removed cluster refresh subsystem should be removed")
 	require.True(t, hasBSubsystem, "remaining cluster refresh subsystem should stay active")
 
-	app.Refresh.objectCatalogMu.Lock()
-	_, hasACatalog := app.Refresh.objectCatalogEntries[clusterA]
-	_, hasBCatalog := app.Refresh.objectCatalogEntries[clusterB]
-	app.Refresh.objectCatalogMu.Unlock()
+	_, hasACatalog := app.Refresh.resourceProjection.sessions.testCatalogs()[clusterA]
+	_, hasBCatalog := app.Refresh.resourceProjection.sessions.testCatalogs()[clusterB]
 	require.False(t, hasACatalog, "removed cluster object catalog entry should be removed")
 	require.True(t, hasBCatalog, "remaining cluster object catalog entry should stay active")
 	require.True(t, canceledA, "removed cluster object catalog should be canceled")
@@ -460,7 +454,7 @@ func TestSetSelectedKubeconfigsClearCleansRuntimeStateForAllClusters(t *testing.
 	clusterA := clusterMetaForSelection(selectionA).ID
 	clusterB := clusterMetaForSelection(selectionB).ID
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String(), selectionB.String()}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterA: {
 			meta:              ClusterMeta{ID: clusterA, Name: "ctx-a"},
 			kubeconfigPath:    selectionA.Path,
@@ -473,11 +467,11 @@ func TestSetSelectedKubeconfigsClearCleansRuntimeStateForAllClusters(t *testing.
 			kubeconfigContext: selectionB.Context,
 			client:            cgofake.NewClientset(),
 		},
-	}
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{
+	})
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{
 		clusterA: {},
 		clusterB: {},
-	}
+	})
 
 	doneA := make(chan struct{})
 	close(doneA)
@@ -485,7 +479,7 @@ func TestSetSelectedKubeconfigsClearCleansRuntimeStateForAllClusters(t *testing.
 	close(doneB)
 	canceledA := false
 	canceledB := false
-	app.Refresh.objectCatalogEntries = map[string]*objectCatalogEntry{
+	app.Refresh.resourceProjection.sessions.seedCatalogs(map[string]*objectCatalogEntry{
 		clusterA: {
 			done:   doneA,
 			cancel: func() { canceledA = true },
@@ -496,7 +490,7 @@ func TestSetSelectedKubeconfigsClearCleansRuntimeStateForAllClusters(t *testing.
 			cancel: func() { canceledB = true },
 			meta:   ClusterMeta{ID: clusterB, Name: "ctx-b"},
 		},
-	}
+	})
 
 	app.Operations.shellSessions = map[string]*shellSession{
 		"shell-a": {id: "shell-a", clusterID: clusterA},
@@ -535,15 +529,11 @@ func TestSetSelectedKubeconfigsClearCleansRuntimeStateForAllClusters(t *testing.
 
 	require.Empty(t, app.Workspace.GetSelectedKubeconfigs())
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	require.Empty(t, app.ClusterRuntime.clusterClients, "clearing selection should remove all cluster clients")
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	require.Empty(t, app.ClusterRuntime.snapshotClusterClients(), "clearing selection should remove all cluster clients")
 
-	require.Empty(t, app.Refresh.refreshSubsystems, "clearing selection should remove all refresh subsystems")
+	require.Empty(t, app.Refresh.snapshotRefreshSubsystems(), "clearing selection should remove all refresh subsystems")
 
-	app.Refresh.objectCatalogMu.Lock()
-	require.Empty(t, app.Refresh.objectCatalogEntries, "clearing selection should stop all object catalogs")
-	app.Refresh.objectCatalogMu.Unlock()
+	require.Empty(t, app.Refresh.resourceProjection.sessions.testCatalogs(), "clearing selection should stop all object catalogs")
 	require.True(t, canceledA, "cluster A object catalog should be canceled")
 	require.True(t, canceledB, "cluster B object catalog should be canceled")
 
@@ -574,7 +564,7 @@ func TestSetSelectedKubeconfigsKeepsResponseCacheClusterScopedDuringChurn(t *tes
 	clusterA := clusterMetaForSelection(selectionA).ID
 	clusterB := clusterMetaForSelection(selectionB).ID
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String(), selectionB.String()}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterA: {
 			meta:              ClusterMeta{ID: clusterA, Name: "ctx-a"},
 			kubeconfigPath:    selectionA.Path,
@@ -587,11 +577,11 @@ func TestSetSelectedKubeconfigsKeepsResponseCacheClusterScopedDuringChurn(t *tes
 			kubeconfigContext: selectionB.Context,
 			client:            cgofake.NewClientset(),
 		},
-	}
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{
+	})
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{
 		clusterA: {},
 		clusterB: {},
-	}
+	})
 
 	const cacheKey = "pod-detailed:default:nginx"
 	app.Resources.seedResponseCache(clusterA, cacheKey, "cluster-a-value")

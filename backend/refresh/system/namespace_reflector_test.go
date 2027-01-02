@@ -78,8 +78,8 @@ func TestNamespaceReadinessRoutesToIngest(t *testing.T) {
 	hub := newIngestHub(h.subsystem.IngestManager)
 	require.Contains(t, hub.ownedResources, key)
 	readiness := domainReadinessResources(domainRegistrations(context.Background(), registrationDeps{cfg: Config{}}))
-	require.Contains(t, readiness["namespaces"], key)
-	require.Contains(t, readiness["cluster-overview"], key)
+	require.Contains(t, readiness["namespaces"].Blocking, key)
+	require.Contains(t, readiness["cluster-overview"].Blocking, key)
 }
 
 // The namespace reflector feeds the namespaces domain from the API.

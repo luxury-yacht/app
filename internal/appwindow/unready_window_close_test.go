@@ -70,7 +70,7 @@ func TestClusterCloseDoesNotAskAPanelWindowWhoseRendererCannotAnswer(t *testing.
 		return true
 	}
 
-	allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+	allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 
 	require.NoError(t, err)
 	require.True(t, allowed)
@@ -95,7 +95,7 @@ func TestClusterCloseEndsWhenAnAskedPanelWindowCanNoLongerAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	allowed, err := registry.CloseClusterView(ctx, source, "cluster-1")
+	allowed, err := registry.closeTestView(ctx, source, "cluster-1")
 
 	require.NoError(t, err, "the close ended on its own, not at a deadline")
 	require.False(t, allowed)
@@ -117,7 +117,7 @@ func TestClusterCloseWithOnlyPanelWindowsThatCannotAnswerClosesAtOnce(t *testing
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	allowed, err := registry.CloseClusterView(ctx, source, "cluster-1")
+	allowed, err := registry.closeTestView(ctx, source, "cluster-1")
 
 	require.NoError(t, err)
 	require.True(t, allowed)
@@ -140,7 +140,7 @@ func TestClusterCloseFinishesWhenAPanelWindowClosesWhileItCommits(t *testing.T) 
 		return true
 	}
 
-	allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+	allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 
 	require.NoError(t, err)
 	require.True(t, allowed)
@@ -186,7 +186,7 @@ func TestClusterCloseDoesNotCommitDuringAWorkspaceSwitch(t *testing.T) {
 		return true
 	}
 
-	allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+	allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 
 	require.Error(t, err)
 	require.False(t, allowed)

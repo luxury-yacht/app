@@ -40,6 +40,7 @@ import {
 } from '../types';
 
 interface UseObjectPanelCapabilitiesOptions {
+  isActive?: boolean;
   objectData: PanelObjectData | null;
   detailScope: string | null;
   featureSupport: FeatureSupport;
@@ -376,6 +377,7 @@ const computeCapabilityReasons = (
 });
 
 export const useObjectPanelCapabilities = ({
+  isActive,
   objectData,
   detailScope,
   featureSupport,
@@ -406,6 +408,7 @@ export const useObjectPanelCapabilities = ({
     capabilityDescriptorInfo.descriptors,
     {
       enabled: capabilitiesEnabled,
+      foreground: isActive,
       refreshKey: capabilityRefreshKey,
     }
   );

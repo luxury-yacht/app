@@ -9,6 +9,7 @@
 package hpa
 
 import (
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/kind/streamspec"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
@@ -26,7 +27,7 @@ var StreamDescriptor = streamspec.Descriptor{
 	StreamRow: func(meta streamrows.ClusterMeta, obj metav1.Object) any {
 		return BuildStreamSummary(meta, obj.(*autoscalingv2.HorizontalPodAutoscaler))
 	},
-	AggregateRow: func(obj metav1.Object) any {
-		return BuildScaleTarget(obj.(*autoscalingv2.HorizontalPodAutoscaler))
+	ProjectFacts: func(obj metav1.Object) observation.Value {
+		return TargetObservation.Store(BuildScaleTarget(obj.(*autoscalingv2.HorizontalPodAutoscaler)))
 	},
 }

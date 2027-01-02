@@ -48,7 +48,7 @@ func TestSharedContainerLogsTargetLimiterDoesNotDeadlockBeforeSettingsLoad(t *te
 // the user changes later.
 func TestPerTabLogLimitReachesAnOpenCluster(t *testing.T) {
 	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
+	app := newRefreshCoordinatorTestFixture(t)
 	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyObjPanelLogsTargetPerScopeLimit, 1))
 	var built system.Config
 	original := newRefreshSubsystemWithServices

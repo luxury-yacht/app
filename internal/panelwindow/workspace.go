@@ -1,6 +1,7 @@
 package panelwindow
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -55,7 +56,7 @@ type SharedWorkspaceCommands interface {
 	OpenPanelWorkspaceObject(string, TabSnapshot) (PanelOpenResult, error)
 	ClosePanelWorkspaceObject(string, string, string) error
 	RequestPanelView(string, string, string, PanelViewRequest) error
-	PublishDockedPanels(string, []WorkspaceGroup) error
+	ApplyWorkspaceCommand(string, WorkspaceEdit) (uint64, error)
 	AcknowledgePanelWorkspaceReady(string, int64) error
 	WithdrawRendererReady(string, int64) error
 }
@@ -123,18 +124,23 @@ func (r *panelRemoval) report() {
 // WorkspaceDirectory holds the application-wide panel collection independently
 // of the lifetime of any app-window renderer.
 type WorkspaceDirectory struct {
-	mu       sync.Mutex
-	revision uint64
-	panels   map[workspacePanelKey]WorkspacePanel
+	mu            sync.Mutex
+	revision      uint64
+	viewRevision  uint64
+	tableRevision uint64
+	windows       map[string]*workspaceWindow
+	viewMoves     map[string]viewMove
+	panels        map[workspacePanelKey]WorkspacePanel
 	// setAside holds the panels a workspace switch took out until it either
 	// closes them or puts them back. They still follow their windows and
 	// clusters: a window or cluster that goes takes its set-aside panels too.
-	setAside         map[workspacePanelKey]WorkspacePanel
-	onClusterRemoved func(string)
-	onPanelsRemoved  func([]PanelKey)
-	reservations     map[uint64]string
-	nextReservation  uint64
-	transfers        map[string][]workspacePanelKey
+	setAside            map[workspacePanelKey]WorkspacePanel
+	onClusterRemoved    func(string)
+	guardClusterRemoval ClusterRemovalGuard
+	onPanelsRemoved     func([]PanelKey)
+	reservations        map[uint64]string
+	nextReservation     uint64
+	transfers           map[string][]workspacePanelKey
 }
 
 func NewWorkspaceDirectory() *WorkspaceDirectory {
@@ -213,6 +219,10 @@ func (d *WorkspaceDirectory) RetainWindow(windowName string) {
 func (d *WorkspaceDirectory) RetainWindowCluster(windowName, clusterID string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.retainWindowClusterLocked(windowName, clusterID)
+}
+
+func (d *WorkspaceDirectory) retainWindowClusterLocked(windowName, clusterID string) {
 	for key, panel := range d.panels {
 		if panel.Location.WindowName != windowName || panel.Location.Kind != PanelLocationDocked {
 			continue
@@ -354,6 +364,12 @@ func (d *WorkspaceDirectory) PublishWindow(windowName string, kind PanelLocation
 	if err := d.validateReservationsLocked(reservations); err != nil {
 		return err
 	}
+	d.arrangeLocked(windowName, kind, next)
+	d.revision++
+	return nil
+}
+
+func (d *WorkspaceDirectory) arrangeLocked(windowName string, kind PanelLocationKind, next map[workspacePanelKey]WorkspacePanel) {
 	for key, arranged := range next {
 		current, exists := d.panels[key]
 		if !exists || current.Location.WindowName != windowName || current.Location.Kind != kind ||
@@ -363,8 +379,6 @@ func (d *WorkspaceDirectory) PublishWindow(windowName string, kind PanelLocation
 		current.Tab, current.Location = arranged.Tab, arranged.Location
 		d.panels[key] = current
 	}
-	d.revision++
-	return nil
 }
 
 func (d *WorkspaceDirectory) Snapshot(clusterID string) WorkspaceSnapshot {
@@ -384,7 +398,7 @@ func (d *WorkspaceDirectory) snapshot(clusterID string, previous bool) Workspace
 	if previous && d.setAside != nil {
 		panels = d.setAside
 	}
-	snapshot := WorkspaceSnapshot{Revision: d.revision, Panels: []WorkspacePanel{}}
+	snapshot := WorkspaceSnapshot{Revision: d.currentRevisionLocked(), Panels: []WorkspacePanel{}}
 	for key, panel := range panels {
 		if key.clusterID == clusterID {
 			snapshot.Panels = append(snapshot.Panels, panel)
@@ -411,12 +425,41 @@ func addWorkspaceGroupPanels(group WorkspaceGroup, location PanelLocation, panel
 	return nil
 }
 
-// SetClusterRemovalHandler installs the process registry's non-blocking removal
-// notification. The handler must enqueue native cleanup, not wait on selection.
-func (d *WorkspaceDirectory) SetClusterRemovalHandler(handler func(string)) {
+// A renderer that loses its guard can revoke the whole edit while other
+// clusters are still deciding. Release unfreezes the cluster on either outcome.
+type ClusterRemovalGuard func(ctx context.Context, clusterID string, revoke context.CancelCauseFunc) (release func(), err error)
+
+// SetClusterRemovalHandlers installs the preflight for user-initiated removals
+// and the non-blocking cleanup notification for all removals.
+func (d *WorkspaceDirectory) SetClusterRemovalHandlers(guard ClusterRemovalGuard, handler func(string)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.guardClusterRemoval = guard
 	d.onClusterRemoved = handler
+}
+
+// WithClusterRemovalGuards holds all approvals through the settings change.
+// Neither renderer callbacks nor persistence may run under the directory lock.
+func (d *WorkspaceDirectory) WithClusterRemovalGuards(ctx context.Context, ids []string, commit func() error) error {
+	d.mu.Lock()
+	guard := d.guardClusterRemoval
+	d.mu.Unlock()
+	if guard == nil || len(ids) == 0 {
+		return commit()
+	}
+	ctx, revoke := context.WithCancelCause(ctx)
+	defer revoke(nil)
+	for _, clusterID := range ids {
+		release, err := guard(ctx, clusterID, revoke)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	return commit()
 }
 
 // RemoveCluster discards panels for both explicit closure and runtime removal.

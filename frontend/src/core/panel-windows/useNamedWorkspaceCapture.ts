@@ -10,12 +10,14 @@ const NOTHING_CAPTURED: panelwindow.NamedWorkspaceAppView = { clusterTabs: null 
 export const workspaceFailureReason = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)) || 'The window could not respond';
 
+export interface CapturedView {
+  view: panelwindow.NamedWorkspaceAppView;
+  cursor: panelwindow.WorkspaceCursor;
+}
+
 // Answers this window's capture request with its view, or with the reason it
 // has none, so the save fails at once instead of waiting out its deadline.
-export function useNamedWorkspaceCapture(
-  windowName: string,
-  capture: () => Promise<panelwindow.NamedWorkspaceAppView>
-) {
+export function useNamedWorkspaceCapture(windowName: string, capture: () => Promise<CapturedView>) {
   useEffect(
     () =>
       onEvent('named-workspace:capture', (request) => {
@@ -24,13 +26,15 @@ export function useNamedWorkspaceCapture(
         }
         void capture()
           .then(
-            (view) => SubmitNamedWorkspaceCapture(windowName, request.id, view, ''),
+            ({ view, cursor }) =>
+              SubmitNamedWorkspaceCapture(windowName, request.id, view, '', cursor),
             (error: unknown) =>
               SubmitNamedWorkspaceCapture(
                 windowName,
                 request.id,
                 NOTHING_CAPTURED,
-                workspaceFailureReason(error)
+                workspaceFailureReason(error),
+                { page: 0, sequence: 0 }
               )
           )
           .catch((error) =>

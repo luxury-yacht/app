@@ -38,7 +38,9 @@ interface FetchSnapshotOptions {
   signal?: AbortSignal;
   ifNoneMatch?: string;
   manual?: boolean;
+  fresh?: boolean;
   correlationId?: string;
+  retryStartupError?: (error: unknown) => boolean;
 }
 
 type ManualRefreshJob = Pick<RefreshManualJob, 'jobId' | 'state' | 'error'>;
@@ -47,23 +49,21 @@ const MANUAL_REFRESH_TIMEOUT_MS = 60_000;
 const INITIAL_MANUAL_JOB_POLL_MS = 50;
 const MAX_MANUAL_JOB_POLL_MS = 1_000;
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const abortableDelay = (ms: number, signal: AbortSignal): Promise<void> =>
+const abortableDelay = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException('Manual refresh aborted', 'AbortError'));
+    if (signal?.aborted) {
+      reject(new DOMException('Refresh aborted', 'AbortError'));
       return;
     }
     const onAbort = () => {
       clearTimeout(timeoutId);
-      reject(new DOMException('Manual refresh aborted', 'AbortError'));
+      reject(new DOMException('Refresh aborted', 'AbortError'));
     };
     const timeoutId = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
+      signal?.removeEventListener('abort', onAbort);
       resolve();
     }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 
 const parseManualRefreshJob = async (response: Response): Promise<ManualRefreshJob> => {
@@ -108,7 +108,7 @@ const pollManualRefreshJob = async (
   );
 };
 
-const waitForManualRefresh = async (
+export const waitForManualRefresh = async (
   domain: RefreshDomain,
   scope: string,
   signal?: AbortSignal,
@@ -162,9 +162,13 @@ const waitForManualRefresh = async (
 
 export function parseRefreshSnapshotValue<TPayload>(
   value: unknown,
-  domain: RefreshDomain
+  domain: RefreshDomain,
+  scope?: string
 ): Snapshot<TPayload> {
   assertRefreshSnapshotEnvelope<TPayload>(value, domain);
+  if (scope !== undefined && value.scope !== scope) {
+    throw new Error('Query received a different scope');
+  }
   return value;
 }
 
@@ -176,12 +180,15 @@ const requestSnapshot = async (
   if (options.scope) {
     params.set('scope', options.scope);
   }
+  if (options.fresh) {
+    params.set('fresh', 'true');
+  }
 
   const headers: Record<string, string> = {};
   if (options.correlationId) {
     headers['X-Correlation-ID'] = options.correlationId;
   }
-  if (options.ifNoneMatch && !options.manual) {
+  if (options.ifNoneMatch && !options.manual && !options.fresh) {
     headers['If-None-Match'] = options.ifNoneMatch;
   }
 
@@ -192,27 +199,30 @@ const requestSnapshot = async (
   });
 };
 
-const isRetryableNetworkError = (error: unknown, signal?: AbortSignal): boolean =>
-  !signal?.aborted && isBrowserFetchFailure(error);
-
 const SNAPSHOT_REQUEST_MAX_ATTEMPTS = 3;
 
-// Retries a network failure twice, after 200 ms and then 400 ms.
+// Network and startup failures share one retry budget. Only retry the GET,
+// never the manual refresh job that may have preceded it.
 const requestSnapshotWithRetry = async (
   domain: RefreshDomain,
   options: FetchSnapshotOptions,
   attempt = 0
 ): Promise<Response> => {
   try {
-    return await requestSnapshot(domain, options);
+    const response = await requestSnapshot(domain, options);
+    if (!response.ok && response.status !== 304) {
+      throw await requestErrorFrom(response);
+    }
+    return response;
   } catch (error) {
     if (
-      !isRetryableNetworkError(error, options.signal) ||
-      attempt + 1 >= SNAPSHOT_REQUEST_MAX_ATTEMPTS
+      options.signal?.aborted ||
+      attempt + 1 >= SNAPSHOT_REQUEST_MAX_ATTEMPTS ||
+      !(isBrowserFetchFailure(error) || options.retryStartupError?.(error))
     ) {
       throw error;
     }
-    await delay(Math.min(1000, 200 * 2 ** attempt));
+    await abortableDelay(Math.min(1000, 200 * 2 ** attempt), options.signal);
     return requestSnapshotWithRetry(domain, options, attempt + 1);
   }
 };
@@ -233,11 +243,11 @@ export async function fetchSnapshot<TPayload>(
     return { notModified: true };
   }
 
-  if (!response.ok) {
-    throw await requestErrorFrom(response);
-  }
-
-  const snapshot = parseRefreshSnapshotValue<TPayload>(await response.json(), domain);
+  const snapshot = parseRefreshSnapshotValue<TPayload>(
+    await response.json(),
+    domain,
+    options.scope
+  );
   return {
     snapshot,
     etag: response.headers.get('ETag') ?? undefined,

@@ -27,6 +27,7 @@ import {
 } from '@shared/components/tables/hooks/gridTableFilterRequest';
 import { act, useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { panelwindow } from '@/core/backend-api/models';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -36,10 +37,13 @@ import { requireValue } from '@/test-utils/requireValue';
 import {
   buildGridTableStorageKey,
   computeClusterHash,
+  flushPendingGridTableSaves,
   type GridTableFilterPersistenceOptions,
   type GridTablePersistedState,
+  getGridTablePersistenceSnapshot,
   restoreSavedClusterTableState,
 } from './gridTablePersistence';
+import { clearAllGridTableState } from './gridTablePersistenceReset';
 import {
   type UseGridTablePersistenceParams,
   useGridTablePersistence,
@@ -110,6 +114,30 @@ const saveTable = async (
   state: Omit<GridTablePersistedState, 'version'>
 ) => {
   savedTables.set(await storageKey(viewId, namespace), { version: 3, ...state });
+};
+
+const restoreWindowSort = (key: string, tableRevision = 0) => {
+  app.backend.answer('GetNativeWindowDescriptor', (windowName) => ({
+    schemaVersion: 1,
+    role: panelwindow.NativeRole.NativeRoleWorkspace,
+    workspace: {
+      windowName,
+      state: {
+        revision: 2,
+        tableRevision,
+        clusterIds: [dev.clusterId],
+        panels: [],
+        tables: [
+          {
+            clusterId: dev.clusterId,
+            entries: JSON.stringify({
+              [key]: { version: 3, sort: { key: 'age', direction: 'desc' } },
+            }),
+          },
+        ],
+      },
+    },
+  }));
 };
 
 /** Lets the debounced table save run. */
@@ -206,6 +234,7 @@ describe('useGridTablePersistence', () => {
       expect(app.backend.calls('SetGridTablePersistence')).toContainEqual([
         await storageKey('live-table'),
         expect.objectContaining({ columnVisibility: { age: false } }),
+        0,
       ]);
     }
   );
@@ -305,6 +334,39 @@ describe('useGridTablePersistence', () => {
     expect(savedTables.has(await storageKey('namespace-pods', 'team-c'))).toBe(false);
   });
 
+  it('restores a reloaded window without replacing or deleting layouts saved by a peer', async () => {
+    const changed = await storageKey('cluster-nodes');
+    const cleared = await storageKey('cluster-rbac');
+    const namespaces = await storageKey('shared-namespace-filter');
+    const peerSort = { key: 'name', direction: 'asc' } as const;
+    await saveTable('cluster-nodes', undefined, { sort: peerSort });
+    await saveTable('cluster-rbac', undefined, { sort: peerSort });
+    await saveTable('shared-namespace-filter', undefined, { filters: requestedNamespaces });
+    const saved = new Map(savedTables);
+    restoreWindowSort(changed, 2);
+    await start();
+    vi.useFakeTimers();
+    await view.show(
+      <Table viewId="cluster-nodes" isNamespaceScoped={false} shareNamespaceFilter />
+    );
+    await letSavesRun();
+    expect(table().sortConfig).toMatchObject({ key: 'age', direction: 'desc' });
+    // A delayed event from an earlier reset cannot erase this newer layout.
+    await act(async () => app.events.emit('settings:views-reset', 1));
+    expect(table().sortConfig).toMatchObject({ key: 'age', direction: 'desc' });
+    await view.show(<Table key="cleared" viewId="cluster-rbac" isNamespaceScoped={false} />);
+    await letSavesRun();
+    expect(savedTables.get(cleared)).toEqual(saved.get(cleared));
+    expect(savedTables.get(changed)).toEqual(saved.get(changed));
+    expect(savedTables.get(namespaces)).toEqual(saved.get(namespaces));
+    await act(async () => table().setSortConfig({ key: 'age', direction: 'asc' }));
+    await letSavesRun();
+    expect(savedTables.get(cleared)).toMatchObject({ sort: { key: 'age', direction: 'asc' } });
+    expect(app.backend.calls('SetGridTablePersistence').find(([key]) => key === cleared)?.[2]).toBe(
+      2
+    );
+  });
+
   it('saves the state a restored workspace gives a table, without another choice', async () => {
     const changed = await storageKey('cluster-nodes');
     const cleared = await storageKey('cluster-rbac');
@@ -330,6 +392,95 @@ describe('useGridTablePersistence', () => {
     expect(savedTables.has(cleared)).toBe(false);
   });
 
+  it('does not restore a pending filter when a window checkpoint races Reset All Views', async () => {
+    await start();
+    vi.useFakeTimers();
+    app.backend.answer('ClearGridTablePersistence', () => {
+      app.events.emit('settings:views-reset', 1);
+      return { revision: 1, removed: 0 };
+    });
+    await view.show(<Table namespace="team-a" />);
+    await act(async () =>
+      table().setFilters({ ...DEFAULT_GRID_TABLE_FILTER_STATE, search: 'payments' })
+    );
+
+    await act(async () => {
+      const reset = clearAllGridTableState();
+      flushPendingGridTableSaves();
+      await reset;
+    });
+    await letSavesRun();
+
+    expect(table().filters.search).toBe('');
+    expect(getGridTablePersistenceSnapshot()).toEqual({});
+    expect(savedTables.size).toBe(0);
+    expect(app.events.emitted('settings:views-reset')).toEqual([]);
+
+    // Wails also delivers the broadcast back to the initiating renderer.
+    await act(async () =>
+      table().setFilters({ ...DEFAULT_GRID_TABLE_FILTER_STATE, search: 'new' })
+    );
+    await act(async () => app.events.emit('settings:views-reset', 1));
+    expect(table().filters.search).toBe('new');
+  });
+
+  it('discards open and inactive layouts when a peer resets views during a pending edit', async () => {
+    app.preferences({ gridTablePersistenceMode: 'namespaced' });
+    await saveTable('namespace-pods', 'team-a', { columnVisibility: { age: false } });
+    await saveTable('namespace-pods', 'team-b', { sort: { key: 'age', direction: 'desc' } });
+    await start();
+    vi.useFakeTimers();
+    await view.show(<Table namespace="team-a" />);
+    expect(table().columnVisibility).toEqual({ age: false });
+    await act(async () =>
+      table().setFilters({ ...DEFAULT_GRID_TABLE_FILTER_STATE, search: 'payments' })
+    );
+
+    savedTables.clear();
+    await act(async () => {
+      app.events.emit('settings:views-reset', 1);
+      flushPendingGridTableSaves();
+    });
+    await letSavesRun();
+    expect(table().filters.search).toBe('');
+    expect(table().columnVisibility).toEqual({});
+    await view.show(<Table namespace="team-b" />);
+    expect(table().sortConfig).toBeNull();
+    expect(savedTables.size).toBe(0);
+    expect(app.events.emitted('settings:views-reset')).toEqual([]);
+  });
+
+  it('does not restore a stale first layout read when a peer resets views before it returns', async () => {
+    await saveTable('cluster-nodes', undefined, { sort: { key: 'age', direction: 'desc' } });
+    app.backend.answer('GetGridTablePersistence', () => {
+      const oldLayouts = Object.fromEntries(savedTables);
+      savedTables.clear();
+      app.events.emit('settings:views-reset', 1);
+      return oldLayouts;
+    });
+    await start();
+    await view.show(<Table viewId="cluster-nodes" isNamespaceScoped={false} />);
+    expect(table().hydrated).toBe(true);
+    expect(table().sortConfig).toBeNull();
+    expect(getGridTablePersistenceSnapshot()).toEqual({});
+  });
+
+  it('retires the previous checkpoint when a peer resets views during window restore', async () => {
+    const key = await storageKey('cluster-nodes');
+    restoreWindowSort(key);
+    app.backend.answer('GetGridTablePersistence', () => {
+      app.events.emit('settings:views-reset', 1);
+      return {};
+    });
+    await start();
+    await view.show(<Table viewId="cluster-nodes" isNamespaceScoped={false} />);
+    expect(table().sortConfig).toBeNull();
+    const checkpoints = app.backend
+      .calls('ApplyWorkspaceCommand')
+      .flatMap(([, edit]) => edit.tables ?? []);
+    expect(checkpoints).toEqual([]);
+  });
+
   it('resets custom column presentation and keeps their definitions saved', async () => {
     const ownerKey = ownerColumn.key;
     await saveTable('namespace-pods', '__shared__', {
@@ -342,7 +493,14 @@ describe('useGridTablePersistence', () => {
     await view.show(<Table namespace="team-a" />);
     expect(table().columnOrder).toEqual([ownerKey, 'name', 'age']);
 
-    await act(async () => table().resetState());
+    app.backend.answer('ClearGridTablePersistence', () => {
+      const count = savedTables.size;
+      savedTables.clear();
+      return { revision: 1, removed: count };
+    });
+    await act(async () => {
+      await clearAllGridTableState();
+    });
     await letSavesRun();
 
     expect(table().customColumns).toEqual([ownerColumn]);

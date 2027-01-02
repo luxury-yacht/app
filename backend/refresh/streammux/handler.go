@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,46 +14,29 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
-	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 )
 
-// Conn is the transport-neutral JSON stream used by the multiplexer. Wails'
-// StreamConn implements this interface directly.
+// Conn is the transport-neutral JSON stream used by the multiplexer. A bounded
+// transport can report ErrFrameTooLarge before enqueueing. Close must interrupt a
+// concurrent ReceiveJSON or SendJSON when the host cancels the session.
 type Conn interface {
 	ReceiveJSON(v interface{}) error
 	SendJSON(v interface{}) error
 	Close() error
 }
 
-// Selector is the typed subscription identity produced by an adapter after the
-// stream boundary resolves cluster routing and strips transport-only cluster
-// prefixes from the scope string.
-type Selector interface {
-	Cluster() string
-	DomainName() string
-	CanonicalScope() string
-}
-
-// Adapter provides domain-specific selector parsing and subscription logic.
-type Adapter interface {
-	ParseSelector(clusterID, domain, scope string) (Selector, error)
-	Subscribe(selector Selector) (*Subscription, error)
-	Resume(selector Selector, since uint64) ([]ServerMessage, bool)
-}
-
 // Config captures the dependencies for a named stream multiplexer.
 type Config struct {
-	Adapter                    Adapter
-	Logger                     containerlogsstream.Logger
-	Telemetry                  *telemetry.Recorder
-	ClusterID                  string
-	ClusterName                string
-	StreamName                 string
-	SendReset                  bool
-	AllowClusterScopedRequests bool
-	ResolveClusterName         func(clusterID string) string
+	WatchQuery         func(context.Context, string, string) (*Subscription, error)
+	WatchInputs        func(context.Context, string, string) (*Subscription, error)
+	Logger             containerlogsstream.Logger
+	Telemetry          *telemetry.Recorder
+	ClusterID          string
+	ClusterName        string
+	StreamName         string
+	ResolveClusterName func(clusterID string) string
 }
 
 // Handler multiplexes subscriptions over a named Wails stream.
@@ -67,8 +49,8 @@ type Handler struct {
 
 // NewHandler constructs a named-stream multiplexer handler.
 func NewHandler(cfg Config) (*Handler, error) {
-	if cfg.Adapter == nil {
-		return nil, errors.New("stream adapter is required")
+	if cfg.WatchQuery == nil {
+		return nil, errors.New("query watcher is required")
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = applog.Noop
@@ -127,7 +109,7 @@ func (h *Handler) Stop() {
 
 // InvalidateClusterSubscriptions ends every active subscription for one
 // cluster. Each session emits COMPLETE for the ended scopes, causing clients to
-// subscribe again through the adapter's current topology.
+// subscribe again through the current topology.
 func (h *Handler) InvalidateClusterSubscriptions(clusterID string) {
 	if h == nil || strings.TrimSpace(clusterID) == "" {
 		return
@@ -151,7 +133,7 @@ type session struct {
 	deliveryMu sync.Mutex // Orders replacement ACKs after the old subscription's final delivery.
 	mu         sync.Mutex
 	subs       map[string]*sessionSubscription
-	outgoing   chan ServerMessage
+	outgoing   chan *ServerMessage
 	done       chan struct{}
 	closeOnce  sync.Once
 
@@ -159,9 +141,12 @@ type session struct {
 }
 
 type sessionSubscription struct {
-	sub         *Subscription
-	clusterID   string
-	clusterName string
+	correlationID string
+	inputsOnly    bool
+	sub           *Subscription
+	clusterID     string
+	clusterName   string
+	pending       *ServerMessage // Unsent page in the writer queue, protected by session.mu.
 }
 
 func newSession(conn Conn, cfg Config) *session {
@@ -169,15 +154,19 @@ func newSession(conn Conn, cfg Config) *session {
 		conn:     conn,
 		config:   cfg,
 		subs:     make(map[string]*sessionSubscription),
-		outgoing: make(chan ServerMessage, config.StreamMuxOutgoingBufferSize),
+		outgoing: make(chan *ServerMessage, config.StreamMuxOutgoingBufferSize),
 		done:     make(chan struct{}),
 	}
 }
 
 func (s *session) run(ctx context.Context) {
-	go s.writeLoop(ctx)
-	s.readLoop()
-	s.shutdown()
+	// ReceiveJSON and SendJSON can both be waiting on an idle peer.
+	// Closing the transport wakes them even for a changes-only watch.
+	stop := context.AfterFunc(ctx, s.shutdown)
+	defer stop()
+	defer s.shutdown()
+	go s.writeLoop()
+	s.readLoop(ctx)
 }
 
 func (s *session) shutdown() {
@@ -194,21 +183,29 @@ func (s *session) shutdown() {
 }
 
 func (s *session) invalidateClusterSubscriptions(clusterID string) {
+	// A watch that resolved the previous topology must be visible here
+	// before we take the list of leases to retire.
+	s.deliveryMu.Lock()
+	defer s.deliveryMu.Unlock()
 	s.mu.Lock()
-	subscriptions := make([]*Subscription, 0)
-	for _, entry := range s.subs {
+	retired := make(map[string]*sessionSubscription)
+	for key, entry := range s.subs {
 		if entry.clusterID == clusterID {
-			subscriptions = append(subscriptions, entry.sub)
+			s.detachLocked(key)
+			retired[key] = entry
 		}
 	}
 	s.mu.Unlock()
 
-	for _, sub := range subscriptions {
-		sub.Cancel()
+	// Removing the lease before cancellation fences pages still buffered
+	// by its producer. Its forwarder can no longer emit a second COMPLETE.
+	for key, entry := range retired {
+		entry.sub.Cancel()
+		s.enqueue(entry.completion(key, DropReasonClosed))
 	}
 }
 
-func (s *session) readLoop() {
+func (s *session) readLoop(ctx context.Context) {
 	for {
 		var msg ClientMessage
 		if err := s.conn.ReceiveJSON(&msg); err != nil {
@@ -217,15 +214,10 @@ func (s *session) readLoop() {
 			}
 			return
 		}
-
-		switch msg.Type {
-		case MessageTypeRequest:
-			s.handleSubscribe(msg)
-		case MessageTypeCancel:
-			s.handleCancel(msg)
-		default:
-			s.sendError(msg.ClusterID, msg.Domain, msg.Scope, errorstatus.BadRequest(errors.New("unsupported request type")))
+		if ctx.Err() != nil || s.doneError() != nil {
+			return
 		}
+		s.queryCommand(ctx, msg)
 	}
 }
 
@@ -238,147 +230,6 @@ func (s *session) doneError() error {
 	}
 }
 
-func (s *session) handleSubscribe(msg ClientMessage) {
-	if msg.Domain == "" {
-		s.sendError(msg.ClusterID, msg.Domain, msg.Scope, errDomainRequired)
-		return
-	}
-	clusterID, err := s.resolveClusterID(msg)
-	if err != nil {
-		s.sendError(msg.ClusterID, msg.Domain, msg.Scope, err)
-		return
-	}
-	clusterName := s.clusterNameFor(clusterID)
-
-	_, trimmed := refresh.SplitClusterScope(msg.Scope)
-	selector, err := s.config.Adapter.ParseSelector(clusterID, msg.Domain, trimmed)
-	if err != nil {
-		s.sendError(clusterID, msg.Domain, msg.Scope, err)
-		return
-	}
-	normalized := selector.CanonicalScope()
-
-	sub, err := s.config.Adapter.Subscribe(selector)
-	if err != nil {
-		s.sendError(clusterID, msg.Domain, msg.Scope, err)
-		return
-	}
-
-	key := subscriptionKey(selector)
-	s.deliveryMu.Lock()
-	entry := s.storeSubscription(key, sub, clusterID, clusterName)
-	if entry == nil {
-		s.deliveryMu.Unlock()
-		return
-	}
-	s.enqueueSubscriptionAck(msg.Domain, normalized, clusterID, clusterName)
-	resume := s.resumeSubscription(selector, msg.ResumeToken, msg.Domain, normalized)
-	// A retained resource tail can exceed the shared outgoing queue. Reset that
-	// scope before replaying anything, or reconnect would replay the same backlog
-	// and disconnect again. deliveryMu prevents competing subscription delivery;
-	// the writer may only increase the available capacity while we decide.
-	if s.config.SendReset && len(resume.updates) > cap(s.outgoing)-len(s.outgoing) {
-		resume.ok = false
-		resume.updates = nil
-	}
-	s.enqueueSubscriptionReset(msg.Domain, normalized, clusterID, clusterName, resume.ok)
-	s.enqueueResumeUpdates(resume.updates, clusterID, clusterName)
-	s.deliveryMu.Unlock()
-	go s.forwardSubscription(key, entry, resume.highWater)
-}
-
-func (s *session) enqueueSubscriptionAck(domain, scope, clusterID, clusterName string) {
-	// Positively confirm EVERY accepted subscribe. The client anchors its
-	// "synchronized" stream health on this frame; without it, a resumed
-	// subscribe with no buffered updates is indistinguishable from an ignored
-	// one, and the client would either poll a healthy stream forever or trust
-	// a dead one. Clients that predate ACK drop the frame at parse.
-	s.enqueue(ServerMessage{
-		Type:        MessageTypeAck,
-		Domain:      domain,
-		Scope:       scope,
-		ClusterID:   clusterID,
-		ClusterName: clusterName,
-	})
-}
-
-type subscriptionResume struct {
-	updates   []ServerMessage
-	ok        bool
-	highWater uint64
-}
-
-func (s *session) resumeSubscription(selector Selector, token, domain, scope string) subscriptionResume {
-	resumeToken := parseResumeToken(token)
-	result := subscriptionResume{}
-	if resumeToken == 0 {
-		return result
-	}
-	result.updates, result.ok = s.config.Adapter.Resume(selector, resumeToken)
-	if !result.ok {
-		s.config.Logger.Warn(fmt.Sprintf("stream mux: resume token expired for %s/%s", domain, scope), logsources.StreamMux)
-		return result
-	}
-	if len(result.updates) == 0 {
-		return result
-	}
-	// Track the highest buffered sequence to skip duplicates from live delivery.
-	result.highWater = resumeToken
-	for _, update := range result.updates {
-		if sequence, ok := parseSequence(update.Sequence); ok && sequence > result.highWater {
-			result.highWater = sequence
-		}
-	}
-	return result
-}
-
-func (s *session) enqueueSubscriptionReset(domain, scope, clusterID, clusterName string, resumeOK bool) {
-	if s.config.SendReset && !resumeOK {
-		s.enqueue(ServerMessage{
-			Type:        MessageTypeReset,
-			Domain:      domain,
-			Scope:       scope,
-			ClusterID:   clusterID,
-			ClusterName: clusterName,
-		})
-	}
-}
-
-func (s *session) enqueueResumeUpdates(updates []ServerMessage, clusterID, clusterName string) {
-	for _, update := range updates {
-		s.enqueue(s.withClusterInfo(update, clusterID, clusterName))
-	}
-}
-
-func (s *session) handleCancel(msg ClientMessage) {
-	if msg.Domain == "" {
-		s.sendError(msg.ClusterID, msg.Domain, msg.Scope, errDomainRequired)
-		return
-	}
-	clusterID, err := s.resolveClusterID(msg)
-	if err != nil {
-		s.sendError(msg.ClusterID, msg.Domain, msg.Scope, err)
-		return
-	}
-
-	_, trimmed := refresh.SplitClusterScope(msg.Scope)
-	selector, err := s.config.Adapter.ParseSelector(clusterID, msg.Domain, trimmed)
-	if err != nil {
-		s.sendError(clusterID, msg.Domain, msg.Scope, err)
-		return
-	}
-
-	key := subscriptionKey(selector)
-	s.mu.Lock()
-	sub := s.subs[key]
-	delete(s.subs, key)
-	s.mu.Unlock()
-	if sub == nil {
-		return
-	}
-	sub.sub.Cancel()
-}
-
 func (s *session) storeSubscription(key string, sub *Subscription, clusterID, clusterName string) *sessionSubscription {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -386,7 +237,7 @@ func (s *session) storeSubscription(key string, sub *Subscription, clusterID, cl
 		sub.Cancel()
 		return nil
 	}
-	if existing := s.subs[key]; existing != nil {
+	if existing := s.detachLocked(key); existing != nil {
 		existing.sub.Cancel()
 	}
 	entry := &sessionSubscription{
@@ -398,29 +249,41 @@ func (s *session) storeSubscription(key string, sub *Subscription, clusterID, cl
 	return entry
 }
 
-func (s *session) forwardSubscription(key string, entry *sessionSubscription, resumeHighWater uint64) {
+func (s *session) detachLocked(key string) *sessionSubscription {
+	entry := s.subs[key]
+	delete(s.subs, key)
+	if entry != nil && entry.pending != nil {
+		// Release a queued snapshot even when the writer is blocked on a peer.
+		entry.pending.Result = nil
+		entry.pending = nil
+	}
+	return entry
+}
+
+func (s *session) forwardSubscription(key string, entry *sessionSubscription) {
 	if entry == nil {
 		return
 	}
-	reason := DropReasonClosed
-	defer func() {
-		s.deliverSubscriptionMessage(key, entry, ServerMessage{
-			Type: MessageTypeComplete, Domain: entry.sub.Domain, Scope: entry.sub.Scope,
-			ClusterID: entry.clusterID, ClusterName: entry.clusterName,
-			Error: fmt.Sprintf("subscription ended: %s", reason),
-		}, true)
-	}()
-	reason = s.forwardSubscriptionUpdates(key, entry, resumeHighWater)
+	reason := s.forwardSubscriptionUpdates(key, entry)
+	s.deliverSubscriptionMessage(key, entry, entry.completion(key, reason), true)
 }
 
-func (s *session) forwardSubscriptionUpdates(key string, entry *sessionSubscription, resumeHighWater uint64) DropReason {
+func (entry *sessionSubscription) completion(key string, reason DropReason) ServerMessage {
+	return ServerMessage{
+		Type: MessageTypeComplete, QueryID: key, Domain: entry.sub.Domain, Scope: entry.sub.Scope,
+		ClusterID: entry.clusterID, ClusterName: entry.clusterName,
+		Error: fmt.Sprintf("subscription ended: %s", reason),
+	}
+}
+
+func (s *session) forwardSubscriptionUpdates(key string, entry *sessionSubscription) DropReason {
 	for {
 		select {
 		case update, ok := <-entry.sub.Updates:
 			if !ok {
 				return pendingSubscriptionDropReason(entry.sub.Drops)
 			}
-			if !s.forwardLiveSubscriptionUpdate(key, entry, update, resumeHighWater) {
+			if !s.deliverSubscriptionMessage(key, entry, update, false) {
 				return DropReasonClosed
 			}
 		case dropped, ok := <-entry.sub.Drops:
@@ -445,15 +308,6 @@ func pendingSubscriptionDropReason(drops <-chan DropReason) DropReason {
 	return DropReasonClosed
 }
 
-func (s *session) forwardLiveSubscriptionUpdate(key string, entry *sessionSubscription, update ServerMessage, resumeHighWater uint64) bool {
-	if resumeHighWater > 0 {
-		if sequence, ok := parseSequence(update.Sequence); ok && sequence <= resumeHighWater {
-			return true
-		}
-	}
-	return s.deliverSubscriptionMessage(key, entry, s.withClusterInfo(update, entry.clusterID, entry.clusterName), false)
-}
-
 // A replaced or explicitly cancelled subscription cannot deliver into its successor.
 func (s *session) deliverSubscriptionMessage(key string, entry *sessionSubscription, msg ServerMessage, terminal bool) bool {
 	s.deliveryMu.Lock()
@@ -461,7 +315,7 @@ func (s *session) deliverSubscriptionMessage(key string, entry *sessionSubscript
 	s.mu.Lock()
 	current := s.subs[key] == entry
 	if current && terminal {
-		delete(s.subs, key)
+		s.detachLocked(key)
 	}
 	s.mu.Unlock()
 	if !current {
@@ -472,17 +326,74 @@ func (s *session) deliverSubscriptionMessage(key string, entry *sessionSubscript
 		return false
 	default:
 	}
+	msg.QueryID = key
+	if entry.inputsOnly {
+		msg.Result = nil
+		msg.Ref = nil
+		msg.ResourceVersion = ""
+	}
+	msg.Domain, msg.Scope = entry.sub.Domain, entry.sub.Scope
+	msg.ClusterID, msg.ClusterName = entry.clusterID, entry.clusterName
+	if msg.Type == MessageTypeResult || msg.Type == MessageTypeError {
+		msg.CorrelationID = entry.correlationID
+		entry.correlationID = ""
+	}
 	s.enqueue(msg)
 	return true
 }
 
 func (s *session) enqueue(msg ServerMessage) {
 	msg = s.prepareOutgoingMessage(msg)
+	if isPageUpdate(msg.Type) && s.replacePending(&msg) {
+		return
+	}
 	select {
-	case s.outgoing <- msg:
+	case s.outgoing <- &msg:
 	default:
 		s.handleBackpressure(msg)
 	}
+}
+
+func isPageUpdate(kind MessageType) bool {
+	return kind == MessageTypeResult || kind == MessageTypePending
+}
+
+// Reserve one queue position per watch. A complete page supersedes an unsent
+// page or recovery notice, keeping the opening request's correlation ID.
+func (s *session) replacePending(msg *ServerMessage) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.subs[msg.QueryID]
+	if entry == nil {
+		return true
+	}
+	if entry.pending == nil {
+		entry.pending = msg
+		return false
+	}
+	if msg.Type == MessageTypeResult {
+		if msg.CorrelationID == "" {
+			msg.CorrelationID = entry.pending.CorrelationID
+		}
+		*entry.pending = *msg
+	}
+	return true
+}
+
+// Copy the page under the lock before entering a potentially blocking send.
+// A reused query ID must never take a retired subscription's queue position.
+func (s *session) takeMessage(queued *ServerMessage) (ServerMessage, *Subscription, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if isPageUpdate(queued.Type) {
+		entry := s.subs[queued.QueryID]
+		if entry == nil || entry.pending != queued {
+			return ServerMessage{}, nil, false
+		}
+		entry.pending = nil
+		return *queued, entry.sub, true
+	}
+	return *queued, nil, true
 }
 
 func (s *session) prepareOutgoingMessage(msg ServerMessage) ServerMessage {
@@ -508,23 +419,25 @@ func (s *session) handleBackpressure(msg ServerMessage) {
 		s.config.Telemetry.RecordStreamDelivery(s.config.StreamName, 0, 1)
 	}
 	// A shared queue may contain another cluster's last signal. Disconnecting
-	// forces every subscription to resume or reset; dropping one frame cannot.
+	// forces the renderer to rebuild every current page on a fresh connection.
 	s.config.Logger.Warn("stream mux: outgoing buffer full, reconnect required", logsources.StreamMux, s.config.ClusterID, s.config.ClusterName)
 	s.shutdown()
 }
 
-func (s *session) writeLoop(ctx context.Context) {
+func (s *session) writeLoop() {
 	heartbeat := time.NewTicker(config.StreamHeartbeatInterval)
 	defer heartbeat.Stop()
 
 	for {
 		select {
-		case <-ctx.Done():
-			return
 		case <-s.done:
 			return
-		case msg := <-s.outgoing:
-			if err := s.writeMessage(msg); err != nil {
+		case queued := <-s.outgoing:
+			msg, sub, ok := s.takeMessage(queued)
+			if !ok {
+				continue
+			}
+			if err := s.writeMessage(msg, sub); err != nil {
 				return
 			}
 		case <-heartbeat.C:
@@ -532,19 +445,15 @@ func (s *session) writeLoop(ctx context.Context) {
 				Type:        MessageTypeHeartbeat,
 				ClusterID:   s.config.ClusterID,
 				ClusterName: s.config.ClusterName,
-			}); err != nil {
+			}, nil); err != nil {
 				return
 			}
 		}
 	}
 }
 
-func (s *session) writeMessage(msg ServerMessage) error {
-	// Populate the public {source, signal} doorbell pair from the internal
-	// MessageType at the one send chokepoint, so live and resume-replayed frames
-	// carry it identically.
-	msg = s.prepareOutgoingMessage(msg)
-	if err := s.conn.SendJSON(msg); err != nil {
+func (s *session) writeMessage(msg ServerMessage, sub *Subscription) error {
+	if err := s.send(msg, sub); err != nil {
 		s.config.Logger.Debug(fmt.Sprintf("stream mux connection closed while sending: %v", err), logsources.StreamMux)
 		s.shutdown()
 		return err
@@ -552,28 +461,23 @@ func (s *session) writeMessage(msg ServerMessage) error {
 	return nil
 }
 
-// resolveClusterID determines the cluster to use for the incoming message.
-func (s *session) resolveClusterID(msg ClientMessage) (string, error) {
-	scopeClusterID, _ := refresh.SplitClusterScope(msg.Scope)
-
-	if !s.config.AllowClusterScopedRequests {
-		if (msg.ClusterID != "" && msg.ClusterID != s.config.ClusterID) ||
-			(scopeClusterID != "" && scopeClusterID != s.config.ClusterID) {
-			return "", errors.New("cluster mismatch")
+// SendJSON already owns encoding and checks the real transport limit. A page
+// queued while that send was running must also use the finite path. Keep the
+// exact subscription here, since a replacement can already own its query ID.
+func (s *session) send(msg ServerMessage, sub *Subscription) error {
+	if msg.Result == nil || sub == nil {
+		return s.conn.SendJSON(msg)
+	}
+	if !sub.NeedsFiniteRead() {
+		err := s.conn.SendJSON(msg)
+		if !errors.Is(err, ErrFrameTooLarge) {
+			return err
 		}
-		return s.config.ClusterID, nil
+		sub.finite.Store(true)
 	}
-	clusterID := strings.TrimSpace(msg.ClusterID)
-	if clusterID == "" {
-		clusterID = scopeClusterID
-	}
-	if clusterID == "" {
-		return "", errors.New("cluster id is required")
-	}
-	if scopeClusterID != "" && scopeClusterID != clusterID {
-		return "", errors.New("cluster mismatch")
-	}
-	return clusterID, nil
+	msg.Result = nil
+	msg.ReadSnapshot = true
+	return s.conn.SendJSON(msg)
 }
 
 // clusterNameFor resolves a display name for the given cluster ID.
@@ -592,34 +496,6 @@ func (s *session) clusterNameFor(clusterID string) string {
 	return ""
 }
 
-// withClusterInfo ensures the outgoing message includes cluster metadata.
-func (s *session) withClusterInfo(msg ServerMessage, clusterID, clusterName string) ServerMessage {
-	if msg.ClusterID == "" {
-		msg.ClusterID = clusterID
-	}
-	if msg.ClusterName == "" && clusterName != "" {
-		msg.ClusterName = clusterName
-	}
-	return msg
-}
-
-func (s *session) sendError(clusterID, domain, scope string, err error) {
-	if err == nil {
-		err = errors.New("stream error")
-	}
-	resolvedClusterID := strings.TrimSpace(clusterID)
-	if resolvedClusterID == "" {
-		resolvedClusterID = s.config.ClusterID
-	}
-	msg := ErrorMessage(domain, err)
-	msg.Scope = scope
-	msg.ClusterID = resolvedClusterID
-	msg.ClusterName = s.clusterNameFor(resolvedClusterID)
-	s.enqueue(msg)
-}
-
-var errDomainRequired = errorstatus.BadRequest(errors.New("domain is required"))
-
 // ErrorMessage is the ERROR frame for err, carrying its status. A Kubernetes
 // denial names domain.
 func ErrorMessage(domain string, err error) ServerMessage {
@@ -628,33 +504,4 @@ func ErrorMessage(domain string, err error) ServerMessage {
 	}
 	status := errorstatus.Classify(err)
 	return ServerMessage{Type: MessageTypeError, Domain: domain, Error: status.Message, ErrorDetails: &status}
-}
-
-func subscriptionKey(selector Selector) string {
-	return strings.TrimSpace(selector.Cluster()) + "|" + strings.TrimSpace(selector.DomainName()) + "|" + strings.TrimSpace(selector.CanonicalScope())
-}
-
-// parseResumeToken converts client tokens into sequence numbers, defaulting to zero on errors.
-func parseResumeToken(value string) uint64 {
-	token, ok := parseSequence(value)
-	if !ok {
-		return 0
-	}
-	return token
-}
-
-// parseSequence parses a stream sequence, returning false for empty or invalid input.
-func parseSequence(value string) (uint64, bool) {
-	if value == "" {
-		return 0, false
-	}
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return 0, false
-	}
-	token, err := strconv.ParseUint(trimmed, 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return token, true
 }

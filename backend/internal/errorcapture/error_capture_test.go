@@ -123,6 +123,7 @@ func TestStartRoutesStderrWritesToLogSink(t *testing.T) {
 
 	c.start()
 	require.True(t, c.capturing, "capture should start capturing stderr")
+	t.Cleanup(func() { _ = c.pipeReader.Close() })
 
 	_, err := os.Stderr.Write([]byte("E1011 10:00:00.000001 1 client.go:1] token expired\n"))
 	require.NoError(t, err)
@@ -132,8 +133,16 @@ func TestStartRoutesStderrWritesToLogSink(t *testing.T) {
 		return len(entries) == 1 && strings.Contains(entries[0], "token expired")
 	}, time.Second, 5*time.Millisecond, "a stderr write must reach the log sink")
 
-	_ = c.pipeWriter.Close()
-	_ = c.pipeReader.Close()
+	// A final unterminated line can only reach the sink once the reader
+	// observes EOF. Closing the reader too early can log a spurious error
+	// through the next test's sink.
+	_, err = os.Stderr.WriteString("last diagnostic")
+	require.NoError(t, err)
+	require.NoError(t, c.pipeWriter.Close())
+	require.Eventually(t, func() bool {
+		entries := logs()
+		return len(entries) == 2 && entries[1] == "info:last diagnostic"
+	}, time.Second, 5*time.Millisecond, "the stderr reader must drain cleanly")
 }
 
 // TestReadPipeReassemblesLineSplitAcrossReads: readPipe reads stderr in
@@ -145,6 +154,7 @@ func TestReadPipeReassemblesLineSplitAcrossReads(t *testing.T) {
 	r, w, err := os.Pipe()
 	require.NoError(t, err)
 	c.pipeReader = r
+	t.Cleanup(func() { _ = r.Close() })
 
 	// Pad so the keyword spans byte 4096: the first 4096-byte Read ends
 	// mid-keyword, the next Read begins with the rest.
@@ -168,6 +178,7 @@ func TestReadPipeFlushesUnterminatedFinalLine(t *testing.T) {
 	r, w, err := os.Pipe()
 	require.NoError(t, err)
 	c.pipeReader = r
+	t.Cleanup(func() { _ = r.Close() })
 
 	_, err = w.WriteString("token has expired") // no trailing newline
 	require.NoError(t, err)

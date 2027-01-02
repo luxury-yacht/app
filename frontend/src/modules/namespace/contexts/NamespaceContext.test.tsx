@@ -14,7 +14,7 @@
 
 import { backend } from '@core/backend-api/models';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eventBus } from '@/core/events';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
@@ -109,14 +109,9 @@ const selection = () => ({
   clusterId: ns().selectedNamespaceClusterId,
 });
 
-/**
- * The backend says the namespace list changed (the namespaces doorbell); the
- * stream coalesces signals briefly before the list is read again.
- */
 const ringNamespaces = async (cluster: TestCluster, version: string) => {
   await act(async () => {
     app.streams.ring('namespaces', scopeOf(cluster), 'object', version);
-    await vi.advanceTimersByTimeAsync(500);
   });
   await app.settle();
 };
@@ -179,10 +174,24 @@ describe('the namespace list', () => {
     expect(listed()).toEqual([ALL, 'team-a', 'team-b']);
     expect(ns().namespaceReady).toBe(true);
 
+    const commits: string[][] = [];
+    function VisibleNamespaces() {
+      const { selectedClusterId } = useKubeconfig();
+      const { namespaces } = useNamespace();
+      useLayoutEffect(() => {
+        if (selectedClusterId === beta.clusterId) {
+          commits.push(namespaces.map((item) => item.name));
+        }
+      });
+      return null;
+    }
+    await view.show(<VisibleNamespaces />);
+
     // beta's list is already loaded; any read of it for the switch stays in flight.
     const releaseBeta = holdNamespaceReads(beta, ['team-c', 'team-d']);
     await view.selectCluster(beta);
 
+    expect(commits[0]).toEqual([ALL, 'team-c', 'team-d']);
     expect(listed()).toEqual([ALL, 'team-c', 'team-d']);
     expect(ns().namespaceLoading).toBe(false);
     // Switching tabs keeps every open cluster's list subscribed.
@@ -280,6 +289,46 @@ describe('the namespace list', () => {
 });
 
 describe('refresh demand', () => {
+  it('reads namespaces when a user explicitly opens the first tab in a paused window', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    alpha = app.cluster({ name: 'dev', context: 'alpha', open: false });
+    app.namespaces(alpha, ['team-a']);
+    view = await app.render(null);
+    expect(readsOf(alpha)).toEqual([]);
+    let opening!: Promise<void>;
+    act(() => {
+      opening = view.owners().kubeconfig.openKubeconfig(alpha.selection);
+    });
+    await act(async () => {
+      await opening;
+    });
+    await setLifecycle(alpha, 'ready');
+    await app.settle();
+    expect(listed()).toEqual([ALL, 'team-a']);
+    expect(readsOf(alpha)).toHaveLength(1);
+    expect(readsOf(alpha, 'namespace-metrics')).toHaveLength(1);
+    expect(refreshJobs()).toEqual([]);
+    expect(app.streams.active()).not.toContain(streamOf(alpha));
+  });
+
+  it('loads only the selected cluster when a paused switch waits for its connection', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start(backend.ClusterLifecycleState.ClusterStateConnected);
+    expect(readsOf(alpha)).toEqual([]);
+    await view.selectCluster(beta);
+    expect(readsOf(beta)).toEqual([]);
+    expect(readsOf(beta, 'namespace-metrics')).toEqual([]);
+
+    await setLifecycle(beta, 'ready');
+    await app.settle();
+    expect(listed()).toEqual([ALL, 'team-c', 'team-d']);
+    expect(readsOf(beta)).toHaveLength(1);
+    expect(readsOf(beta, 'namespace-metrics')).toHaveLength(1);
+    expect(readsOf(alpha)).toEqual([]);
+    expect(refreshJobs()).toEqual([]);
+    expect(app.streams.active()).not.toContain(streamOf(beta));
+  });
+
   it('reads every open cluster’s namespaces at startup without a refresh job', async () => {
     await start();
 
@@ -438,6 +487,25 @@ describe('namespace selection', () => {
     expect(selection()).toEqual({ namespace: 'team-a', clusterId: alpha.clusterId });
   });
 
+  it('keeps a configured namespace on a forbidden read but clears it when confirmed missing', async () => {
+    vi.useFakeTimers();
+    await start();
+    await select('team-a');
+    const scopeChanged = async (scopeStatus: 'no-access' | 'not-found', version: string) => {
+      app.snapshots.serve('namespaces', scopeOf(alpha), {
+        clusterId: alpha.clusterId,
+        clusterName: alpha.clusterName,
+        namespaces: [namespaceRow(alpha, 'team-a', { scopeStatus })],
+      });
+      await ringNamespaces(alpha, version);
+      expect(listed()).toEqual([ALL, 'team-a']);
+    };
+    await scopeChanged('no-access', 'v2');
+    expect(selection()).toEqual({ namespace: 'team-a', clusterId: alpha.clusterId });
+    await scopeChanged('not-found', 'v3');
+    expect(selection()).toEqual({ namespace: undefined, clusterId: undefined });
+  });
+
   it('clears the selection when the refreshed list no longer has it', async () => {
     vi.useFakeTimers();
     await start();
@@ -502,8 +570,10 @@ describe('namespace selection', () => {
     await select('team-d', beta.clusterId);
 
     expect(selection().namespace).toBeUndefined();
-    expect(ns().getClusterNamespace(beta.clusterId)).toBe('team-d');
-    expect(ns().getClusterNamespace(alpha.clusterId)).toBeUndefined();
+    await view.selectCluster(beta);
+    expect(selection()).toEqual({ namespace: 'team-d', clusterId: beta.clusterId });
+    await view.selectCluster(alpha);
+    expect(selection().namespace).toBeUndefined();
   });
 
   it('forgets a closed cluster tab’s namespace selection', async () => {

@@ -29,6 +29,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
+	"github.com/luxury-yacht/app/backend/refresh/livequery"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 )
@@ -38,21 +39,17 @@ import (
 type Service struct {
 	registry            *domain.Registry
 	telemetry           *telemetry.Recorder
-	flights             snapshotBuildFlights
+	Queries             *livequery.Engine
 	sequence            uint64
 	cluster             ClusterMeta
 	feedHubMu           sync.RWMutex
 	feedHub             refresh.FeedHub
-	domainReadiness     map[string][]string
+	domainReadiness     map[string]DomainReadiness
 	syncTimeout         time.Duration
-	cacheMu             sync.RWMutex
-	cache               map[string]cacheEntry
 	cacheTTL            time.Duration
-	invalidations       map[string]uint64
 	epoch               string
 	permissionChecker   *permissions.Checker
 	runtimeAccess       domainpermissions.RuntimeAccess
-	requestSerial       uint64
 	servingMu           sync.RWMutex
 	retired             atomic.Bool
 	generationMu        sync.Mutex
@@ -67,11 +64,6 @@ var errFeedSyncTimeout = errors.New("refresh feed not synced")
 
 // errServiceRetired answers a read that reached a replaced or closed cluster's service.
 var errServiceRetired = errorstatus.ClusterNotReady(errors.New("snapshot service retired"))
-
-type cacheEntry struct {
-	snapshot  *refresh.Snapshot
-	expiresAt time.Time
-}
 
 var sourceVersionEpochSerial uint64
 
@@ -99,7 +91,7 @@ func newService(
 		registry:           reg,
 		telemetry:          recorder,
 		cluster:            meta,
-		cache:              make(map[string]cacheEntry),
+		Queries:            livequery.New(),
 		cacheTTL:           config.SnapshotCacheTTL,
 		epoch:              newSourceVersionEpoch(meta),
 		syncTimeout:        config.RefreshSyncTimeout,
@@ -114,9 +106,9 @@ func (s *Service) WithLogger(logger applog.Logger) *Service {
 	if s == nil || logger == nil {
 		return s
 	}
-	s.flights.reportPanic = func(recovered any) {
+	s.Queries.SetPanicReporter(func(recovered any) {
 		applog.ReportPanic(logger, recovered, "snapshot build panic", logsources.Refresh)
-	}
+	})
 	return s
 }
 
@@ -153,12 +145,19 @@ func (s *Service) currentFeedHub() refresh.FeedHub {
 	return s.feedHub
 }
 
+// DomainReadiness uses canonical permission keys. Reported includes
+// optional joins whose state changes the result and its cache identity.
+type DomainReadiness struct {
+	Blocking []string
+	Reported []string
+}
+
 // WithDomainReadiness narrows the feed sync gate per domain: a declared
 // domain waits only on its own resources' reflectors (canonical
 // permissions.ResourceKey format), so one slow watch no longer delays every
 // other domain's first snapshot. Domains absent from the map keep the
 // conservative whole-feed gate.
-func (s *Service) WithDomainReadiness(readiness map[string][]string) *Service {
+func (s *Service) WithDomainReadiness(readiness map[string]DomainReadiness) *Service {
 	if s == nil {
 		return s
 	}
@@ -180,19 +179,17 @@ func (s *Service) Build(ctx context.Context, domainName, scope string) (*refresh
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if cached := s.loadBuildRequestCache(plan); cached != nil {
-		return cached, nil
+	// Admission has its own permission and initial LIST deadlines. Start the
+	// domain's read budget here for both watches and finite requests, so a
+	// slow first sync cannot consume it. Each caller still owns cancellation.
+	if timeout := livequery.ReadTimeout(ctx); timeout > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, timeout)
+		defer stop()
 	}
-	flight := s.flights.join(plan.groupKey, ctx, func(buildCtx context.Context) (*refresh.Snapshot, error) {
-		return s.buildRequestSnapshot(buildCtx, plan)
-	})
-	defer s.flights.leave(plan.groupKey, flight)
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-flight.done:
-		return flight.snapshot, flight.err
-	}
+	return s.Queries.Read(ctx, plan.request, s.cacheTTL, func(work context.Context) (*refresh.Snapshot, error) {
+		return s.buildRequestSnapshot(work, plan)
+	}, s.shouldCacheSnapshot)
 }
 
 // Retire rejects future reads and waits for builders to release their stores.
@@ -206,9 +203,7 @@ func (s *Service) Retire() {
 	s.servingMu.Lock()
 	defer s.servingMu.Unlock()
 	// No builder can repopulate the cache after this drain.
-	s.cacheMu.Lock()
-	clear(s.cache)
-	s.cacheMu.Unlock()
+	s.Queries.ClearResults()
 }
 
 // CancelInFlight aborts and detaches the builds owned by the current subsystem
@@ -224,7 +219,7 @@ func (s *Service) CancelInFlight() {
 	for _, cancel := range requests {
 		cancel()
 	}
-	s.flights.cancelAll()
+	s.Queries.CancelInFlight()
 	s.generationMu.Unlock()
 }
 
@@ -247,24 +242,36 @@ func (s *Service) withGenerationContext(ctx context.Context) (context.Context, c
 }
 
 type snapshotBuildRequestPlan struct {
-	domain              string
-	scope               string
-	cacheKey            string
-	invalidation        uint64
-	groupKey            string
-	bypassSnapshotCache bool
-	skipCacheLoad       bool
-	syncWait            time.Duration
+	request  livequery.Request
+	syncWait time.Duration
 }
 
 func (s *Service) prepareBuildRequest(ctx context.Context, domainName, scope string) (context.Context, snapshotBuildRequestPlan, error) {
 	if err := s.cluster.Validate(); err != nil {
 		return nil, snapshotBuildRequestPlan{}, err
 	}
+	if id, _ := refresh.SplitClusterScope(scope); id != s.cluster.ClusterID {
+		return nil, snapshotBuildRequestPlan{}, errorstatus.BadRequest(errors.New("snapshot scope must identify the serving cluster"))
+	}
 	ctx = WithClusterMeta(ctx, s.cluster)
-	ctx, permissionCacheKey, err := s.ensurePermissions(ctx, domainName, scope)
+	var cfg refresh.DomainConfig
+	if s.registry != nil {
+		cfg, _ = s.registry.Get(domainName)
+	}
+	ctx, grants, err := s.ensurePermissions(ctx, domainName, scope, cfg)
 	if err != nil {
 		return nil, snapshotBuildRequestPlan{}, err
+	}
+	request := livequery.Request{
+		Domain: domainName, Scope: scope,
+		Access:        domainpermissions.AllowedResourcesFingerprint(grants),
+		PendingAccess: grants.HasUnconfirmed(),
+	}
+	if cfg.RuntimePolicy == refresh.RuntimePolicyDirectList {
+		// The builder obtains availability from the API calls themselves.
+		// No reflector is guaranteed to announce changes to these rows.
+		request.DirectList = true
+		return ctx, snapshotBuildRequestPlan{request: request}, nil
 	}
 	syncWait, err := s.waitForFeedSync(ctx, domainName)
 	if err != nil {
@@ -272,33 +279,13 @@ func (s *Service) prepareBuildRequest(ctx context.Context, domainName, scope str
 		return nil, snapshotBuildRequestPlan{}, err
 	}
 	readiness := s.resourceReadiness(domainName)
-	ctx = withResourceReadiness(ctx, readiness)
-	cacheKey := fmt.Sprintf("%s:%s", domainName, scope)
-	if permissionCacheKey != "" {
-		cacheKey += ":permissions:" + permissionCacheKey
-	}
-	if readinessKey := resourceReadinessFingerprint(readiness); readinessKey != "" {
-		cacheKey += ":readiness:" + readinessKey
-	}
-	s.cacheMu.RLock()
-	invalidation := s.invalidations[domainName]
-	s.cacheMu.RUnlock()
-	bypassSnapshotCache := domain.BypassesSnapshotCache(domainName)
-	return ctx, snapshotBuildRequestPlan{
-		domain:              domainName,
-		scope:               scope,
-		cacheKey:            cacheKey,
-		groupKey:            fmt.Sprintf("%s:invalidation:%d", s.snapshotBuildGroupKey(ctx, domainName, cacheKey), invalidation),
-		invalidation:        invalidation,
-		bypassSnapshotCache: bypassSnapshotCache,
-		skipCacheLoad:       refresh.HasCacheBypass(ctx) || bypassSnapshotCache,
-		syncWait:            syncWait,
-	}, nil
+	request.Readiness = resourceReadinessFingerprint(readiness)
+	return withResourceReadiness(ctx, readiness), snapshotBuildRequestPlan{request: request, syncWait: syncWait}, nil
 }
 
 func (s *Service) resourceReadiness(domainName string) map[string]refresh.ResourceReadiness {
-	keys, scoped := s.domainReadiness[domainName]
-	if !scoped || len(keys) == 0 {
+	keys := s.domainReadiness[domainName].Reported
+	if len(keys) == 0 {
 		return nil
 	}
 	reporter, ok := s.currentFeedHub().(refresh.ResourceReadinessReporter)
@@ -314,34 +301,14 @@ func (s *Service) recordFeedSyncFailure(domainName, scope string, syncWait time.
 	}
 }
 
-func (s *Service) snapshotBuildGroupKey(ctx context.Context, domainName, cacheKey string) string {
-	if domain.BypassesSingleflight(domainName) {
-		return fmt.Sprintf("%s:live:%d", cacheKey, atomic.AddUint64(&s.requestSerial, 1))
-	}
-	if refresh.HasCacheBypass(ctx) {
-		return cacheKey + ":bypass"
-	}
-	return cacheKey
-}
-
-func (s *Service) loadBuildRequestCache(plan snapshotBuildRequestPlan) *refresh.Snapshot {
-	if plan.skipCacheLoad {
-		return nil
-	}
-	return s.loadCache(plan.cacheKey)
-}
-
 func (s *Service) buildRequestSnapshot(ctx context.Context, plan snapshotBuildRequestPlan) (*refresh.Snapshot, error) {
 	s.servingMu.RLock()
 	defer s.servingMu.RUnlock()
 	if s.retired.Load() {
 		return nil, errServiceRetired
 	}
-	if cached := s.loadBuildRequestCache(plan); cached != nil {
-		return cached, nil
-	}
 	start := time.Now()
-	snapshot, err := s.registry.Build(ctx, plan.domain, plan.scope)
+	snapshot, err := s.registry.Build(ctx, plan.request.Domain, plan.request.Scope)
 	duration := time.Since(start)
 	if err != nil {
 		s.recordBuildFailure(plan, duration, err)
@@ -353,9 +320,6 @@ func (s *Service) buildRequestSnapshot(ctx context.Context, plan snapshotBuildRe
 	}
 	s.finalizeBuiltSnapshot(snapshot, start, duration)
 	s.recordBuildSuccess(plan, snapshot, duration)
-	if !plan.bypassSnapshotCache {
-		s.storeCache(plan, snapshot)
-	}
 	return snapshot, nil
 }
 
@@ -376,7 +340,7 @@ func (s *Service) finalizeBuiltSnapshot(snapshot *refresh.Snapshot, start time.T
 }
 
 func (s *Service) recordBuildFailure(plan snapshotBuildRequestPlan, duration time.Duration, err error) {
-	s.recordTelemetry(telemetry.SnapshotRecord{Domain: plan.domain, Scope: plan.scope, Duration: duration, Err: err, Truncated: false, TotalItems: 0, Warnings: nil, BatchIndex: 0, TotalBatches: 0, BatchSize: 0, IsFinal: true, TimeToFirstBatchMs: duration.Milliseconds(), SyncWaitMs: plan.syncWait.Milliseconds()})
+	s.recordTelemetry(telemetry.SnapshotRecord{Domain: plan.request.Domain, Scope: plan.request.Scope, Duration: duration, Err: err, Truncated: false, TotalItems: 0, Warnings: nil, BatchIndex: 0, TotalBatches: 0, BatchSize: 0, IsFinal: true, TimeToFirstBatchMs: duration.Milliseconds(), SyncWaitMs: plan.syncWait.Milliseconds()})
 
 }
 
@@ -385,7 +349,7 @@ func (s *Service) recordBuildSuccess(
 	snapshot *refresh.Snapshot,
 	duration time.Duration,
 ) {
-	s.recordTelemetry(telemetry.SnapshotRecord{Domain: plan.domain, Scope: plan.scope, Duration: duration, Err: nil, Truncated: snapshot.Stats.Truncated, TotalItems: snapshot.Stats.TotalItems, Warnings: snapshot.Stats.Warnings, BatchIndex: snapshot.Stats.BatchIndex, TotalBatches: snapshot.Stats.TotalBatches, BatchSize: snapshot.Stats.BatchSize, IsFinal: snapshot.Stats.IsFinalBatch, TimeToFirstBatchMs: snapshot.Stats.TimeToFirstRowMs, SyncWaitMs: plan.syncWait.Milliseconds()})
+	s.recordTelemetry(telemetry.SnapshotRecord{Domain: plan.request.Domain, Scope: plan.request.Scope, Duration: duration, Err: nil, Truncated: snapshot.Stats.Truncated, TotalItems: snapshot.Stats.TotalItems, Warnings: snapshot.Stats.Warnings, BatchIndex: snapshot.Stats.BatchIndex, TotalBatches: snapshot.Stats.TotalBatches, BatchSize: snapshot.Stats.BatchSize, IsFinal: snapshot.Stats.IsFinalBatch, TimeToFirstBatchMs: snapshot.Stats.TimeToFirstRowMs, SyncWaitMs: plan.syncWait.Milliseconds()})
 
 }
 
@@ -395,29 +359,11 @@ func (s *Service) recordBuildSuccess(
 // have synced it returns ~0 immediately. The returned duration is reported even on the
 // error paths so a timeout's full wait is still attributed to the domain.
 func (s *Service) waitForFeedSync(ctx context.Context, domainName string) (time.Duration, error) {
-	if s == nil {
-		return 0, nil
-	}
-	if s.currentFeedHub() == nil {
+	if s == nil || s.currentFeedHub() == nil {
 		return 0, nil
 	}
 	start := time.Now()
-	// A domain with declared readiness resources waits only on those reflectors;
-	// undeclared domains keep the conservative whole-feed gate. The hub is re-read
-	// on every poll, not captured once, so a runtime swap (the Cold-tier cooled-hub
-	// install) is observed by an already-blocked Build.
-	keys, scoped := s.domainReadiness[domainName]
-	settled := func() bool {
-		hub := s.currentFeedHub()
-		if hub == nil {
-			return true
-		}
-		if scoped {
-			return hub.ResourcesSettled(keys)
-		}
-		return hub.HasSynced(ctx)
-	}
-	if settled() {
+	if s.feedsSettled(ctx, domainName) {
 		return time.Since(start), nil
 	}
 	timeout := s.syncTimeout
@@ -438,35 +384,41 @@ func (s *Service) waitForFeedSync(ctx context.Context, domainName string) (time.
 		case <-deadline.C:
 			return time.Since(start), fmt.Errorf("%w after %s; the cluster API may be unreachable or a watch may be unauthorized", errFeedSyncTimeout, timeout)
 		case <-ticker.C:
-			if settled() {
+			if s.feedsSettled(ctx, domainName) {
 				return time.Since(start), nil
 			}
 		}
 	}
 }
 
+// Re-read the hub each poll so cooling releases an already-blocked build.
+func (s *Service) feedsSettled(ctx context.Context, domainName string) bool {
+	hub := s.currentFeedHub()
+	if hub == nil {
+		return true
+	}
+	if feeds, scoped := s.domainReadiness[domainName]; scoped {
+		return hub.ResourcesSettled(feeds.Blocking)
+	}
+	return hub.HasSynced(ctx)
+}
+
 // ensurePermissions blocks snapshot builds when the current identity no longer has list access.
 // Permission-denied placeholder domains are skipped — their BuildSnapshot stub already
 // returns the correct PermissionDeniedError, so firing SSAR calls is redundant.
-func (s *Service) ensurePermissions(ctx context.Context, domainName, scope string) (context.Context, string, error) {
+func (s *Service) ensurePermissions(ctx context.Context, domainName, scope string, cfg refresh.DomainConfig) (context.Context, domainpermissions.AllowedResources, error) {
 	if s == nil || s.permissionChecker == nil {
-		return ctx, "", nil
+		return ctx, nil, nil
 	}
-	// Skip SSAR checks for domains already registered as permission-denied placeholders.
-	// The domain's BuildSnapshot will return a PermissionDeniedError on its own.
-	if s.registry != nil && s.registry.IsPermissionDenied(domainName) {
-		return ctx, "", nil
+	if cfg.PermissionDenied || cfg.RuntimePolicy == refresh.RuntimePolicyExempt {
+		return ctx, nil, nil
 	}
-	// A runtime-policy-exempt domain's data source needs no cluster
-	// permission in this configuration (the scoped namespaces domain serves
-	// synthesized names) — the serve-time gate must match the source exactly
-	// as the registration-time gate does (docs/architecture/namespace-scope.md).
-	if s.registry != nil && s.registry.IsRuntimePolicyExempt(domainName) {
-		return ctx, "", nil
+	check := s.runtimeAccess.Check
+	if cfg.RuntimePolicy == refresh.RuntimePolicyDirectList {
+		check = s.runtimeAccess.CheckDirectList
 	}
 	start := time.Now()
-	decision, err := s.runtimeAccess.Check(ctx, domainName, s.permissionChecker)
-	permissionCacheKey := domainpermissions.AllowedResourcesFingerprint(decision.AllowedResources)
+	decision, err := check(ctx, domainName, s.permissionChecker)
 	if len(decision.AllowedResources) > 0 {
 		ctx = domainpermissions.WithAllowedResources(ctx, domainName, decision.AllowedResources)
 	}
@@ -480,7 +432,7 @@ func (s *Service) ensurePermissions(ctx context.Context, domainName, scope strin
 			IsFinal: true, TimeToFirstBatchMs: duration.Milliseconds(),
 		})
 	}
-	return ctx, permissionCacheKey, err
+	return ctx, decision.AllowedResources, err
 }
 
 func (s *Service) recordTelemetry(record telemetry.SnapshotRecord) {
@@ -490,66 +442,6 @@ func (s *Service) recordTelemetry(record telemetry.SnapshotRecord) {
 	record.ClusterID = s.cluster.ClusterID
 	record.ClusterName = s.cluster.ClusterName
 	s.telemetry.RecordSnapshot(record)
-}
-
-func (s *Service) loadCache(key string) *refresh.Snapshot {
-	if s.cacheTTL <= 0 {
-		return nil
-	}
-	s.cacheMu.RLock()
-	entry, ok := s.cache[key]
-	s.cacheMu.RUnlock()
-	if !ok {
-		return nil
-	}
-	if time.Now().After(entry.expiresAt) {
-		s.cacheMu.Lock()
-		delete(s.cache, key)
-		s.cacheMu.Unlock()
-		return nil
-	}
-	return entry.snapshot
-}
-
-func (s *Service) storeCache(plan snapshotBuildRequestPlan, snap *refresh.Snapshot) {
-	if s.cacheTTL <= 0 || snap == nil {
-		return
-	}
-	if !s.shouldCacheSnapshot(snap) {
-		return
-	}
-	s.cacheMu.Lock()
-	defer s.cacheMu.Unlock()
-	if s.invalidations[plan.domain] != plan.invalidation {
-		return
-	}
-	s.cache[plan.cacheKey] = cacheEntry{
-		snapshot:  snap,
-		expiresAt: time.Now().Add(s.cacheTTL),
-	}
-}
-
-// InvalidateDomainCache drops every cached snapshot for the domain. The
-// resource-stream manager calls this before signal delivery: the triggered
-// refetch can arrive inside the cache TTL, and without invalidation it would
-// be served the pre-change snapshot.
-// Matching on the cached snapshot's Domain keeps this independent of the
-// cache-key format.
-func (s *Service) InvalidateDomainCache(domain string) {
-	if s == nil {
-		return
-	}
-	s.cacheMu.Lock()
-	if s.invalidations == nil {
-		s.invalidations = make(map[string]uint64)
-	}
-	s.invalidations[domain]++
-	for key, entry := range s.cache {
-		if entry.snapshot != nil && entry.snapshot.Domain == domain {
-			delete(s.cache, key)
-		}
-	}
-	s.cacheMu.Unlock()
 }
 
 func (s *Service) shouldCacheSnapshot(snap *refresh.Snapshot) bool {

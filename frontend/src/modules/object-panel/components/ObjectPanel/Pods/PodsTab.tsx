@@ -43,11 +43,17 @@ import { useQueryBackedClusterResourceGridTable } from '@modules/resource-grid/u
 import { useResourceGridObjectIdentity } from '@modules/resource-grid/useResourceGridObjectIdentity';
 import { useObjectActionController } from '@shared/hooks/useObjectActionController';
 import { buildRequiredObjectReference } from '@shared/utils/objectIdentity';
-import { podNamespacePermissionTargets, podOwnerReference } from '@shared/utils/podTableModel';
+import {
+  podNamespacePermissionTargets,
+  podOwnerReference,
+  podParentQuery,
+} from '@shared/utils/podTableModel';
 import { buildObjectPanelPodsSelector } from './objectPanelPodsScope';
 
 interface PodsTabProps {
   isActive: boolean;
+  detailUid?: string;
+  missingIdentity: React.ReactNode;
 }
 
 const COLUMN_SIZING: ColumnSizingMap = {
@@ -73,7 +79,7 @@ const workloadNameFromOwner = (pod: PodSnapshotEntry) => {
   }
 };
 
-export const PodsTab: React.FC<PodsTabProps> = ({ isActive }) => {
+export const PodsTab: React.FC<PodsTabProps> = ({ isActive, detailUid, missingIdentity }) => {
   const { openWithObject, objectData } = useObjectPanel();
   const { available: navigationAvailable, navigateToView } = useNavigateToView();
   const objectLink = useObjectLink();
@@ -119,13 +125,20 @@ export const PodsTab: React.FC<PodsTabProps> = ({ isActive }) => {
     () => buildObjectPanelPodsSelector(objectData ?? null),
     [objectData]
   );
+  // The panel can outlive the workload it opened on. A Node selects by
+  // spec.nodeName and has no controller reference on its Pods.
+  const { predicates, missingParent } = useMemo(
+    () => podParentQuery(podsSelector?.kind === 'workload', detailUid ?? objectData?.uid),
+    [podsSelector, detailUid, objectData?.uid]
+  );
 
   // Gate the fetch to when the pods tab is the active panel tab AND a valid pod
   // scope exists. The query-backed wrapper treats a null clusterId as
   // "no fetch + no subscription", so this preserves the previous "only fetch
   // while the pods tab is open" behavior and avoids fanning out to a
   // cluster-wide pods fetch when the object has no resolvable pod scope.
-  const queryClusterId = isActive && podsSelector ? (objectData?.clusterId ?? null) : null;
+  const queryClusterId =
+    isActive && podsSelector && !missingParent ? (objectData?.clusterId ?? null) : null;
 
   const columns = useMemo<GridColumnDefinition<PodSnapshotEntry>[]>(() => {
     // Match workloads warning styling when restarts are non-zero.
@@ -244,6 +257,7 @@ export const PodsTab: React.FC<PodsTabProps> = ({ isActive }) => {
     excludedQueryFacetKeys: RESOURCE_STATUS_QUERY_FACET_KEYS,
     label: 'Object Panel Pods',
     baseSelector: podsSelector ?? undefined,
+    predicates,
     selectRows: selectPayloadRows,
     viewId: 'object-panel-pods',
     columns,
@@ -300,6 +314,11 @@ export const PodsTab: React.FC<PodsTabProps> = ({ isActive }) => {
       ),
     [getPodIdentity, objectActions, objectData?.clusterId]
   );
+
+  // Before the first details read, the table boundary owns the paused state.
+  if (missingParent && missingIdentity) {
+    return missingIdentity;
+  }
 
   return (
     <div className="object-panel-pods">

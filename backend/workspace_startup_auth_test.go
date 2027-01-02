@@ -39,7 +39,7 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 						manager := authstate.New(authstate.Config{MaxAttempts: 0})
 						t.Cleanup(manager.Shutdown)
 						if selection.Context == "expired" {
-							manager.ReportFailure("SSO token has expired")
+							reportTestAuthFailure(manager, "SSO token has expired")
 						}
 						return &clusterClients{meta: meta, kubeconfigPath: selection.Path,
 							kubeconfigContext: selection.Context, client: createHealthyClient(), authManager: manager}, nil
@@ -78,9 +78,10 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 				app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2")
 				app.Workspace.ReleaseWorkspaceWindow("workspace-1")
 			case "move-cluster", "cancel-move":
-				_, err = app.Workspace.StageClusterViewTransfer("workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"))
+				var alreadyOpen bool
+				alreadyOpen, err = app.Workspace.StageClusterViewTransfer("workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"))
 				if err == nil && action == "move-cluster" {
-					if _, err = app.Workspace.PanelWorkspaceDirectory().BeginViewTransfer("move-cluster", "workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired")); err == nil {
+					if _, err = app.Workspace.PanelWorkspaceDirectory().BeginViewTransfer("move-cluster", "workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"), alreadyOpen); err == nil {
 						err = app.Workspace.CommitClusterViewTransfer("workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"), "move-cluster")
 					}
 				} else if err == nil {
@@ -133,5 +134,5 @@ func TestRemovingStartupSelectionCancelsBuildAndRejectsItsLateClient(t *testing.
 	require.ErrorIs(t, startupCtx.Err(), context.Canceled)
 	require.Empty(t, app.Workspace.GetSelectedKubeconfigs())
 	require.NotContains(t, app.Workspace.GetClusterWorkspaceState().Clusters, clusterIDOf("/tmp/config:removed"))
-	require.Empty(t, app.ClusterRuntime.clusterClients)
+	require.Empty(t, app.ClusterRuntime.snapshotClusterClients())
 }

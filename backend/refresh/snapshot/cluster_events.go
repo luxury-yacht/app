@@ -32,10 +32,6 @@ type ClusterEventsBuilder struct {
 	eventsSynced cache.InformerSynced
 }
 
-// clusterEventsAvailableKinds is the single-kind availability set the maintained store
-// filters by: every cluster-event row's Kind is the literal "Event".
-var clusterEventsAvailableKinds = map[string]bool{"Event": true}
-
 // clusterEventEntry keeps an Events row for the Cluster Events table, or reports ok=false
 // to skip it. Cluster events involve cluster-scoped objects only, so an event whose
 // involved object carries a namespace is skipped. The Event resource itself remains
@@ -129,6 +125,7 @@ func (b *ClusterEventsBuilder) Build(ctx context.Context, scope string) (*refres
 	if err != nil {
 		return nil, err
 	}
+	entries = readableEventRows(ctx, clusterEventsDomainName, entries)
 
 	// Window-mode order is most-recent-first with a deterministic name tiebreak.
 	// Apply it before resolving so the engine's query branch (which sorts by the
@@ -151,19 +148,13 @@ func (b *ClusterEventsBuilder) Build(ctx context.Context, scope string) (*refres
 			config.SnapshotClusterEventsLimit,
 			"events",
 			func(e ClusterEventEntry) string { return e.Ref.Kind },
-			nil,
+			eventQueryIssues(ctx, clusterEventsDomainName, query),
 		),
 	)
 
-	// The query branch echoes the raw request scope; the window branch leaves the
-	// scope empty (matching the pre-cutover returns for this cluster-scoped domain).
-	snapshotScope := ""
-	if query.Enabled {
-		snapshotScope = refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed))
-	}
 	return &refresh.Snapshot{
 		Domain:  clusterEventsDomainName,
-		Scope:   snapshotScope,
+		Scope:   scope,
 		Version: version,
 		Payload: ClusterEventsSnapshot{
 			ClusterMeta:           meta,
@@ -178,7 +169,8 @@ func (b *ClusterEventsBuilder) clusterEventEntries() ([]ClusterEventEntry, uint6
 	if b.maintained == nil {
 		return nil, 0, fmt.Errorf("%s: maintained store is not wired", clusterEventsDomainName)
 	}
-	return b.maintained.rows("", clusterEventsAvailableKinds), b.maintained.snapshotVersion(), nil
+	rows, version := b.maintained.snapshotRows()
+	return b.maintained.filterRows(rows, "", func(kind, _ string) bool { return kind == EventGVK.Kind }), version, nil
 }
 
 func compareNumericStrings(left, right string) int {

@@ -122,8 +122,7 @@ func TestObjectMapNamespacedRBACPermissionDenial(t *testing.T) {
 	} {
 		t.Run(denied.resource, func(t *testing.T) {
 			builder := newObjectMapTestBuilder(t, fake.NewSimpleClientset(objectMapNamespacedRBACObjects()...))
-			builder.permissions = denyPermissions{denied: map[string]bool{denied.resource: true}}
-			ctx := WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a"})
+			ctx := withoutMapResource(WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a"}), denied.resource)
 			snap, err := builder.Build(ctx, "cluster-a|namespace:team-a")
 			require.NoError(t, err)
 			payload := snap.Payload.(ObjectMapSnapshotPayload)

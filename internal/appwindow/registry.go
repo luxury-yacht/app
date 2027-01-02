@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
 	"slices"
 	"sync"
@@ -16,8 +17,9 @@ import (
 )
 
 type lifecycleBackend interface {
-	CloseClusterView(string, string) error
+	CloseClusterView(context.Context, panelwindow.ClusterViewClose) error
 	WindowRuntimeReady(windowName string, restoreGeometry bool) bool
+	AdmitWorkspaceWindow(windowID string)
 	ReleaseWorkspaceWindow(windowID string)
 	PrepareQuitFromWindow(windowName string) bool
 	SaveWorkspaceWindowGeometry(string)
@@ -39,14 +41,9 @@ type lifecycleBackend interface {
 type Registry struct {
 	namedWorkspaceOperation sync.Mutex
 	namedWorkspaceSwitch    sync.Mutex
-	// admissionMu orders new windows against a workspace switch. See admitWindow.
+	// admissionMu orders new windows against workspace switches and cluster removals.
 	admissionMu            sync.Mutex
-	workspaceCaptureMu     sync.Mutex
-	workspaceCapture       *namedWorkspaceCapture
 	normalWorkspaceBounds  sync.Map
-	clusterCloseMu         sync.Mutex
-	nextClusterClose       uint64
-	clusterPanelCloses     map[string]*clusterPanelClose
 	clusterTransfers       transferLifecycle[clusterViewTransfer]
 	application            *application.App
 	backend                lifecycleBackend
@@ -71,8 +68,12 @@ type Registry struct {
 	namedWorkspaceRestoreTimeout time.Duration
 	screenWorkAreas              func() []application.Rect
 	closeMu                      sync.Mutex
+	workspaceCapture             *namedWorkspaceCapture
+	nextClusterClose             uint64
+	clusterPanelCloses           map[string]*clusterPanelClose
 	authorizedClose              map[string]struct{}
-	panelWorkspaceReady          map[string]struct{}
+	nextReadiness                uint64
+	panelWorkspaceReady          map[string]uint64
 	// rendererPage is the highest page number each window's renderer has sent
 	// with a readiness call. See enterRendererPage.
 	rendererPage           map[string]int64
@@ -92,11 +93,18 @@ type Registry struct {
 }
 
 type applicationQuitPreflight struct {
+	readyRenderers
 	transactionID string
-	participants  []string
 	waiting       map[string]struct{}
 	timeout       *time.Timer
 	replacement   chan error
+}
+
+// Each registration lasts only while the handlers that approved are mounted.
+// A renderer can withdraw and remount even without changing its page number.
+type readyRenderers struct {
+	participants  []string
+	registrations map[string]uint64
 }
 
 type geometry struct {
@@ -335,7 +343,7 @@ func NewRegistry(
 	}
 	if backend != nil {
 		registry.workspace = backend.PanelWorkspaceDirectory()
-		registry.workspace.SetClusterRemovalHandler(registry.clusterRemoved)
+		registry.workspace.SetClusterRemovalHandlers(registry.guardClusterRemoval, registry.clusterRemoved)
 	}
 	bindApplicationWindowOperations(registry, app)
 	registry.screenWorkAreas = func() []application.Rect {
@@ -473,36 +481,37 @@ func (r *Registry) CreateWorkspaceWindow() error {
 }
 
 func (r *Registry) create(restoreGeometry bool) (*application.WebviewWindow, error) {
-	// A new peer takes the process's cluster selection, which a workspace switch
-	// is in the middle of replacing.
 	var sourceName, name string
-	if !r.admitWindow(false, func() {
+	if err := r.admitWindow("", func() {
 		sourceName = r.lifecycle.MostRecent()
 		name = r.lifecycle.Add()
-	}) {
-		return nil, panelwindow.ErrWorkspaceSwitching
+		r.backend.AdmitWorkspaceWindow(name)
+	}); err != nil {
+		return nil, err
 	}
 	window := r.newWindow(r.optionsForPeer(name, sourceName, restoreGeometry))
 	if window == nil {
 		r.lifecycle.BeginClose(name)
+		r.backend.ReleaseWorkspaceWindow(name)
 		return nil, fmt.Errorf("could not create app window %q", name)
 	}
 	r.registerLifecycleHooks(window, name, restoreGeometry)
 	return window, nil
 }
 
-// admitWindow registers a new window by running add, unless a workspace switch
-// is replacing the windows. The switch takes the same lock to confirm which
-// windows exist before it closes them, so a window is either one it saw or one
-// it refused.
-func (r *Registry) admitWindow(transfer bool, add func()) bool {
+// An ordinary peer inherits the whole selection. A transfer brings only its
+// own cluster. Both register under the lock that protects the guard snapshot.
+func (r *Registry) admitWindow(transferClusterID string, add func()) error {
 	r.admissionMu.Lock()
 	defer r.admissionMu.Unlock()
-	if restore := r.activeRestore.Load(); restore != nil && (!transfer || !restore.presented.Load()) {
-		return false
+	if restore := r.activeRestore.Load(); restore != nil && (transferClusterID == "" || !restore.presented.Load()) {
+		return panelwindow.ErrWorkspaceSwitching
+	}
+	if err := r.validateClusterWindowOpen(transferClusterID); err != nil {
+		return err
 	}
 	add()
-	return true
+	return nil
 }
 
 func (r *Registry) replacingWorkspaceLayout() bool {
@@ -617,8 +626,11 @@ func (r *Registry) consumeAuthorizedClose(name string) bool {
 func (r *Registry) forgetWorkspaceReady(name string) {
 	r.closeMu.Lock()
 	defer r.closeMu.Unlock()
-	delete(r.panelWorkspaceReady, name)
+	r.withdrawRendererLocked(name)
 	delete(r.rendererPage, name)
+	if r.workspace != nil {
+		r.workspace.ForgetWorkspacePage(name)
+	}
 	delete(r.queuedWorkspaceEvents, name)
 }
 
@@ -669,13 +681,18 @@ func (r *Registry) WindowDescriptor(name string) (NativeWindowDescriptor, error)
 		return NativeWindowDescriptor{
 			SchemaVersion: NativeWindowDescriptorSchemaVersion,
 			Role:          NativeWindowRoleWorkspace,
-			Workspace:     &WorkspaceWindowDescriptor{WindowName: name},
+			Workspace: &WorkspaceWindowDescriptor{
+				WindowName: name, State: r.windowRevision(name), NamedRestore: r.restoringWindow(name),
+			},
 		}, nil
 	}
 	if r != nil && r.panels != nil {
 		panel, err := r.panels.Descriptor(name)
 		if err == nil {
 			panel = r.withPanelGroup(panel)
+			if r.workspace != nil {
+				panel.TableRevision = r.workspace.TableRevision()
+			}
 			return NativeWindowDescriptor{
 				SchemaVersion: NativeWindowDescriptorSchemaVersion,
 				Role:          NativeWindowRolePanel,
@@ -980,21 +997,24 @@ func (r *Registry) closePanelWindow(windowName string) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
+	// A missing Wails window has already gone. Report the failed lookup,
+	// but still retire its descriptor and release the cluster it kept alive.
+	var missing error
 	if !r.closeAuthorizedWindow(windowName) {
-		return true, fmt.Errorf("panel window %q is not available", windowName)
+		missing = fmt.Errorf("panel window %q is not available", windowName)
+		r.normalWorkspaceBounds.Delete(windowName)
 	}
 	r.failPanelTabTransfersForWindow(windowName, "panel window closed during tab transfer")
 	r.workspaceMu.Lock()
 	r.panels.Remove(windowName)
+	r.forgetWorkspaceReady(windowName)
 	r.workspace.RemoveWindow(windowName)
 	r.workspaceMu.Unlock()
 	r.releaseUnusedPanelWorkspace(descriptor.ClusterID)
-	if err := r.releaseNativePanelReference(windowName); err != nil {
-		return true, err
-	}
+	err = r.releaseNativePanelReference(windowName)
 	r.emitPanelClosed(descriptor)
 	r.emitWorkspaceChanged(descriptor.ClusterID)
-	return true, nil
+	return true, errors.Join(missing, err)
 }
 
 func (r *Registry) AcknowledgeWorkspaceWindowClose(windowName string) error {
@@ -1019,7 +1039,9 @@ func (r *Registry) AcknowledgeApplicationQuitPreflight(
 	pending := r.pendingQuit
 	if pending == nil || pending.transactionID != transactionID {
 		r.quitMu.Unlock()
-		return fmt.Errorf("stale application quit transaction %q", transactionID)
+		// A veto or timeout can settle the request while a peer's reply
+		// is in flight. That reply has no bearing on the next preflight.
+		return nil
 	}
 	if _, waiting := pending.waiting[callerWindowName]; !waiting {
 		r.quitMu.Unlock()
@@ -1039,14 +1061,15 @@ func (r *Registry) AcknowledgeApplicationQuitPreflight(
 	if pending.timeout != nil {
 		pending.timeout.Stop()
 	}
+	approved := &applicationQuitPreflight{
+		transactionID:  pending.transactionID,
+		readyRenderers: pending.readyRenderers,
+		replacement:    pending.replacement,
+	}
+	// Replace the collection phase so an already-running collection timeout
+	// cannot cancel an approved handoff. Keep renderers frozen until shutdown.
+	r.pendingQuit = approved
 	if pending.replacement != nil {
-		// As for quit below: a collection timeout already waiting on quitMu must
-		// not release the frozen renderers while the switch runs.
-		r.pendingQuit = &applicationQuitPreflight{
-			transactionID: pending.transactionID,
-			participants:  pending.participants,
-			replacement:   pending.replacement,
-		}
 		// Sent before the unlock: a cancellation can claim the approved preflight
 		// only afterwards, so its own answer can never fill the buffer first and
 		// leave this send with no reader.
@@ -1054,13 +1077,6 @@ func (r *Registry) AcknowledgeApplicationQuitPreflight(
 		r.quitMu.Unlock()
 		return nil
 	}
-	// Replace the collection phase so an already-running collection timeout
-	// cannot cancel an approved handoff. Keep renderers frozen until shutdown.
-	approved := &applicationQuitPreflight{
-		transactionID: pending.transactionID,
-		participants:  pending.participants,
-	}
-	r.pendingQuit = approved
 	if r.quitPreflightTimeout > 0 {
 		approved.timeout = time.AfterFunc(r.quitPreflightTimeout, func() {
 			r.cancelApplicationQuitPreflight(approved, context.DeadlineExceeded)
@@ -1216,30 +1232,45 @@ func (r *Registry) rendererReady(name string) bool {
 }
 
 // enterRendererPageLocked checks a readiness call against the latest page.
-// Hold closeMu through the ensuing readiness update so an earlier page cannot
-// overwrite a later page's state.
-func (r *Registry) enterRendererPageLocked(name string, page int64) (current, reloaded bool) {
+// Hold workspaceMu and closeMu through the ensuing readiness update so an
+// earlier page cannot overwrite a later page's state. A new target's first
+// page inherits its queued insert, but a replacement cannot inherit consent.
+func (r *Registry) enterRendererPageLocked(name string, page int64, withdrawing bool) (current, reloaded, revoked bool) {
 	last := r.rendererPage[name]
 	if page < last {
-		return false, false
+		return false, false, false
+	}
+	_, announced := r.panelWorkspaceReady[name]
+	reloaded = page > last && (last > 0 || announced)
+	if reloaded || (withdrawing && announced) {
+		revoked = r.revokeClusterTransfersLocked(name)
 	}
 	if r.rendererPage == nil {
 		r.rendererPage = make(map[string]int64)
 	}
 	r.rendererPage[name] = page
-	return true, page > last
+	if r.workspace != nil && page > last && r.lifecycle != nil && r.lifecycle.Contains(name) {
+		r.workspace.BeginWorkspacePage(name, page)
+	}
+	return true, reloaded, revoked
 }
 
 func (r *Registry) markRendererReadyLocked(name string) {
 	if r.panelWorkspaceReady == nil {
-		r.panelWorkspaceReady = make(map[string]struct{})
+		r.panelWorkspaceReady = make(map[string]uint64)
 	}
-	r.panelWorkspaceReady[name] = struct{}{}
+	r.nextReadiness++
+	r.panelWorkspaceReady[name] = r.nextReadiness
 }
 
 func (r *Registry) forgetRendererReady(name string) {
 	r.closeMu.Lock()
 	defer r.closeMu.Unlock()
+	r.withdrawRendererLocked(name)
+}
+
+func (r *Registry) withdrawRendererLocked(name string) {
+	r.revokeClusterPanelClosesLocked(name)
 	delete(r.panelWorkspaceReady, name)
 }
 
@@ -1247,13 +1278,15 @@ func (r *Registry) forgetRendererReady(name string) {
 // just started loading, or a crash screen replaced its app tree. It is left
 // out of save, switch and quit until it announces again.
 func (r *Registry) WithdrawRendererReady(name string, page int64) error {
+	r.workspaceMu.Lock()
 	r.closeMu.Lock()
-	current, _ := r.enterRendererPageLocked(name, page)
+	current, _, revoked := r.enterRendererPageLocked(name, page, true)
 	_, announced := r.panelWorkspaceReady[name]
 	if current {
-		delete(r.panelWorkspaceReady, name)
+		r.withdrawRendererLocked(name)
 	}
 	r.closeMu.Unlock()
+	r.workspaceMu.Unlock()
 	if !current {
 		return nil
 	}
@@ -1261,6 +1294,9 @@ func (r *Registry) WithdrawRendererReady(name string, page int64) error {
 	if announced {
 		// A page that had announced was working on its saved view.
 		r.failRestoreOfClosedWindow(name)
+	}
+	if revoked {
+		return r.cancelWindowClusterTransfers(name, false)
 	}
 	return nil
 }
@@ -1286,27 +1322,51 @@ func (r *Registry) rendererLost(name string) {
 func (r *Registry) cancelRendererRequests(name string) {
 	r.failCaptureOfClosedWindow(name)
 	r.cancelPendingApplicationQuitPreflight(func(pending *applicationQuitPreflight) bool {
-		_, waiting := pending.waiting[name]
-		return waiting
+		// An approval belongs to the page that froze its edits. Losing that
+		// page while peers are deciding also invalidates the preflight.
+		return len(pending.waiting) > 0 && slices.Contains(pending.participants, name)
 	}, panelwindow.WorkspaceConflict("a window stopped responding during workspace switch"))
-	r.cancelClusterPanelClosesWaitingOn(name)
 }
 
 // readyWorkspaceNames lists the windows that can answer a request sent to every
 // window: a quit preflight, a workspace capture, a workspace switch.
 func (r *Registry) readyWorkspaceNames() []string {
-	ready := make([]string, 0)
-	for _, name := range r.lifecycle.Names() {
-		if r.rendererReady(name) {
-			ready = append(ready, name)
+	return r.readyRenderers().participants
+}
+
+func (r *Registry) readyRenderers() readyRenderers {
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
+	return r.readyRenderersLocked()
+}
+
+func (r *Registry) readyRenderersLocked() readyRenderers {
+	ready := readyRenderers{registrations: make(map[string]uint64)}
+	add := func(name string) {
+		if registration, ok := r.panelWorkspaceReady[name]; ok {
+			ready.participants = append(ready.participants, name)
+			ready.registrations[name] = registration
 		}
 	}
+	for _, name := range r.lifecycle.Names() {
+		add(name)
+	}
 	for _, name := range r.panels.Names("") {
-		if r.panels.State(name) == PanelWindowStateLive && r.rendererReady(name) {
-			ready = append(ready, name)
+		if r.panels.State(name) == PanelWindowStateLive {
+			add(name)
 		}
 	}
 	return ready
+}
+
+func (r *Registry) sameRenderers(expected readyRenderers) bool {
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
+	return r.sameRenderersLocked(expected)
+}
+
+func (r *Registry) sameRenderersLocked(expected readyRenderers) bool {
+	return maps.Equal(expected.registrations, r.readyRenderersLocked().registrations)
 }
 
 func (r *Registry) finishDeniedApplicationPreflight(pending *applicationQuitPreflight) {
@@ -1362,16 +1422,14 @@ func (r *Registry) settleApplicationQuitPreflight(pending *applicationQuitPrefli
 	}
 }
 
-func (r *Registry) beginApplicationQuitPreflightLocked(
-	readyWorkspaces []string,
-) *applicationQuitPreflight {
+func (r *Registry) beginApplicationQuitPreflightLocked(ready readyRenderers) *applicationQuitPreflight {
 	r.nextQuit++
 	pending := &applicationQuitPreflight{
-		transactionID: fmt.Sprintf("application-quit-%d", r.nextQuit),
-		participants:  append([]string(nil), readyWorkspaces...),
-		waiting:       make(map[string]struct{}, len(readyWorkspaces)),
+		transactionID:  fmt.Sprintf("application-quit-%d", r.nextQuit),
+		readyRenderers: ready,
+		waiting:        make(map[string]struct{}, len(ready.participants)),
 	}
-	for _, workspaceName := range readyWorkspaces {
+	for _, workspaceName := range ready.participants {
 		pending.waiting[workspaceName] = struct{}{}
 	}
 	if r.quitPreflightTimeout > 0 {
@@ -1383,11 +1441,8 @@ func (r *Registry) beginApplicationQuitPreflightLocked(
 	return pending
 }
 
-func (r *Registry) emitApplicationQuitPreflight(
-	pending *applicationQuitPreflight,
-	readyWorkspaces []string,
-) {
-	for _, workspaceName := range readyWorkspaces {
+func (r *Registry) emitApplicationQuitPreflight(pending *applicationQuitPreflight) {
+	for _, workspaceName := range pending.participants {
 		if !r.emitWindowEvent(workspaceName, panelwindow.ApplicationQuitPreflightRequestedEventName, panelwindow.ApplicationQuitPreflightRequestedEvent{
 			TransactionID: pending.transactionID, SwitchingWorkspace: pending.replacement != nil,
 			WindowName: workspaceName,
@@ -1400,13 +1455,19 @@ func (r *Registry) emitApplicationQuitPreflight(
 
 func (r *Registry) finishApprovedApplicationQuitLocked() bool {
 	pending := r.pendingQuit
+	if !r.sameRenderers(pending.readyRenderers) {
+		r.pendingQuit = nil
+		r.quitMu.Unlock()
+		r.finishDeniedApplicationPreflight(pending)
+		return false
+	}
 	if pending.timeout != nil {
 		pending.timeout.Stop()
 	}
 	// A timer already waiting on quitMu must not release renderers during flush.
 	pending = &applicationQuitPreflight{
-		transactionID: pending.transactionID,
-		participants:  pending.participants,
+		transactionID:  pending.transactionID,
+		readyRenderers: pending.readyRenderers,
 	}
 	r.pendingQuit = pending
 	mostRecent := r.lifecycle.MostRecent()
@@ -1432,15 +1493,15 @@ func (r *Registry) PrepareApplicationQuit() bool {
 		r.quitMu.Unlock()
 		return false
 	}
-	readyWorkspaces := r.readyWorkspaceNames()
-	if len(readyWorkspaces) == 0 {
+	ready := r.readyRenderers()
+	if len(ready.participants) == 0 {
 		mostRecent := r.lifecycle.MostRecent()
 		r.quitMu.Unlock()
 		return r.backend.PrepareQuitFromWindow(mostRecent)
 	}
-	pending := r.beginApplicationQuitPreflightLocked(readyWorkspaces)
+	pending := r.beginApplicationQuitPreflightLocked(ready)
 	r.quitMu.Unlock()
-	r.emitApplicationQuitPreflight(pending, readyWorkspaces)
+	r.emitApplicationQuitPreflight(pending)
 	return false
 }
 

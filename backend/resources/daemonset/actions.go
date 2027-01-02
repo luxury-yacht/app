@@ -62,5 +62,5 @@ func ForwardPodName(ctx context.Context, client kubernetes.Interface, namespace,
 	if err != nil {
 		return "", err
 	}
-	return common.PickReadyPodName(common.FilterPodsByControllerOwner(pods, "DaemonSet", obj.Name), "DaemonSet", name)
+	return common.PickReadyPodName(common.FilterPodsByControllerOwner(pods, obj, Identity.GVK()), Identity.Kind, name)
 }

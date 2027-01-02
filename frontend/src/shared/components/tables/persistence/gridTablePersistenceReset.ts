@@ -1,16 +1,20 @@
-/**
- * frontend/src/shared/components/tables/persistence/gridTablePersistenceReset.ts
- *
- * UI component for gridTablePersistenceReset.
- * Handles rendering and interactions for the shared components.
- */
-
-import { clearAllPersistedStates } from '@shared/components/tables/persistence/gridTablePersistence';
+import {
+  clearTableLayoutCache,
+  currentTableRevision,
+} from '@shared/components/tables/persistence/gridTablePersistence';
+import { ClearGridTablePersistence } from '@/core/backend-api';
+import { desktopRuntimeAvailable } from '@/core/desktop-runtime';
+import { reportOperationalError } from '@/utils/errorHandler';
 
 type ResetListener = () => void;
 const resetListeners = new Set<ResetListener>();
 
-const notifyResetAll = () => {
+export const discardWindowGridTableState = (revision = currentTableRevision() + 1): number => {
+  // The initiating window can receive the event and command reply in either order.
+  if (revision <= currentTableRevision()) {
+    return 0;
+  }
+  // Invalidate pending changes before a checkpoint can flush them.
   resetListeners.forEach((listener) => {
     try {
       listener();
@@ -18,12 +22,21 @@ const notifyResetAll = () => {
       /* ignore */
     }
   });
+  return clearTableLayoutCache(revision);
 };
 
 export const clearAllGridTableState = async (): Promise<number> => {
-  const removed = await clearAllPersistedStates();
-  notifyResetAll();
-  return removed;
+  if (!desktopRuntimeAvailable()) {
+    return discardWindowGridTableState();
+  }
+  try {
+    const { revision, removed } = await ClearGridTablePersistence();
+    discardWindowGridTableState(revision);
+    return removed;
+  } catch (error) {
+    reportOperationalError(error, { source: 'GridTablePersistence', action: 'clearState' });
+    return 0;
+  }
 };
 
 export const subscribeGridTableResetAll = (listener: ResetListener): (() => void) => {

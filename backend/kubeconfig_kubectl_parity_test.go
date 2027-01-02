@@ -126,7 +126,7 @@ func TestContextWithoutALoginWorksOverHTTPOnly(t *testing.T) {
 func TestOpensClustersWhoseNamesHaveColonsOrSpaces(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	root := t.TempDir()
 	for name, place := range map[string]struct{ folder, context string }{
 		"folder with a colon":          {folder: "team:a", context: "arn:aws:eks:eu-west-1:1:cluster/dev"},
@@ -157,7 +157,7 @@ func TestOpensClustersWhoseNamesHaveColonsOrSpaces(t *testing.T) {
 func TestBrokenKubeconfigKeepsItsSecretsOutOfLogsAndErrors(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	path := writeKubeconfigText(t, filepath.Join(t.TempDir(), "config"),
 		kubeconfigText("http://127.0.0.1:1", "ctx", ", user: me", "[{name: me, user: {}}]"))
 	listedKubeconfigs(t, app, filepath.Dir(path))
@@ -184,7 +184,7 @@ func TestBrokenKubeconfigKeepsItsSecretsOutOfLogsAndErrors(t *testing.T) {
 func TestCertificateBehindALinkMakesItsKubeconfigUsable(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	dir := t.TempDir()
 	path := writeKubeconfigText(t, filepath.Join(dir, "config"), kubeconfigText("https://127.0.0.1:1", "ctx",
 		", user: me", "[{name: me, user: {client-certificate: me.crt, client-key: me.crt}}]"))

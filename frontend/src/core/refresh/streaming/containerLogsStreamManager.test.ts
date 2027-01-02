@@ -344,6 +344,32 @@ describe('ContainerLogsStreamManager', () => {
     manager.stopAll(true);
   });
 
+  test.each([true, false])(
+    'retires only the denied container and its resume point (resumed=%s)',
+    async (resumed) => {
+      const manager = new ContainerLogsStreamManager();
+      const time = '2024-01-01T00:00:01Z';
+      await startLive(manager, [
+        entry(time, 'denied'),
+        { ...entry(time, 'init'), isInit: true },
+        { ...entry(time, 'sidecar'), container: 'other' },
+        entry(time, 'peer', 'web-1'),
+      ]);
+      if (resumed) {
+        manager.startStream(SCOPE);
+        await flushOpen();
+      }
+      FakeStream.latest().receive({
+        ...(resumed ? { reset: true, resumed: true, snapshotComplete: true, entries: [] } : {}),
+        issues: [{ pod: 'web-0', container: 'app', state: 'forbidden', reason: 'access revoked' }],
+      });
+      expect(lines()).toEqual(['init', 'sidecar', 'peer']);
+      expect(manager.buildRequest(SCOPE).resume).toHaveLength(3);
+      expect(state().data?.truncation).toBeNull();
+      manager.stopAll(true);
+    }
+  );
+
   const resumeBuffer = [
     entry('2024-01-01T00:00:01Z', 'a-1'),
     entry('2024-01-01T00:00:02Z', 'b-1', 'web-1'),

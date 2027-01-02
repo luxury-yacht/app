@@ -153,14 +153,20 @@ export function useGridTableFocusNavigation<T>({
     // Keyboard shortcuts are disabled via shortcutsActive when unfocused.
   }, []);
 
+  // A control in a row can suppress its highlight while retaining the key.
+  // An explicit navigation must reveal the row even when that key is unchanged.
+  const highlightRow = useCallback<FocusNavigationResult<T>['setFocusedRowKey']>((key) => {
+    setIsFocusedRowHighlightSuppressed(false);
+    setFocusedRowKey(key);
+  }, []);
+
   const focusRow = useCallback(
     (item: T, index: number, source: 'pointer' | 'keyboard') => {
       focusRef.current?.focus();
       lastNavigationMethodRef.current = source;
-      setIsFocusedRowHighlightSuppressed(false);
-      setFocusedRowKey(keyExtractor(item, index));
+      highlightRow(keyExtractor(item, index));
     },
-    [focusRef, keyExtractor]
+    [focusRef, keyExtractor, highlightRow]
   );
 
   const handleRowActivation = useCallback(
@@ -262,7 +268,7 @@ export function useGridTableFocusNavigation<T>({
   return {
     focusedRowIndex,
     focusedRowKey,
-    setFocusedRowKey,
+    setFocusedRowKey: highlightRow,
     focusByIndex,
     suppressFocusedRowHighlight,
     isWrapperFocused,

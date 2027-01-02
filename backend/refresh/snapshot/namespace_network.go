@@ -32,27 +32,21 @@ const (
 	namespaceNetworkDomainName       = "namespace-network"
 	errNamespaceNetworkScopeRequired = "namespace scope is required"
 	namespaceNetworkDiscoveryGroup   = "discovery.k8s.io"
-	namespaceNetworkNetworkingGroup  = "networking.k8s.io"
 )
 
-// NamespaceNetworkBuilder constructs summaries for namespace-scoped network resources.
-// Service, EndpointSlice, Ingress, and NetworkPolicy are owned-reflector ingest kinds: the
-// shared factory no longer caches the typed objects, so each kind's projected NetworkSummary
-// (the Bundle Table half) is fed into the maintained store from that GVR's ingest Sink — the
-// SAME mechanism nodes/workloads use — and Build serves the OWN-rows straight from the store
-// (scope + allowed-kind filtered) instead of pulling + re-projecting per request. Service rows
-// are OWN-fields (built with nil slices); the serve path re-joins the endpoint count from the
-// projected EndpointSlice store's join facts (a SERVE-time cross-kind join read from the ingest
-// source, like the workloads pod-aggregate overlay). The Gateway API kinds are
-// descriptor-driven via the stream registry and feed their rows into the SAME store. The
-// include* flags record whether the request is permitted to read each kind.
+type networkSource interface {
+	Snapshot(namespace string) ingest.Counts
+	ReadPublication(gvr schema.GroupVersionResource, copySinks func()) uint64
+}
+
+// NamespaceNetworkBuilder serves maintained rows joined with the same
+// per-Service counts Attention consumes.
 type NamespaceNetworkBuilder struct {
-	networkIngest          networkIngestSource
-	includeServices        bool
-	includeEndpointSlices  bool
-	includeIngresses       bool
-	includeNetworkPolicies bool
-	available              kindAvailability
+	networkIngest         networkSource
+	includeServices       bool
+	includeEndpointSlices bool
+
+	available kindAvailability
 	// maintained holds ALL the domain's OWN-rows (NetworkSummary), each kind's Table half
 	// fed by its GVR's ingest Sink. Build reads every own-row from it (scope + allowed-kind
 	// filtered) and re-joins the EndpointSlice endpoint count onto Service rows at serve. nil in
@@ -105,6 +99,7 @@ func RegisterNamespaceNetworkDomain(
 	allowed domainpermissions.AllowedResources,
 	clusterMeta ClusterMeta,
 	ingestManager *ingest.IngestManager,
+	endpoints *ingest.CountView,
 	bell doorbell.Bell,
 ) error {
 	available := ingestAvailability(allowed, namespaceNetworkDomainName, ingestManager)
@@ -130,13 +125,14 @@ func RegisterNamespaceNetworkDomain(
 	reg.RegisterMaintainedStore(namespaceNetworkDomainName, maintained) // spill/restore across Cold/re-warm
 
 	builder := &NamespaceNetworkBuilder{
-		networkIngest:          ingestManager,
-		includeServices:        allowed.Allows("", "services"),
-		includeEndpointSlices:  allowed.Allows(namespaceNetworkDiscoveryGroup, "endpointslices"),
-		includeIngresses:       allowed.Allows(namespaceNetworkNetworkingGroup, "ingresses"),
-		includeNetworkPolicies: allowed.Allows(namespaceNetworkNetworkingGroup, "networkpolicies"),
-		available:              available,
-		maintained:             maintained,
+		includeServices:       allowed.Allows("", "services"),
+		includeEndpointSlices: allowed.Allows(namespaceNetworkDiscoveryGroup, "endpointslices"),
+
+		available:  available,
+		maintained: maintained,
+	}
+	if ingestManager != nil && endpoints != nil && builder.includeEndpointSlices {
+		builder.networkIngest = indexedSource{ingestManager, endpoints}
 	}
 	return reg.Register(refresh.DomainConfig{
 		Name:          namespaceNetworkDomainName,
@@ -159,64 +155,13 @@ func (b *NamespaceNetworkBuilder) Build(ctx context.Context, scope string) (*ref
 	}
 	namespace := parsedScope.Namespace
 
-	// Service, EndpointSlice, Ingress, and NetworkPolicy are cut to the ingest path; their
-	// per-request availability is the registration-time include flag AND the runtime
-	// permission (the gate the typed listers' presence used to imply). Availability gates
-	// which cut kinds' own-rows the maintained store serves for this request.
-	servicesAvailable := b.includeServices && runtimeResourceAllowed(ctx, namespaceNetworkDomainName, "", "services")
-	endpointSlicesAvailable := b.includeEndpointSlices && runtimeResourceAllowed(ctx, namespaceNetworkDomainName, namespaceNetworkDiscoveryGroup, "endpointslices")
-	ingressesAvailable := b.includeIngresses && runtimeResourceAllowed(ctx, namespaceNetworkDomainName, namespaceNetworkNetworkingGroup, "ingresses")
-	networkPoliciesAvailable := b.includeNetworkPolicies && runtimeResourceAllowed(ctx, namespaceNetworkDomainName, namespaceNetworkNetworkingGroup, "networkpolicies")
-
-	// The Service endpoint-count join is a SERVE-time cross-kind join: it sums each Service's
-	// correlated EndpointSlices' ready endpoint addresses from the ingest source's Aggregate
-	// half (NOT delivered to the maintained store's Sink, which carries only the Table half).
-	// It is read from ingest exactly as before, so the re-joined Service row stays byte-
-	// identical. The join needs the slices' ready counts even when EndpointSlice itself is not
-	// a permitted source row, matching the typed path.
-	//
-	// The version folds both stores the rows come from, read before the rows themselves.
-	version := ingestStoreRevision(b.networkIngest, EndpointSliceGVR)
-	if b.maintained != nil {
-		version += b.maintained.snapshotVersion()
-	}
-	readyCounts := namespaceEndpointSliceReadyCounts(b.networkIngest, namespace)
-
-	descriptorSources := collectDescriptorSources(ctx, namespaceNetworkDomainName, b.available)
-
-	// All own-rows come from the one Sink-fed store: the four cut kinds' Table halves
-	// (gated by their per-request availability) plus Gateway-API rows whose descriptor source
-	// still permits serving. Retained rows must follow current permission/readiness decisions,
-	// even when their reflector was allowed at registration. A nil store (a unit test
-	// with no store wired) yields no own-rows — the SAME no-fallback contract nodes/workloads use;
-	// the network tests seed the store via the Sink (seedNetworkMaintained).
-	var ownRows []NetworkSummary
-	if b.maintained != nil {
-		ownRows = b.maintained.rows(namespace, b.servedKinds(
-			servicesAvailable, endpointSlicesAvailable, ingressesAvailable, networkPoliciesAvailable, descriptorSources,
-		))
-	}
-
-	resources := make([]NetworkSummary, 0, len(ownRows))
-	// Service rows re-join the endpoint count from the EndpointSlice store's join facts,
-	// reproducing the typed service.BuildStreamSummary(meta, svc, slices) row byte for byte.
-	// Every other kind's own-row is served as-is.
-	for _, own := range ownRows {
-		if own.Ref.Kind == service.Identity.Kind {
-			resources = append(resources, reaggregateServiceSummary(own, readyCounts[serviceSliceKey(own.Ref.Namespace, own.Ref.Name)]))
-			continue
-		}
-		resources = append(resources, own)
-	}
-
+	sources := withTypedTableResourceReadiness(ctx, namespaceNetworkDomainName, []typedTableResourceSource{
+		{Kind: service.Identity.Kind, Group: ServiceGVR.Group, Resource: ServiceGVR.Resource, State: typedTableSourceState(b.includeServices)},
+		{Kind: endpointslice.Identity.Kind, Group: EndpointSliceGVR.Group, Resource: EndpointSliceGVR.Resource, State: typedTableSourceState(b.includeEndpointSlices), QueryKinds: []string{endpointslice.Identity.Kind, service.Identity.Kind}},
+	})
+	sources = append(sources, collectDescriptorSources(ctx, namespaceNetworkDomainName, b.available)...)
+	resources, version := b.rows(ctx, namespace, sources)
 	sortNetworkSummaries(resources)
-
-	// Sources in the canonical order the table contract expects: Service and
-	// EndpointSlice first, then the descriptor kinds in registry order.
-	sources := append([]typedTableResourceSource{
-		{Kind: service.Identity.Kind, Group: "", Resource: "services", State: typedTableSourceState(servicesAvailable)},
-		{Kind: endpointslice.Identity.Kind, Group: namespaceNetworkDiscoveryGroup, Resource: "endpointslices", State: typedTableSourceState(endpointSlicesAvailable), QueryKinds: []string{endpointslice.Identity.Kind, service.Identity.Kind}},
-	}, descriptorSources...)
 
 	issues := typedTableQueryResourceIssues(ctx, namespaceNetworkDomainName, query, sources)
 	resolved := resolveTypedSnapshotPageViaStore(
@@ -247,28 +192,39 @@ func (b *NamespaceNetworkBuilder) Build(ctx context.Context, scope string) (*ref
 	}, nil
 }
 
-// servedKinds is the set of kinds whose own-rows this request serves from the maintained
-// store. Both cut kinds and Gateway-API kinds follow their current source availability.
-func (b *NamespaceNetworkBuilder) servedKinds(
-	servicesAvailable, endpointSlicesAvailable, ingressesAvailable, networkPoliciesAvailable bool,
-	descriptorSources []typedTableResourceSource,
-) map[string]bool {
-	allowed := map[string]bool{
-		service.Identity.Kind:       servicesAvailable,
-		endpointslice.Identity.Kind: endpointSlicesAvailable,
-		ingress.Identity.Kind:       ingressesAvailable,
-		networkpolicy.Identity.Kind: networkPoliciesAvailable,
+// A single visibility decision governs an EndpointSlice row and its
+// contribution to the owning Service, including a retained row after denial.
+func (b *NamespaceNetworkBuilder) rows(ctx context.Context, namespace string, sources []typedTableResourceSource) ([]NetworkSummary, uint64) {
+	if b.maintained == nil {
+		return nil, 0
 	}
-	// Cut kinds have explicit availability above; descriptors supply the Gateway-API kinds.
-	for _, src := range descriptorSources {
-		switch src.Kind {
-		case service.Identity.Kind, endpointslice.Identity.Kind, ingress.Identity.Kind, networkpolicy.Identity.Kind:
-			// Cut kinds keep their per-request availability set above.
-		default:
-			allowed[src.Kind] = src.State.servesRows()
+	visible := tableVisibility(ctx, namespaceNetworkDomainName, sources)
+	rows, endpoints, version := b.snapshotRows(namespace)
+	result := b.maintained.filterRows(rows, namespace, visible)
+	for i, row := range result {
+		ref := row.Ref
+		if ref.Kind == service.Identity.Kind && visible(endpointslice.Identity.Kind, ref.Namespace) {
+			result[i] = reaggregateServiceSummary(row, endpoints[ref.Namespace][ref.Name])
 		}
 	}
-	return allowed
+	return result, version
+}
+
+// EndpointSlice feeds both the count view and the table. Copy them under
+// the source lock, then release it before filtering, joining and sorting.
+func (b *NamespaceNetworkBuilder) snapshotRows(namespace string) ([]NetworkSummary, ingest.Counts, uint64) {
+	if b.networkIngest == nil {
+		rows, version := b.maintained.snapshotRows()
+		return rows, nil, version
+	}
+	var rows []NetworkSummary
+	var endpoints ingest.Counts
+	var version uint64
+	endpointVersion := b.networkIngest.ReadPublication(EndpointSliceGVR, func() {
+		endpoints = b.networkIngest.Snapshot(namespace)
+		rows, version = b.maintained.snapshotRows()
+	})
+	return rows, endpoints, version + endpointVersion
 }
 
 func sortNetworkSummaries(resources []NetworkSummary) {
@@ -281,8 +237,4 @@ func sortNetworkSummaries(resources []NetworkSummary) {
 		}
 		return resources[i].Ref.Kind < resources[j].Ref.Kind
 	})
-}
-
-func serviceSliceKey(namespace, name string) string {
-	return namespace + "/" + name
 }

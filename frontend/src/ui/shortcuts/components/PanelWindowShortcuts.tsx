@@ -1,18 +1,15 @@
 import { panelTargetFromSnapshot } from '@modules/object-panel/panelTarget';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { backend, panelwindow } from '@/core/backend-api/models';
+import type { backend } from '@/core/backend-api/models';
 import { useZoom } from '@/core/contexts/ZoomContext';
 import { focusWindow, minimiseWindow, onEvent, openDevTools } from '@/core/desktop-runtime';
 import type { PanelWindowDescriptor } from '@/core/panel-windows';
 import {
   acceptPanelTabTransfer,
-  acknowledgeClusterPanelClose,
   acknowledgePanelTransfer,
   acknowledgePanelWindowClose,
   beginPanelWindowOpen,
   failPanelTabTransfer,
-  onClusterPanelCloseRequested,
-  onClusterPanelCloseSettled,
   onPanelTabCloseAuthorized,
   onPanelTabTransferCommitted,
   onPanelTabTransferFailed,
@@ -36,7 +33,11 @@ import {
 } from '@/core/panel-windows/tabTransfer';
 import { useApplicationQuitPreflight } from '@/core/panel-windows/useApplicationQuitPreflight';
 import { useClosedPanelIntents } from '@/core/panel-windows/useClosedPanelIntents';
-import { useNamedWorkspaceCapture } from '@/core/panel-windows/useNamedWorkspaceCapture';
+import { useClusterPanelClose } from '@/core/panel-windows/useClusterPanelClose';
+import {
+  type CapturedView,
+  useNamedWorkspaceCapture,
+} from '@/core/panel-windows/useNamedWorkspaceCapture';
 import { useNamedWorkspaceNotice } from '@/core/panel-windows/useNamedWorkspaceNotice';
 import { useRendererReadiness } from '@/core/panel-windows/useRendererReadiness';
 import type { ViewType } from '@/modules/object-panel/components/ObjectPanel/types';
@@ -56,9 +57,9 @@ import {
 
 // A panel window has no app view of its own; its reply confirms that its
 // arrangement reached the panel directory before the capture reads it.
-async function capturePanelWindow(): Promise<panelwindow.NamedWorkspaceAppView> {
+async function capturePanelWindow(): Promise<CapturedView> {
   await nativePanelPublication.flush();
-  return { clusterTabs: null };
+  return { view: { clusterTabs: null }, cursor: { page: 0, sequence: 0 } };
 }
 
 export function PanelWindowShortcuts({
@@ -116,41 +117,7 @@ export function PanelWindowShortcuts({
   useNamedWorkspaceNotice(descriptor.windowName);
   useRendererReadiness(descriptor.windowName, ready);
 
-  useEffect(() => {
-    const stopRequest = onClusterPanelCloseRequested((event) => {
-      if (event.windowName !== descriptor.windowName || event.clusterId !== descriptor.clusterId) {
-        return;
-      }
-      void prepareClose(event.transactionId, 'Closing cluster…', descriptor.clusterId)
-        .catch((error) => {
-          reportOperationalError(error, {
-            source: 'PanelWindowShortcuts',
-            action: 'cluster-close-preflight',
-            clusterId: descriptor.clusterId,
-          });
-          return false;
-        })
-        .then((approved) =>
-          acknowledgeClusterPanelClose(descriptor.windowName, event.transactionId, approved)
-        )
-        .catch((error) =>
-          reportOperationalError(error, {
-            source: 'PanelWindowShortcuts',
-            action: 'acknowledge-cluster-close',
-            clusterId: descriptor.clusterId,
-          })
-        );
-    });
-    const stopSettled = onClusterPanelCloseSettled((event) => {
-      if (event.windowName === descriptor.windowName && event.clusterId === descriptor.clusterId) {
-        guards.releaseTransfer(event.transactionId);
-      }
-    });
-    return () => {
-      stopRequest();
-      stopSettled();
-    };
-  }, [descriptor.windowName, descriptor.clusterId, guards, prepareClose]);
+  useClusterPanelClose(descriptor.windowName, prepareClose, descriptor.clusterId);
 
   const getPanelSnapshot = useCallback(
     (panelId: string) => {

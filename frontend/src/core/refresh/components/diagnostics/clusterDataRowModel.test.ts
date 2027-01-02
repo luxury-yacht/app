@@ -313,7 +313,13 @@ describe('buildClusterDataRows', () => {
   it('states the transport and its poll in one Feed cell', () => {
     const rows = buildClusterDataRows({
       rows: [
-        scopeRow({ domain: 'pods', clusterId: 'c1', scope: 'a', interval: '5s' }),
+        scopeRow({
+          domain: 'pods',
+          clusterId: 'c1',
+          scope: 'a',
+          interval: '—',
+          pollingStatus: 'disabled',
+        }),
         scopeRow({ domain: 'object-yaml', clusterId: 'c1', interval: '10s' }),
       ],
       clusterNames: { c1: 'Cluster One' },
@@ -322,10 +328,9 @@ describe('buildClusterDataRows', () => {
     });
 
     const pods = rows.find((row) => row.kind === 'scope' && row.domain === 'pods');
-    expect(pods?.kind === 'scope' && pods.feed).toBe('Resources · 5s poll');
-    // A domain with no stream must not imply one.
+    expect(pods?.kind === 'scope' && pods.feed).toBe('Resources');
     const yaml = rows.find((row) => row.kind === 'scope' && row.domain === 'object-yaml');
-    expect(yaml?.kind === 'scope' && yaml.feed).toBe('Poll 10s');
+    expect(yaml?.kind === 'scope' && yaml.feed).toBe('Resources · 10s poll');
   });
 
   it('moves everything the eight columns omit into the row expander', () => {
@@ -340,7 +345,7 @@ describe('buildClusterDataRows', () => {
         }),
       ],
       clusterNames: { c1: 'Cluster One' },
-      streamStatsByClusterDomain: { 'c1::pods': { resyncCount: 3, fallbackCount: 2 } },
+      streamStatsByClusterDomain: { 'c1::pods': { resyncCount: 3 } },
       brokerReads: [
         brokerRow({
           key: 'a',
@@ -360,7 +365,6 @@ describe('buildClusterDataRows', () => {
       Version: '623193373',
       'Sync wait': '1200 ms',
       Resyncs: '3',
-      Fallbacks: '2',
       Callers: '1',
       Requests: '4',
       Blocked: '1',

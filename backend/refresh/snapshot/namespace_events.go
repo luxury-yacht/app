@@ -107,6 +107,9 @@ func (b *NamespaceEventsBuilder) Build(ctx context.Context, scope string) (*refr
 	if err != nil {
 		return nil, err
 	}
+	if err := requireEventAccess(ctx, namespaceEventsDomainName, parsedScope.Namespace); err != nil {
+		return nil, err
+	}
 	// Wait out the events store's initial list (bounded by the request context)
 	// instead of serving an unfilled table: the first request after connect is
 	// slower, never wrong. See ClusterEventsBuilder.Build.
@@ -117,6 +120,7 @@ func (b *NamespaceEventsBuilder) Build(ctx context.Context, scope string) (*refr
 	if err != nil {
 		return nil, err
 	}
+	summaries = readableEventRows(ctx, namespaceEventsDomainName, summaries)
 	sortNamespaceEventSummaries(summaries)
 	resolved := resolveTypedSnapshotPageViaStore(
 		namespaceEventsDomainName,
@@ -129,7 +133,7 @@ func (b *NamespaceEventsBuilder) Build(ctx context.Context, scope string) (*refr
 			config.SnapshotNamespaceEventsLimit,
 			"events",
 			func(e EventSummary) string { return e.ObjectKind },
-			nil,
+			eventQueryIssues(ctx, namespaceEventsDomainName, query),
 		),
 	)
 
@@ -146,7 +150,8 @@ func (b *NamespaceEventsBuilder) collectNamespaceEventSummaries(parsedScope Name
 	if !parsedScope.AllNamespaces {
 		ns = parsedScope.Namespace
 	}
-	return b.maintained.rowsInNamespace(ns), b.maintained.snapshotVersion(), nil
+	rows, version := b.maintained.snapshotRows()
+	return b.maintained.filterRows(rows, ns, nil), version, nil
 }
 
 func sortNamespaceEventSummaries(summaries []EventSummary) {

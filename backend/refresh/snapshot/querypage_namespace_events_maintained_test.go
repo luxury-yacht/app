@@ -50,8 +50,7 @@ func TestNamespaceEventsBuilderFiltersByInvolvedObjectNamespace(t *testing.T) {
 // TestNamespaceEventsBuilderMaintainedMatchesListPath is the namespace-events sink gate: a
 // builder serving from the store its events sink fills must produce the byte-identical
 // NamespaceEventsSnapshot a store of directly projected rows produces across all-namespaces + per-namespace +
-// query scopes. The open involved-object kind set is served via rowsInNamespace (namespace
-// filter only).
+// query scopes. The open involved-object kind set only needs namespace filtering.
 func TestNamespaceEventsBuilderMaintainedMatchesListPath(t *testing.T) {
 	meta := ClusterMeta{}
 	events := []*corev1.Event{

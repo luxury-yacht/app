@@ -13,6 +13,64 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
+// An export compares each page's object clock to decide when to restart.
+// A delete during filtering must not put the new clock on the old page.
+func TestHelmExportDetectsDeletionDuringPageRead(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "c"}
+	ctx := WithClusterMeta(t.Context(), meta)
+	secret := helmReleaseSecret(t, newHelmRelease("app", "team", 1, releasecommon.StatusDeployed, time.Now()))
+	builder, feed := fedHelmBuilder(t, secret)
+	read := func() (NamespaceHelmSnapshot, uint64) {
+		t.Helper()
+		snap, err := builder.Build(ctx, "c|namespace:team?limit=10")
+		require.NoError(t, err)
+		return snap.Payload.(NamespaceHelmSnapshot), snap.Version
+	}
+	before, version := read()
+	require.Len(t, before.Rows, 1)
+	// The kind filter runs on the copy of the published rows.
+	kind := builder.maintained.adapter.Kind
+	builder.maintained.adapter.Kind = func(row NamespaceHelmSummary) string {
+		feed.DeleteBundle(helmSecretBundle(secret))
+		return kind(row)
+	}
+	during, current := read()
+	require.Equal(t, before, during)
+	require.Equal(t, version, current)
+	after, next := read()
+	require.Empty(t, after.Rows)
+	require.Greater(t, next, version)
+}
+
+// A scoped relist can replace every Secret for one release. Neither the gap
+// after deleting its old revision nor an intermediate revision is a page.
+func TestHelmPageKeepsLatestCommittedRevisionThroughoutRelist(t *testing.T) {
+	ctx := WithClusterMeta(t.Context(), ClusterMeta{ClusterID: "c"})
+	revision := func(version int) *corev1.Secret {
+		return helmReleaseSecret(t, newHelmRelease("app", "team", version, releasecommon.StatusDeployed, time.Now()))
+	}
+	old := revision(1)
+	builder, feed := fedHelmBuilder(t, old)
+	read := func(want int) uint64 {
+		t.Helper()
+		snap, err := builder.Build(ctx, "c|namespace:team?limit=10")
+		require.NoError(t, err)
+		page := snap.Payload.(NamespaceHelmSnapshot)
+		require.Len(t, page.Rows, 1)
+		require.Equal(t, want, page.Rows[0].Revision)
+		return snap.Version
+	}
+	before := read(1)
+	feed.BeginRelist("team")
+	feed.DeleteBundle(helmSecretBundle(old))
+	require.Equal(t, before, read(1))
+	feed.UpsertBundle(helmSecretBundle(revision(2)))
+	require.Equal(t, before, read(1))
+	feed.UpsertBundle(helmSecretBundle(revision(3)))
+	feed.EndRelist("team")
+	require.Greater(t, read(3), before)
+}
+
 // The release table keeps only the decoded fields a row reads. Its rows must
 // equal the rows the full releases map to, with the latest revision winning, a
 // superseded or uninstalled latest hiding its release, and query scopes
@@ -79,7 +137,7 @@ func TestHelmReleaseRowRevertsWhenItsLatestRevisionIsDeleted(t *testing.T) {
 
 func helmRevisions(builder *NamespaceHelmBuilder) []int {
 	var revisions []int
-	for _, row := range builder.maintained.rows("", helmAvailableKinds) {
+	for _, row := range builder.maintained.rowsInNamespace("") {
 		revisions = append(revisions, row.Revision)
 	}
 	return revisions

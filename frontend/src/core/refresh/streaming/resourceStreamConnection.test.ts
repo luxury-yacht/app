@@ -65,31 +65,31 @@ describe('ResourceStreamConnection', () => {
     expect(delegate.handleMessage).toHaveBeenCalledWith({ type: 'HEARTBEAT' });
   });
 
-  it('queues outbound messages until the socket is available', () => {
+  it('leaves retries to the owner of the current leases after a failed write', () => {
     const delegate = {
       handleConnectionOpen: vi.fn(),
       handleMessage: vi.fn(),
       handleConnectionError: vi.fn(),
     };
     const connection = new ResourceStreamConnection(delegate);
-
-    connection.send({
-      type: 'REQUEST',
+    const frame = {
+      type: 'WATCH',
+      queryId: '1',
       clusterId: 'cluster-a',
       domain: 'pods',
       scope: 'cluster-a|namespace:default',
-    });
+    } as const;
     connection.connect();
-
     const socket = createdSockets[0];
-    socket.onopen?.(new Event('open'));
-
-    expect(socket.send).toHaveBeenCalledWith({
-      type: 'REQUEST',
-      clusterId: 'cluster-a',
-      domain: 'pods',
-      scope: 'cluster-a|namespace:default',
-    });
+    socket.onopen?.();
+    socket.readyState = 3;
+    connection.send(frame);
+    expect(delegate.handleConnectionError).toHaveBeenCalledOnce();
+    connection.connect();
+    const replacement = createdSockets[1];
+    replacement.onopen?.();
+    expect(replacement.send).not.toHaveBeenCalled();
+    connection.close();
   });
 
   it('reconnects the stable named stream after socket close', async () => {

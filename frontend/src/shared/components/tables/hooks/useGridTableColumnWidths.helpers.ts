@@ -24,6 +24,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 // They cover local state init, syncing rendered columns, reacting to data changes,
 // reconciling external widths, and notifying parents/persistence.
 
+// Include hidden columns because a reset can precede restoring visibility.
+const widthsChanged = (prev: Record<string, number>, next: Record<string, number>) => {
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+  for (const key of keys) {
+    if (Math.abs((prev[key] ?? 0) - (next[key] ?? 0)) > 0.1) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const defaultColumnWidth = <T>(column: GridColumnDefinition<T>) =>
+  parseWidthInputToNumber(column.width) ?? 150;
+
 // Manages local column width state.
 // Picks a starting width for every column (controlled state, column default, then fallback),
 // and whenever a user manually resizes a column we remember that width as the new “natural” size.
@@ -55,15 +69,9 @@ export function useColumnWidthState<T>({
         return;
       }
 
-      const columnParsed = parseWidthInputToNumber(col.width);
-      if (columnParsed !== null && columnParsed !== undefined) {
-        initialWidths[col.key] = columnParsed;
-        naturalWidthsRef.current[col.key] = columnParsed;
-        return;
-      }
-
-      initialWidths[col.key] = 150;
-      naturalWidthsRef.current[col.key] = 150;
+      const width = defaultColumnWidth(col);
+      initialWidths[col.key] = width;
+      naturalWidthsRef.current[col.key] = width;
     });
 
     return initialWidths;
@@ -71,31 +79,8 @@ export function useColumnWidthState<T>({
 
   const setColumnWidths = useCallback((updater: React.SetStateAction<Record<string, number>>) => {
     setColumnWidthsState((prev) => {
-      const next =
-        typeof updater === 'function'
-          ? (updater as (prev: Record<string, number>) => Record<string, number>)(prev)
-          : updater;
-
-      if (next === prev) {
-        return prev;
-      }
-
-      // Hidden columns can be reset before visibility is restored, so compare
-      // the complete width state rather than only the currently rendered keys.
-      let changed = false;
-      const widthKeys = new Set([...Object.keys(prev), ...Object.keys(next)]);
-      for (const key of widthKeys) {
-        if (Math.abs((prev[key] ?? 0) - (next[key] ?? 0)) > 0.1) {
-          changed = true;
-          break;
-        }
-      }
-
-      if (!changed) {
-        return prev;
-      }
-
-      return next;
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      return next !== prev && widthsChanged(prev, next) ? next : prev;
     });
   }, []);
 
@@ -188,11 +173,25 @@ export function useSyncRenderedColumns<T>({
   ]);
 }
 
+const resetWidths = <T>(
+  columns: GridColumnDefinition<T>[],
+  measureColumnWidth: (column: GridColumnDefinition<T>) => number
+) =>
+  Object.fromEntries(
+    columns.map((column) => [
+      column.key,
+      column.autoWidth
+        ? clampAutoSizeColumnWidth(column, measureColumnWidth(column))
+        : defaultColumnWidth(column),
+    ])
+  );
+
 // Applies external width payloads while respecting manual/controlled intent, and de-dupes via a simple signature.
 export function useExternalWidthsSync<T>({
   columnsRef,
   controlledColumnWidths,
   externalColumnWidths,
+  measureColumnWidth,
   setColumnWidths,
   manuallyResizedColumnsRef,
   isApplyingExternalUpdateRef,
@@ -201,6 +200,7 @@ export function useExternalWidthsSync<T>({
   columnsRef: RefObject<GridColumnDefinition<T>[]>;
   controlledColumnWidths?: Record<string, ColumnWidthState> | null;
   externalColumnWidths: Record<string, number> | null;
+  measureColumnWidth: (column: GridColumnDefinition<T>) => number;
   setColumnWidths: (updater: React.SetStateAction<Record<string, number>>) => void;
   manuallyResizedColumnsRef: RefObject<Set<string>>;
   isApplyingExternalUpdateRef: RefObject<boolean>;
@@ -213,55 +213,55 @@ export function useExternalWidthsSync<T>({
   const didChangeRef = useRef(false);
 
   useEffect(() => {
-    if (!externalColumnWidths) {
-      return;
-    }
-
-    // Only apply widths for rendered columns and avoid churn by comparing signatures.
-    const payloadForColumns = selectColumnWidths(columnsRef.current, externalColumnWidths);
-
-    const serializedPayload = JSON.stringify(payloadForColumns);
+    const widths =
+      externalColumnWidths && selectColumnWidths(columnsRef.current, externalColumnWidths);
+    const serializedPayload = widths ? JSON.stringify(widths) : '';
     if (serializedPayload === lastAppliedExternalWidthsRef.current) {
       return;
     }
 
     lastAppliedExternalWidthsRef.current = serializedPayload;
 
+    // Clearing saved widths is an update too. Restore this mounted table
+    // before it can send the previous user widths back to persistence.
+    const payloadForColumns = widths ?? resetWidths(columnsRef.current, measureColumnWidth);
     didChangeRef.current = false;
     isApplyingExternalUpdateRef.current = true;
 
+    // A deferred updater must not overwrite ownership claimed by a later resize.
+    columnsRef.current.forEach((col) => {
+      if (typeof payloadForColumns[col.key] !== 'number') {
+        return;
+      }
+      const controlled = controlledColumnWidths?.[col.key];
+      if (controlled && isUserOwnedColumnWidth(controlled, col)) {
+        manuallyResizedColumnsRef.current.add(col.key);
+      } else {
+        manuallyResizedColumnsRef.current.delete(col.key);
+      }
+    });
+
     setColumnWidths((prev) => {
       const next = { ...prev };
-
-      columnsRef.current.forEach((col) => {
-        const externalWidth = payloadForColumns[col.key];
-        if (typeof externalWidth !== 'number') {
-          return;
-        }
-
-        // Respect controlled/manual columns by carrying their manual flag forward.
-        const controlledState = controlledColumnWidths?.[col.key];
-        const manual = controlledState ? isUserOwnedColumnWidth(controlledState, col) : false;
-
-        if (manual) {
-          manuallyResizedColumnsRef.current.add(col.key);
-        } else {
-          manuallyResizedColumnsRef.current.delete(col.key);
-        }
-
-        if (Math.abs((prev[col.key] ?? 0) - externalWidth) > 0.5) {
-          next[col.key] = externalWidth;
+      for (const [key, width] of Object.entries(payloadForColumns)) {
+        if (Math.abs((prev[key] ?? 0) - width) > 0.5) {
+          next[key] = width;
           didChangeRef.current = true;
         }
-      });
-
+      }
       return didChangeRef.current ? next : prev;
     });
 
     const resetFlag = () => {
+      if (
+        !isApplyingExternalUpdateRef.current ||
+        lastAppliedExternalWidthsRef.current !== serializedPayload
+      ) {
+        return;
+      }
       isApplyingExternalUpdateRef.current = false;
       if (didChangeRef.current) {
-        lastNotifiedWidthsRef.current = serializedPayload;
+        lastNotifiedWidthsRef.current = JSON.stringify(payloadForColumns);
       }
     };
 
@@ -274,6 +274,7 @@ export function useExternalWidthsSync<T>({
     columnsRef,
     controlledColumnWidths,
     externalColumnWidths,
+    measureColumnWidth,
     isApplyingExternalUpdateRef,
     lastNotifiedWidthsRef,
     manuallyResizedColumnsRef,

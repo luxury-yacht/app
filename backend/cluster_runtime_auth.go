@@ -12,9 +12,9 @@ import (
 // It only affects the cluster that experienced the auth failure, allowing other
 // clusters to continue operating.
 //
-// NOTE: This is called from the auth manager with the mutex held, so heavy
-// operations must be run asynchronously to avoid blocking other auth operations.
-func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, state authstate.State, diag authstate.FailureDiagnostic) {
+// This can run inside client construction. Dependent work waits on its
+// cluster operation slot so the issuing clients can finish installing.
+func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, manager *authstate.Manager, state authstate.State, diag authstate.FailureDiagnostic) {
 	if m == nil || clusterID == "" {
 		return
 	}
@@ -23,19 +23,26 @@ func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, s
 	if !ok {
 		return
 	}
+	m.applyClusterAuthLifecycle(command, manager)
 
-	m.reportClusterAuthState(command)
-	m.emitEvent(command.eventName, command.eventPayload)
-	m.applyClusterAuthLifecycle(command)
+	// The lifecycle callback can close and reopen this cluster before we
+	// deliver its auth event. An old recovery must not replace a new intent.
+	generation := m.intentGeneration.Add(1)
+	if !m.sessions.ownsAuthentication(clusterID, manager) {
+		return
+	}
 	if command.mutation != clusterAuthMutationNone {
 		m.intents.Publish(ClusterRuntimeIntent{
-			Kind:       ClusterRuntimeIntentAuthRebuild,
-			ClusterID:  clusterID,
-			Generation: m.intentGeneration.Add(1),
-			AuthState:  state,
-			Diagnostic: diag,
+			Kind:        ClusterRuntimeIntentAuthRebuild,
+			ClusterID:   clusterID,
+			Generation:  generation,
+			authManager: manager,
+			AuthState:   state,
+			Diagnostic:  diag,
 		})
 	}
+	m.emitEvent(command.eventName, command.eventPayload)
+	m.reportClusterAuthState(command)
 }
 
 func (m *ClusterRuntimeManager) clusterAuthDisplayName(clusterID string) string {
@@ -57,11 +64,15 @@ func (m *ClusterRuntimeManager) reportInvalidClusterAuthState(command clusterAut
 	m.logger.Warn(fmt.Sprintf("Cluster %s: auth failed - %s", command.clusterName, command.diagnostic.Reason), logsources.Auth, command.clusterID, command.clusterName)
 }
 
-func (m *ClusterRuntimeManager) applyClusterAuthLifecycle(command clusterAuthStateCommand) {
-	if command.state != authstate.StateInvalid || m.clusterLifecycle == nil {
+func (m *ClusterRuntimeManager) applyClusterAuthLifecycle(command clusterAuthStateCommand, manager *authstate.Manager) {
+	if command.state == authstate.StateValid || m.clusterLifecycle == nil {
 		return
 	}
-	m.clusterLifecycle.SetState(command.clusterID, ClusterStateAuthFailed)
+	cl := m.clusterLifecycle
+	previous, next := cl.sessions.interruptAuthentication(command.clusterID, manager, command.state)
+	if next != "" && cl.emitter != nil {
+		cl.emitter(command.clusterID, next, previous)
+	}
 }
 
 // RetryClusterAuth triggers a manual authentication recovery attempt for a specific cluster.
@@ -79,35 +90,17 @@ func (m *ClusterRuntimeManager) RetryClusterAuth(clusterID string) {
 	clients.authManager.TriggerRetry()
 }
 
-// GetClusterAuthState returns the current auth state for a specific cluster.
-func (m *ClusterRuntimeManager) GetClusterAuthState(clusterID string) (string, string) {
-	if m == nil || clusterID == "" {
-		return "unknown", ""
-	}
-
-	clients := m.clusterClientsForID(clusterID)
-	if clients == nil || clients.authManager == nil {
-		return "unknown", ""
-	}
-
-	state, reason := clients.authManager.State()
-	return state.String(), reason
-}
-
 // handleClusterAuthRecoveryProgress handles recovery progress updates for a specific cluster.
 // This is called periodically during recovery to allow the frontend to show countdowns.
-func (m *ClusterRuntimeManager) handleClusterAuthRecoveryProgress(clusterID string, progress authstate.RecoveryProgress) {
-	if m == nil || clusterID == "" {
+func (m *ClusterRuntimeManager) handleClusterAuthRecoveryProgress(clusterID string, manager *authstate.Manager, progress authstate.RecoveryProgress) {
+	if m == nil || clusterID == "" || manager == nil {
 		return
 	}
 
-	// Get cluster name and the stored failure diagnostic. FailureDiagnostic is
-	// read outside the manager's lock (OnRecoveryProgress fires after emitProgress
-	// releases it), so this cannot deadlock.
 	clusterName := m.clusterAuthDisplayName(clusterID)
-	var diag authstate.FailureDiagnostic
-	if clients := m.clusterClientsForID(clusterID); clients != nil && clients.authManager != nil {
-		diag = clients.authManager.FailureDiagnostic()
+	diag := manager.FailureDiagnostic()
+	if !m.sessions.ownsAuthentication(clusterID, manager) {
+		return
 	}
 
 	// Emit per-cluster progress event for the frontend. errorClass carries the

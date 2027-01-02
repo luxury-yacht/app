@@ -1,15 +1,13 @@
 import { useCallback } from 'react';
-import type { panelwindow } from '@/core/backend-api/models';
-import { useViewState } from '@/core/contexts/ViewStateContext';
 import { getWindowIdentity } from '@/core/desktop-runtime';
-import { getClusterTabOrder, mergeClusterTabOrder } from '@/core/persistence/clusterTabOrder';
+import { resolveNavigationWorkspace } from '@/core/navigation/workspaceViews';
 import { GLOBAL_TABLE_OWNERS } from '@/modules/global/globalTableOwner';
-import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
 import { captureClusterTableState } from '@/shared/components/tables/persistence/gridTablePersistence';
 import { useDockablePanelContext } from '@/ui/dockable';
-import { useCaptureClusterViewState } from './useCaptureClusterViewState';
-import { useNamedWorkspaceCapture } from './useNamedWorkspaceCapture';
+import { captureClusterViewState } from './captureClusterViewState';
+import { type CapturedView, useNamedWorkspaceCapture } from './useNamedWorkspaceCapture';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
+import { captureWorkspaceCheckpoint } from './workspaceCheckpoint';
 
 async function captureGlobalTables() {
   const snapshots = await Promise.all(
@@ -19,19 +17,16 @@ async function captureGlobalTables() {
 }
 
 export function NamedWorkspaceCapture() {
-  const { selectedKubeconfigs, selectedClusterId, getClusterMeta } = useKubeconfig();
-  const { viewType, activeGlobalTab } = useViewState();
   const { getClusterGroupLayout } = useDockablePanelContext();
-  const captureCluster = useCaptureClusterViewState();
   const sync = usePanelWorkspaceSync();
-  const capture = useCallback(async (): Promise<panelwindow.NamedWorkspaceAppView> => {
+  const capture = useCallback(async (): Promise<CapturedView> => {
     await sync.flush();
-    const ordered = mergeClusterTabOrder(selectedKubeconfigs, getClusterTabOrder());
-    const clusterIds = ordered.map((selection) => getClusterMeta(selection).id);
+    const { cursor, snapshot, clusterIds } = captureWorkspaceCheckpoint();
+    const selectedClusterId = snapshot.activeClusterId;
     const clusterTabs = await Promise.all(
       clusterIds.map(async (clusterId) => ({
         clusterId,
-        viewState: await captureCluster(clusterId),
+        viewState: await captureClusterViewState(clusterId, snapshot),
       }))
     );
     const dockedGroups = clusterIds.flatMap((clusterId) =>
@@ -43,20 +38,11 @@ export function NamedWorkspaceCapture() {
       })
     );
     const globalView =
-      viewType === 'global'
-        ? { view: activeGlobalTab, tables: await captureGlobalTables() }
+      resolveNavigationWorkspace(snapshot.workspace, clusterIds.length) === 'global'
+        ? { view: snapshot.activeGlobalView, tables: await captureGlobalTables() }
         : undefined;
-    return { selectedClusterId, clusterTabs, dockedGroups, globalView };
-  }, [
-    activeGlobalTab,
-    captureCluster,
-    getClusterGroupLayout,
-    getClusterMeta,
-    selectedClusterId,
-    selectedKubeconfigs,
-    sync,
-    viewType,
-  ]);
+    return { view: { selectedClusterId, clusterTabs, dockedGroups, globalView }, cursor };
+  }, [getClusterGroupLayout, sync]);
   useNamedWorkspaceCapture(getWindowIdentity(), capture);
   return null;
 }

@@ -8,50 +8,30 @@ import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { KubeconfigFolderIcon } from '@shared/components/icons/SettingsIcons';
 import { CloseIcon, PlusIcon } from '@shared/components/icons/SharedIcons';
 import { errorHandler } from '@utils/errorHandler';
-import { useEffect, useEffectEvent, useState } from 'react';
-import { readKubeconfigSearchPaths, requestAppState } from '@/core/app-state-access';
-import { OpenKubeconfigSearchPathDialog, SetKubeconfigSearchPaths } from '@/core/backend-api';
-
+import { useState } from 'react';
+import { OpenKubeconfigSearchPathDialog, SetKubeconfigSearchPath } from '@/core/backend-api';
+import { reportSettingsError } from './reportSettingsError';
 import { SettingRow } from './SettingsControls';
 
 function KubeconfigsSection() {
-  const { loadKubeconfigs } = useKubeconfig();
-  const [kubeconfigPaths, setKubeconfigPaths] = useState<string[]>([]);
-  const [kubeconfigPathsLoading, setKubeconfigPathsLoading] = useState(false);
+  const {
+    loadKubeconfigs,
+    kubeconfigSearchPaths: kubeconfigPaths,
+    kubeconfigsLoading,
+  } = useKubeconfig();
+  const kubeconfigPathsLoading = kubeconfigsLoading && kubeconfigPaths.length === 0;
   const [kubeconfigPathsSaving, setKubeconfigPathsSaving] = useState(false);
   const [kubeconfigPathsSelecting, setKubeconfigPathsSelecting] = useState(false);
 
-  const loadInitialKubeconfigPaths = useEffectEvent(() => {
-    void loadKubeconfigPaths();
-  });
-  useEffect(() => loadInitialKubeconfigPaths(), []);
-
-  const loadKubeconfigPaths = async () => {
-    setKubeconfigPathsLoading(true);
-    try {
-      const paths = await requestAppState({
-        resource: 'kubeconfig-search-paths',
-        read: () => readKubeconfigSearchPaths(),
-      });
-      setKubeconfigPaths(paths || []);
-    } catch (error) {
-      errorHandler.handle(error, { action: 'loadKubeconfigPaths' });
-    } finally {
-      setKubeconfigPathsLoading(false);
-    }
-  };
-
-  const persistKubeconfigPaths = async (nextPaths: string[], action: string) => {
-    setKubeconfigPaths(nextPaths);
+  const setFolder = async (path: string, included: boolean) => {
     setKubeconfigPathsSaving(true);
     try {
-      await SetKubeconfigSearchPaths(nextPaths);
-      await loadKubeconfigPaths();
-      await loadKubeconfigs();
+      await SetKubeconfigSearchPath(path, included);
     } catch (error) {
-      errorHandler.handle(error, { action });
-      await loadKubeconfigPaths();
+      const action = included ? 'addKubeconfigPath' : 'removeKubeconfigPath';
+      reportSettingsError(error, action);
     } finally {
+      await loadKubeconfigs(true);
       setKubeconfigPathsSaving(false);
     }
   };
@@ -60,23 +40,14 @@ function KubeconfigsSection() {
     setKubeconfigPathsSelecting(true);
     try {
       const selected = await OpenKubeconfigSearchPathDialog();
-      if (!selected || kubeconfigPaths.includes(selected)) {
-        return;
+      if (selected) {
+        await setFolder(selected, true);
       }
-      await persistKubeconfigPaths([...kubeconfigPaths, selected], 'addKubeconfigPath');
     } catch (error) {
       errorHandler.handle(error, { action: 'addKubeconfigPath' });
     } finally {
       setKubeconfigPathsSelecting(false);
     }
-  };
-
-  const handleRemoveKubeconfigPath = async (index: number) => {
-    if (kubeconfigPaths.length <= 1) {
-      return;
-    }
-    const nextPaths = kubeconfigPaths.filter((_, currentIndex) => currentIndex !== index);
-    await persistKubeconfigPaths(nextPaths, 'removeKubeconfigPath');
   };
 
   return (
@@ -115,8 +86,8 @@ function KubeconfigsSection() {
                       <button
                         type="button"
                         className="kubeconfig-path-remove-button"
-                        onClick={() => handleRemoveKubeconfigPath(index)}
-                        disabled={kubeconfigPathsSaving}
+                        onClick={() => setFolder(path, false)}
+                        disabled={kubeconfigPathsSaving || kubeconfigPathsSelecting}
                         aria-label={`Remove kubeconfig path ${index + 1}`}
                         title="Remove path"
                       >

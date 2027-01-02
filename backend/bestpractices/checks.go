@@ -1,7 +1,6 @@
 package bestpractices
 
 import (
-	"encoding/gob"
 	"fmt"
 	"sort"
 	"strconv"
@@ -98,21 +97,6 @@ func (j JoinInputs) selectedOrdinal(selector labels.Selector) (int, bool) {
 	ordinal, err := strconv.Atoi(index)
 	first := int(j.OrdinalPods.Start)
 	return ordinal, found && err == nil && ordinal >= first && ordinal < first+int(j.Replicas)
-}
-
-// PodSelector is the pod selector a Service routes traffic by or a
-// PodDisruptionBudget protects. Intake records it on the selecting object's
-// Practices half, and the join checks match it against JoinInputs.PodLabels.
-type PodSelector struct {
-	Selector metav1.LabelSelector
-}
-
-// Ingest spill encodes each Bundle half through an interface, so its concrete
-// type must be registered with gob. The spill discovers types by projecting an
-// empty object, and an empty Service or PodDisruptionBudget selects no pods,
-// so the selector registers itself.
-func init() {
-	gob.Register(PodSelector{})
 }
 
 // NeedsServiceJoin: the object fails the readiness probe check if a Service

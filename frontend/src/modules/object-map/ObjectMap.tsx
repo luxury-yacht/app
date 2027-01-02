@@ -39,6 +39,7 @@ import { CloseIcon, ResetFiltersIcon } from '@shared/components/icons/SharedIcon
 import Tooltip from '@shared/components/Tooltip';
 import { useObjectActionController } from '@shared/hooks/useObjectActionController';
 import type { ObjectActionData } from '@shared/hooks/useObjectActions';
+import { useStableSelectedValue } from '@shared/hooks/useStableSelectedValue';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
 import { compareUtf16Strings } from '@/shared/utils/sort';
 import {
@@ -476,7 +477,9 @@ const ObjectMap: React.FC<ObjectMapProps> = ({
   onOpenObjectMap,
 }) => {
   const elementIdPrefix = useId();
-  const payload = useMemo(() => normalizeObjectMapPayload(wirePayload), [wirePayload]);
+  // A periodic read can deliver an identical graph in new arrays.
+  const graph = useStableSelectedValue(wirePayload);
+  const payload = useMemo(() => normalizeObjectMapPayload(graph), [graph]);
   const modelTimingStartedAt = objectMapTimingNow();
   const model = useObjectMapModel(payload);
   const modelTimingMs = objectMapTimingNow() - modelTimingStartedAt;

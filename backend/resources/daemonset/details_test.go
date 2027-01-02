@@ -59,7 +59,10 @@ func TestDaemonSetServiceReturnsDetail(t *testing.T) {
 		RestartCount: 2,
 	}}
 
-	client := cgofake.NewClientset(ds.DeepCopy(), pod.DeepCopy())
+	// The old controller's ready Pod sorts first and has the same labels.
+	oldPod := pod.DeepCopy()
+	oldPod.Name, oldPod.OwnerReferences[0].UID = "agent-a", "old"
+	client := cgofake.NewClientset(ds.DeepCopy(), pod.DeepCopy(), oldPod)
 	deps := newDeps(t, client)
 
 	service := daemonset.NewService(deps)
@@ -67,6 +70,9 @@ func TestDaemonSetServiceReturnsDetail(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "DaemonSet", detail.Kind)
 	require.Len(t, detail.Pods, 1)
+	target, err := daemonset.ForwardPodName(t.Context(), client, ds.Namespace, ds.Name)
+	require.NoError(t, err)
+	require.Equal(t, pod.Name, target)
 	require.Equal(t, int32(5), detail.Desired)
 	require.Equal(t, int32(4), detail.Current)
 	require.Equal(t, int32(3), detail.Ready)

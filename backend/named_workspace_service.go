@@ -13,7 +13,7 @@ type NamedWorkspaceCaptureCommands interface {
 	OpenNamedWorkspace(context.Context, string, panelwindow.NamedWorkspace) error
 	AcknowledgeNamedWorkspaceRestore(string, string) error
 	CaptureNamedWorkspace(context.Context, string) (panelwindow.NamedWorkspace, error)
-	SubmitNamedWorkspaceCapture(string, string, panelwindow.NamedWorkspaceAppView, string) error
+	SubmitNamedWorkspaceCapture(string, string, panelwindow.NamedWorkspaceAppView, string, panelwindow.WorkspaceCursor) error
 }
 
 type NamedWorkspaceStore interface {
@@ -56,8 +56,8 @@ func (s *NamedWorkspaceService) RenameNamedWorkspace(name, newName, revision str
 	return s.store.RenameNamedWorkspace(name, newName, revision)
 }
 
-func (s *NamedWorkspaceService) SubmitNamedWorkspaceCapture(window, id string, view panelwindow.NamedWorkspaceAppView, failure string) error {
-	return s.windows.SubmitNamedWorkspaceCapture(window, id, view, failure)
+func (s *NamedWorkspaceService) SubmitNamedWorkspaceCapture(window, id string, view panelwindow.NamedWorkspaceAppView, failure string, cursor panelwindow.WorkspaceCursor) error {
+	return s.windows.SubmitNamedWorkspaceCapture(window, id, view, failure, cursor)
 }
 
 func (s *NamedWorkspaceService) OpenNamedWorkspace(ctx context.Context, window, name, revision string) error {

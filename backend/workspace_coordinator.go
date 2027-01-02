@@ -16,7 +16,6 @@ type workspaceClusterRuntime interface {
 	availableKubeconfigCount() int
 	buildClusterClientsWithContext(context.Context, kubeconfigReading, ClusterMeta) (*clusterClients, error)
 	buildClusterClientsWithManager(context.Context, kubeconfigReading, ClusterMeta, *authstate.Manager) (*clusterClients, error)
-	buildNamespacesReadiness(*aggregateSnapshotService, string)
 	clearClusterClientPool() []removedClusterClient
 	clusterAuthDisplayName(string) string
 	clusterClientsForID(string) *clusterClients
@@ -32,11 +31,12 @@ type workspaceClusterRuntime interface {
 	endClusterOperations(string)
 	holdActions(kubeconfigSelection)
 	compareKubeconfig(kubeconfigSelection) kubeconfigChange
-	ensureKubernetesAPIMetricsRegistry() *kubernetesAPIMetricsRegistry
-	getTransportState(string) *transportFailureState
+	ownsTransportRebuild(ClusterRuntimeIntent) bool
+	startTransportRebuild(ClusterRuntimeIntent) bool
+	finishTransportRebuild(ClusterRuntimeIntent, bool)
 	resolveKubeconfigSelection(string) (kubeconfigSelection, error)
 	refreshKubeconfigDiscoveryAndWatch() error
-	removeClusterLifecycleState(string)
+	retireClusterSession(string)
 	removeUndesiredClusterClients(map[string]kubeconfigSelection) []removedClusterClient
 	replaceClusterClient(clusterID string, previous, clients *clusterClients) bool
 	replayClusterLifecycle(string)
@@ -47,26 +47,25 @@ type workspaceClusterRuntime interface {
 	setClusterLifecycleState(string, ClusterLifecycleState)
 	snapshotClusterIDs() []string
 	startHeartbeatLoop(context.Context)
-	validateKubeconfigSelection(kubeconfigSelection) error
 }
 
 type workspaceClusterProjection interface {
 	clusterWorkspaceRuntimeState() (map[string]ClusterHealthState, map[string]uint64, map[string]int64)
 	incrementClusterScopeRevision(string)
 	markClusterWorkspaceChanged()
-	removeClusterWorkspaceRuntimeState(string)
 	revision() uint64
-	setClusterHealth(string, ClusterHealthState)
 }
 
 type workspaceRefresh interface {
 	askPermissionsAgain(string)
-	SetVisibleCluster(string)
-	SetWindowVisibleCluster(windowID, clusterID string, compared ...string)
+	recordClusterVisibility(windowID, clusterID string, compared []string)
+	reconcileClusterVisibility(clusterID string)
 	currentTelemetryRecorder() *telemetry.Recorder
 	ensureObjectCatalogForCluster(string) error
 	rebuildClusterSubsystem(context.Context, string) (rebuilt bool)
 	releaseWorkspaceWindowForeground(string)
+	retainWindowDemand(string, []string)
+	retireClusterDemand(string)
 	retireClustersExcept(map[string]struct{}) (stop func())
 	stopWithoutClusters() (stopped bool)
 	startClusterSubsystem(context.Context, kubeconfigSelection) error
@@ -77,6 +76,7 @@ type workspaceRefresh interface {
 
 type workspacePreferences interface {
 	EnsureLoadedForStartup() (PreferencesSnapshot, error)
+	KubeconfigSearchPaths() ([]string, error)
 	SaveKubeconfigSearchPaths([]string) error
 	SaveSelectedKubeconfigs([]string) error
 	SelectedKubeconfigs() []string
@@ -119,14 +119,16 @@ type WorkspaceCoordinator struct {
 	// restartSelectionHeld is set while a workspace switch replaces the
 	// windows: selection changes are then not written as the next launch's.
 	restartSelectionHeld atomic.Bool
-	workspaceSelections  map[string][]string
-	panelSelections      map[string]string
-	panelWorkspaceOnce   sync.Once
-	panelWorkspace       *panelwindow.WorkspaceDirectory
+	// Nil until the first peer inherits the startup selection. Once a window
+	// has registered, only current owners can pass a tab to a new peer.
+	workspaceSelections map[string][]string
+	panelSelections     map[string]string
+	panelWorkspaceOnce  sync.Once
+	panelWorkspace      *panelwindow.WorkspaceDirectory
 
-	selectionMutationDrainMu   sync.Mutex
-	selectionMutationDrainCond *sync.Cond
-	selectionMutationPending   int
+	selectionMutationDrainMu sync.Mutex
+	selectionMutationIdle    chan struct{}
+	selectionMutationPending int
 
 	kubeconfigChangeMu  sync.Mutex
 	selectionGeneration atomic.Uint64
@@ -201,7 +203,6 @@ func newWorkspaceCoordinator(dependencies WorkspaceCoordinatorDependencies) *Wor
 		runtimeAvailableFn:  dependencies.RuntimeAvailable,
 		isWorkspaceWindowFn: dependencies.IsWorkspaceWindow,
 		emitEventFn:         dependencies.EmitEvent,
-		workspaceSelections: make(map[string][]string),
 		clusterIntentLatest: make(map[clusterRuntimeIntentKey]uint64),
 		// MIGRATION: delete with saved_data_migration.go.
 		migrateFoundClusters: dependencies.MigrateFoundClusters,

@@ -1,50 +1,66 @@
 package authstate
 
 import (
+	"errors"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/luxury-yacht/app/backend/internal/credentialerrors"
 )
 
-// AuthAwareTransport wraps an http.RoundTripper with auth state checks.
-// It blocks requests when auth state is Invalid and reports 401 responses
-// as auth failures to the manager.
-type AuthAwareTransport struct {
-	// base is the underlying transport used for actual HTTP requests.
-	base http.RoundTripper
-
-	// manager is the auth state manager used for checking and reporting state.
+// ClientTransport belongs to one set of Kubernetes clients. Rebuilds share
+// the tab's manager, but a retired client cannot invalidate its replacement.
+type ClientTransport struct {
 	manager *Manager
+	retired atomic.Bool
 }
 
-// WrapTransport creates an auth-aware transport wrapper that intercepts HTTP
+func (m *Manager) NewClientTransport() *ClientTransport {
+	return &ClientTransport{manager: m}
+}
+
+func (c *ClientTransport) Retire() {
+	c.retired.Store(true)
+}
+
+// ReportRequestFailure handles credential errors detected above RoundTrip,
+// such as a 403 or an exec plugin failure. An AuthInvalidError has already
+// gone through the manager, which may even have recovered in the meantime.
+func (c *ClientTransport) ReportRequestFailure(err error, diagnostic FailureDiagnostic) {
+	if !errors.Is(err, &AuthInvalidError{}) {
+		c.manager.reportFailureDiagnostic(diagnostic, c)
+	}
+}
+
+type authAwareTransport struct {
+	base   http.RoundTripper
+	client *ClientTransport
+}
+
+// Wrap creates an auth-aware transport wrapper that intercepts HTTP
 // requests to check authentication state and report auth-related responses.
 //
 // The returned transport:
 //   - Blocks requests when auth state is Invalid or Recovering (returns AuthInvalidError)
 //   - Allows requests when auth state is Valid
 //   - Reports 401 responses as auth failures to the manager
-//   - Reports successful responses (2xx/3xx) to the manager
 //
 // If base is nil, http.DefaultTransport is used.
-func (m *Manager) WrapTransport(base http.RoundTripper) http.RoundTripper {
+func (c *ClientTransport) Wrap(base http.RoundTripper) http.RoundTripper {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return &AuthAwareTransport{
-		base:    base,
-		manager: m,
-	}
+	return &authAwareTransport{base: base, client: c}
 }
 
 // RoundTrip implements http.RoundTripper with auth state checks.
 // It checks the current auth state before making the request and handles
 // the response to report auth-related status codes.
-func (t *AuthAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *authAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Step 1: Check current auth state - block if Invalid or Recovering
 	// We block during Recovering to prevent error spam. Recovery is handled
 	// separately via the RecoveryTest callback, not via regular HTTP requests.
-	state, reason := t.manager.State()
+	state, reason := t.client.manager.State()
 	if state == StateInvalid || state == StateRecovering {
 		return nil, &AuthInvalidError{
 			Reason: reason,
@@ -60,7 +76,7 @@ func (t *AuthAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 		// before an HTTP request is even made, returning an error rather than
 		// an HTTP 401 response.
 		if d := credentialerrors.Classify(err, credentialerrors.Context{}); d.IsAuth() {
-			t.manager.ReportFailureDiagnostic(NewFailureDiagnostic(err, d))
+			t.client.manager.reportFailureDiagnostic(NewFailureDiagnostic(err, d), t.client)
 			return nil, &AuthInvalidError{
 				Reason: err.Error(),
 				State:  StateInvalid,
@@ -73,7 +89,7 @@ func (t *AuthAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// Step 3: Check for 401 Unauthorized - report auth failure
 	if resp.StatusCode == http.StatusUnauthorized {
 		// Report the failure to the manager
-		t.manager.ReportFailure("401 Unauthorized")
+		t.client.manager.reportFailureDiagnostic(FailureDiagnostic{Reason: "401 Unauthorized"}, t.client)
 
 		// Close the response body to prevent resource leaks
 		resp.Body.Close()
@@ -85,11 +101,7 @@ func (t *AuthAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 		}
 	}
 
-	// Step 4: Check for successful responses (2xx/3xx) - report auth success
-	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
-		t.manager.ReportSuccess()
-	}
-
-	// Step 5: Return the response (including 4xx/5xx errors other than 401)
+	// The request may predate a failure on another connection. Only the
+	// current login probe can resume traffic after a credential rejection.
 	return resp, nil
 }

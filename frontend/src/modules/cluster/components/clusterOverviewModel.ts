@@ -118,6 +118,7 @@ const shouldShowOverviewSkeleton = ({
   }
   return (
     isSwitching ||
+    domainStatus === 'initialising' ||
     domainStatus === 'loading' ||
     domainStatus === 'idle' ||
     suppressUnavailableError ||
@@ -214,40 +215,40 @@ export const buildOverviewRestrictions = ({
     return restrictions;
   }
   if (nodesUnavailable) {
+    const access =
+      'Direct reads require list access to nodes. Live updates require both verbs (list, watch).';
     restrictions.utilization.push({
       key: 'capacity',
       headline: 'Capacity unavailable',
-      detail:
-        'Cluster capacity is unavailable, so utilization is measured against requests and limits. Requires Node permissions: list, watch.',
+      detail: `Usage percentages need node capacity. ${access}`,
       testId: 'utilization-capacity-permission-chip',
     });
     restrictions.nodes.push({
       key: 'nodes',
       headline: 'Node details unavailable',
-      detail:
-        'Your account has insufficient access to node data. Requires Node permissions: list, watch.',
+      detail: access,
       testId: 'cluster-nodes-permission-note',
     });
   }
   if (podsUnavailable) {
+    const access =
+      'Direct reads require list access to pods. Live updates require both verbs (list, watch).';
     restrictions.utilization.push({
       key: 'requests-limits',
       headline: 'Requests and limits unavailable',
-      detail: 'Only current usage is shown. Requires Pod permissions: list, watch.',
+      detail: access,
       testId: 'utilization-requests-permission-chip',
     });
     restrictions.workloads.push({
       key: 'pods',
       headline: 'Pod and container counts unavailable',
-      detail:
-        'Your account has insufficient access to pod data. Requires Pod permissions: list, watch.',
+      detail: access,
       testId: 'workloads-pods-permission-note',
     });
     restrictions.podStatus.push({
       key: 'pod-status',
       headline: 'Pod status unavailable',
-      detail:
-        'Your account has insufficient access to pod data. Requires Pod permissions: list, watch.',
+      detail: access,
       testId: 'pod-status-permission-note',
     });
   }

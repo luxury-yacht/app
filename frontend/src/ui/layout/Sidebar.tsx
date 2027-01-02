@@ -13,7 +13,7 @@ import {
   useAvailableNamespaceViews,
 } from '@core/navigation/useAvailableResourceViews';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
-import { ALL_NAMESPACES_SCOPE } from '@modules/namespace/constants';
+import { ALL_NAMESPACES_SCOPE, canNavigateNamespace } from '@modules/namespace/constants';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import ClusterDataPausedState from '@shared/components/ClusterDataPausedState';
 import {
@@ -167,7 +167,7 @@ const sidebarViewLabel = (view: { readonly label: string; readonly sidebarLabel?
 const getNamespaceStatusTitle = (status: NamespaceRow['scopeStatus']) =>
   status === 'not-found'
     ? 'Namespace not found on the cluster.'
-    : 'Insufficient permissions to access this namespace (or it does not exist).';
+    : 'Cannot read the Namespace object. You may still have access to resources inside it.';
 
 const SidebarNamespaceStatus = ({ status }: { status: NamespaceRow['scopeStatus'] }) => {
   if (!status) {
@@ -371,7 +371,7 @@ const SidebarNamespaceRow = ({
 }: SidebarNamespaceRowProps) => {
   const scope = namespace.scope ?? namespace.name;
   const namespaceKey = toNamespaceKey(selectedClusterId, scope);
-  const inaccessible = Boolean(namespace.scopeStatus);
+  const inaccessible = !canNavigateNamespace(namespace);
   const isExpanded = !inaccessible && expandedNamespaceKeys.has(namespaceKey);
   const namespaceViewsId = `sidebar-namespace-${encodeURIComponent(namespaceKey)}-views`;
   const isDimmed = dimInactiveNamespaces && !namespace.hasWorkloads && !namespace.workloadsUnknown;
@@ -798,8 +798,8 @@ const NamespaceSidebarContent = (props: NamespaceSidebarContentProps) => {
     return (
       <>
         <div className="sidebar-empty-message">
-          Insufficient permission to list namespaces. You may manually add the namespaces you are
-          allowed to access:
+          Automatic discovery requires permission to list and watch namespaces. Add a namespace you
+          can access.
         </div>
         <NamespaceScopeAddRow state={props.namespaceScope} />
       </>

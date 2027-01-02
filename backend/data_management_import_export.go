@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -27,14 +29,6 @@ type DataManagementResult struct {
 	Path     string `json:"path"`
 	Canceled bool   `json:"canceled"`
 	Imported int    `json:"imported,omitempty"`
-}
-
-type settingsDataFile struct {
-	Format                string              `json:"format"`
-	SchemaVersion         int                 `json:"schemaVersion"`
-	ExportedAt            time.Time           `json:"exportedAt"`
-	Preferences           settingsPreferences `json:"preferences"`
-	KubeconfigSearchPaths []string            `json:"kubeconfigSearchPaths"`
 }
 
 type favoritesDataFile struct {
@@ -87,13 +81,16 @@ func (c *DataManagementCoordinator) ImportSettings() (DataManagementResult, erro
 		return DataManagementResult{}, err
 	}
 	if err := c.runWorkspaceMutation("import-settings", func() error {
-		if err := c.preferences.importSettingsDocument(document, effects); err != nil {
-			return fmt.Errorf("save imported settings: %w", err)
+		persist := func() error {
+			if err := c.preferences.importSettingsDocument(document, effects); err != nil {
+				return fmt.Errorf("save imported settings: %w", err)
+			}
+			return nil
 		}
-		if c.searchPathsChanged != nil {
-			c.searchPathsChanged()
+		if c.changeSearchPaths != nil {
+			return c.changeSearchPaths(document.KubeconfigSearchPaths, persist)
 		}
-		return nil
+		return persist()
 	}); err != nil {
 		return DataManagementResult{}, err
 	}
@@ -381,16 +378,4 @@ func normalizeImportedFavorite(favorite *Favorite, index int, seenIDs, seenNames
 	normalizeFavoriteFilters(&favorite.Filters)
 	favorite.Order = index
 	return nil
-}
-
-func cloneFavorites(favorites []Favorite) []Favorite {
-	data, err := json.Marshal(favorites)
-	if err != nil {
-		return append([]Favorite(nil), favorites...)
-	}
-	var cloned []Favorite
-	if err := json.Unmarshal(data, &cloned); err != nil {
-		return append([]Favorite(nil), favorites...)
-	}
-	return cloned
 }

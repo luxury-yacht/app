@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
-	"encoding/gob"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
@@ -29,7 +29,7 @@ const releaseSecretType corev1.SecretType = "helm.sh/release.v1"
 var StorageGVK = schema.GroupVersionKind{Version: "v1", Kind: "Secret"}
 
 // StorageRecord marks a Secret or ConfigMap that Helm's storage driver wrote
-// for a release revision. It is the Aggregate half of that object's ingest
+// for a release revision. It is the retained fact of that object's ingest
 // bundle. The response cache evicts Release's cached details when the record
 // changes. Revision is set only for a release Secret, the storage the release
 // table reads.
@@ -53,13 +53,7 @@ type Revision struct {
 	Release *release.Release
 }
 
-// Ingest spill encodes each Bundle half through an interface, so its concrete
-// type must be registered with gob. The spill discovers types by projecting an
-// empty object, and an empty Secret or ConfigMap carries no record, so the
-// record registers itself.
-func init() {
-	gob.Register(StorageRecord{})
-}
+var StorageObservation = observation.Declare[StorageRecord]()
 
 // SecretStorageRecord returns the record for a Secret Helm's storage driver
 // wrote, decoding the revision's payload only when the release table can show

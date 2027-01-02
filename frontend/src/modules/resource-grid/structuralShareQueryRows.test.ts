@@ -42,14 +42,15 @@ describe('structuralShareResourceRows', () => {
     expect(shared[0].ref).toBe(previous[0].ref);
   });
 
-  it('keeps the ref but allocates the incoming row when a scalar changes', () => {
+  it('keeps the ref and leaves the published row untouched when a scalar changes', () => {
     const previous = [row('api')];
     const incoming = [row('api', { status: 'Updating' })];
 
     const shared = structuralShareResourceRows(previous, incoming, 'row-and-ref');
 
     expect(shared).not.toBe(previous);
-    expect(shared[0]).toBe(incoming[0]);
+    expect(shared[0]).toEqual(incoming[0]);
+    expect(incoming[0].ref).not.toBe(previous[0].ref);
     expect(shared[0].ref).toBe(previous[0].ref);
     expect(shared[0].status).toBe('Updating');
   });
@@ -63,7 +64,8 @@ describe('structuralShareResourceRows', () => {
 
     const shared = structuralShareResourceRows(previous, incoming, 'row-and-ref');
 
-    expect(shared[0]).toBe(incoming[0]);
+    expect(shared[0]).toEqual(incoming[0]);
+    expect(incoming[0].ref).not.toBe(previous[0].ref);
     expect(shared[0].ref).toBe(previous[0].ref);
   });
 
@@ -128,8 +130,9 @@ describe('structuralShareResourceRows', () => {
 
     const shared = structuralShareResourceRows(previous, incoming, 'ref-only');
 
-    expect(shared).toBe(incoming);
-    expect(shared[0]).toBe(incoming[0]);
+    expect(shared[0]).not.toBe(previous[0]);
+    expect(shared[0]).toEqual(incoming[0]);
+    expect(incoming[0].ref).not.toBe(previous[0].ref);
     expect(shared[0].ref).toBe(previous[0].ref);
   });
 });

@@ -23,10 +23,7 @@ import TablePaginationControls, {
 } from '@shared/components/tables/TablePaginationControls';
 import { buildRequiredCanonicalObjectRowKey } from '@shared/utils/objectIdentity';
 import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { useScopedRefreshDomainLifecycle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
-import { useRefreshScopedDomain } from '@/core/refresh';
-import { useQueryStreamSignal } from '@/core/refresh/hooks/useQueryStreamSignal';
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import {
   buildRefreshScope,
@@ -53,6 +50,7 @@ import type {
   ResourceGridTableRow,
 } from './resourceGridTableTypes';
 import {
+  focusConfirmedAnchor,
   focusRequestAnchor,
   pendingAnchorRequest,
   reportMissingFocusTarget,
@@ -74,9 +72,10 @@ const replayCacheKey = (
   clusterId: string | null | undefined,
   viewId: string,
   liveScope: string,
-  selectionQueryFacets: GridTableFilterState['queryFacets']
+  selectionQueryFacets: GridTableFilterState['queryFacets'],
+  predicates: Record<string, string | null | undefined> | undefined
 ): ResourceInventoryCacheKey => ({
-  view: JSON.stringify([viewId, liveScope, selectionQueryFacets]),
+  view: JSON.stringify([viewId, liveScope, selectionQueryFacets, predicates]),
   clusterIds: clusterId ? [clusterId] : [],
 });
 
@@ -111,7 +110,7 @@ export function deriveQueryBackedData<TRow>({
   queryError: RefreshFailure | null;
 }): { data: TRow[]; loading: boolean; loaded: boolean; error: RefreshFailure | null } {
   if (!queryEnabled) {
-    // Gating (awaiting cluster/persistence/live-domain readiness): hold loading so the
+    // Gating (awaiting cluster and persistence readiness): hold loading so the
     // controller replays the cached page or shows a spinner — never the live snapshot.
     return { data: [], loading: Boolean(clusterId), loaded: false, error: null };
   }
@@ -122,24 +121,6 @@ export function deriveQueryBackedData<TRow>({
     error: queryError,
   };
 }
-
-// A permission-denied live scope is SETTLED, not pending: gating the typed
-// query on it would hold the table in its loading state for as long as the
-// (blocked) stream machinery takes to move — observed live as a 7s spinner
-// before "Insufficient permissions". The query issues its own fetch and gets
-// the same typed 403 immediately.
-export const isLiveDomainInitialLoadPending = (state: {
-  status?: string;
-  data?: unknown;
-  permissionDenied?: boolean;
-  streamAcknowledgedVersion?: number;
-  queryReconcileVersion?: number;
-}): boolean =>
-  !state.data &&
-  !state.permissionDenied &&
-  state.streamAcknowledgedVersion === undefined &&
-  state.queryReconcileVersion === undefined &&
-  (state.status === 'loading' || state.status === 'initialising');
 
 export interface QueryBackedNamespaceGridResult<T extends ResourceGridTableRow, TPayload = unknown>
   extends ResourceGridTableResult<T> {
@@ -235,7 +216,7 @@ function useTypedQueryLifecycle<
   namespaceFilterHidden = false,
   defaultSort,
   persistence,
-  liveScope,
+
   onFocusTargetNotListed,
 }: {
   clusterId?: string | null;
@@ -254,7 +235,7 @@ function useTypedQueryLifecycle<
   namespaceFilterHidden?: boolean;
   defaultSort: SortConfig;
   persistence: UseGridTablePersistenceResult;
-  liveScope: string;
+
   onFocusTargetNotListed?: FocusTargetNotListedHandler;
 }): TypedQueryLifecycle<TPayload, TRow> {
   const { tableState, handleTableStateChange } = useQueryBackedTableState(defaultSort);
@@ -270,44 +251,25 @@ function useTypedQueryLifecycle<
       persistence.setFilters(sanitized.filters);
     }
   }, [excludedQueryFacetKeys, namespaceFilterHidden, persistence.filters, persistence.setFilters]);
-  useScopedRefreshDomainLifecycle({
-    domain,
-    scope: liveScope || null,
-    enabled,
-    preserveState: true,
-    demand: 'query',
-    fetchOnEnable: false,
-  });
-  const liveDomain = useRefreshScopedDomain(domain, liveScope);
-  const liveDataVersion = useQueryStreamSignal(domain, liveDomain);
-  const liveDomainInitialLoadPending = isLiveDomainInitialLoadPending(liveDomain);
-  const hydratedRef = useRef(persistence.hydrated);
-  hydratedRef.current = persistence.hydrated;
+  const { hydrated } = persistence;
   const handlePublishedTableState = useCallback(
     (next: QueryBackedTableState) => {
-      // A publish from before persistence hydration carries the default
-      // filters; arming the query then would fire a wrong-filters fetch the
-      // moment `hydrated` flips (it gets discarded, but it still runs). Only
-      // the post-hydration publish (guaranteed by the table's publish effect
-      // depending on `hydrated`) marks the state ready.
-      if (hydratedRef.current) {
-        setTableStateReady(true);
+      // Switching clusters can reuse this mounted table. Revoke readiness
+      // until the destination publishes its own hydrated filters and sort.
+      setTableStateReady(hydrated);
+      if (!hydrated) {
+        return;
       }
       handleTableStateChange(
         removeHiddenFilters(next, { excludedQueryFacetKeys, namespaceFilterHidden })
       );
     },
-    [excludedQueryFacetKeys, handleTableStateChange, namespaceFilterHidden]
+    [excludedQueryFacetKeys, handleTableStateChange, hydrated, namespaceFilterHidden]
   );
   // clusterId is required: without it buildTypedResourceQueryScope returns null and no fetch is
   // ever issued, so the query path could never settle. Gating here holds the table in its gating
   // (empty + loading) state until a cluster and persistence are ready.
-  const queryEnabled =
-    enabled &&
-    Boolean(clusterId) &&
-    tableStateReady &&
-    persistence.hydrated &&
-    !liveDomainInitialLoadPending;
+  const queryEnabled = enabled && Boolean(clusterId) && tableStateReady && hydrated;
 
   // One query serves every sort, including cpu/memory: the backend joins live
   // usage onto the rows at serve and sorts by it, so there is no separate
@@ -330,7 +292,6 @@ function useTypedQueryLifecycle<
     sortConfig: tableState.sortConfig,
     pageLimit,
     predicates,
-    liveDataVersion,
     selectRows,
   });
 
@@ -433,6 +394,9 @@ function useAnchorOnUnmatchedFocusRequest<TRow>({
       );
       const supersedesInFlight = started.current && started.current.target !== anchorResult?.target;
       if (onPage && !supersedesInFlight && !request.requiresAnchor) {
+        // GridTable leaves an immediate match buffered for the destination.
+        // This is that table. Later paging must not replay the old request.
+        setPendingFocusRequest(null);
         return;
       }
       const target = focusRequestAnchor(request);
@@ -455,8 +419,7 @@ function useAnchorOnUnmatchedFocusRequest<TRow>({
     }
     const { request } = current;
     if (anchorResult.found && request.requiresAnchor) {
-      setPendingFocusRequest(null);
-      eventBus.emit('gridtable:focus-request', { ...request, requiresAnchor: false });
+      focusConfirmedAnchor(request);
       return;
     }
     // The object exists but has no row here under any filters. A view that
@@ -689,7 +652,6 @@ export function useQueryBackedNamespaceResourceGridTable<
     namespaceFilterHidden: allNamespaces && !tableParams.showNamespaceFilters,
     defaultSort,
     persistence,
-    liveScope,
   });
   const table = useNamespaceResourceGridTable<TRow>({
     ...tableParams,
@@ -710,7 +672,13 @@ export function useQueryBackedNamespaceResourceGridTable<
   });
   return useQueryBackedGridResult<TPayload, TRow>({
     viewId: tableParams.viewId,
-    cacheKey: replayCacheKey(clusterId, tableParams.viewId, liveScope, selectionQueryFacets),
+    cacheKey: replayCacheKey(
+      clusterId,
+      tableParams.viewId,
+      liveScope,
+      selectionQueryFacets,
+      predicates
+    ),
     table,
     query: lifecycle.query,
     persistence,
@@ -818,7 +786,7 @@ export function useQueryBackedClusterResourceGridTable<
     selectionQueryFacets,
     defaultSort,
     persistence,
-    liveScope,
+
     onFocusTargetNotListed,
   });
   const table = useClusterResourceGridTable<TRow>({
@@ -838,7 +806,13 @@ export function useQueryBackedClusterResourceGridTable<
   });
   return useQueryBackedGridResult<TPayload, TRow>({
     viewId: tableParams.viewId,
-    cacheKey: replayCacheKey(clusterId, tableParams.viewId, liveScope, selectionQueryFacets),
+    cacheKey: replayCacheKey(
+      clusterId,
+      tableParams.viewId,
+      liveScope,
+      selectionQueryFacets,
+      predicates
+    ),
     table,
     query: lifecycle.query,
     persistence,

@@ -38,25 +38,26 @@ func (s *trackingOwnerIndexedPodSource) StoreRevision(schema.GroupVersionResourc
 }
 
 func TestWorkloadOwnerPodRowsFromIngestUsesOwnerIndex(t *testing.T) {
-	webKey := workloadOwnerKey("Deployment", "team-a", "web")
-	apiKey := workloadOwnerKey("Deployment", "team-b", "api")
+	webKey := WorkloadOwnerKey(DeploymentGVK, "team-a", "web")
+	apiKey := WorkloadOwnerKey(DeploymentGVK, "team-b", "api")
 	source := &trackingOwnerIndexedPodSource{
 		indexRows: []interface{}{
 			ingest.Bundle{
-				Table:     streamrows.PodSummary{Ref: resourcemodel.ResourceRef{Namespace: "team-b", Name: "api-1"}},
-				Aggregate: streamrows.PodAggregate{Namespace: "team-b", Name: "api-1", OwnerKey: apiKey},
+				Table: streamrows.PodSummary{Ref: resourcemodel.ResourceRef{Namespace: "team-b", Name: "api-1"}},
+				Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: streamrows.PodAggregate{Namespace: "team-b", Name: "api-1", OwnerKey: apiKey}}),
 			},
 			ingest.Bundle{
-				Table:     streamrows.PodSummary{Ref: resourcemodel.ResourceRef{Namespace: "team-a", Name: "web-1"}},
-				Aggregate: streamrows.PodAggregate{Namespace: "team-a", Name: "web-1", OwnerKey: webKey},
+				Table: streamrows.PodSummary{Ref: resourcemodel.ResourceRef{Namespace: "team-a", Name: "web-1"}},
+				Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: streamrows.PodAggregate{Namespace: "team-a", Name: "web-1", OwnerKey: webKey}}),
 			},
 		},
 	}
 
 	aggregates, summaries := workloadOwnerPodRowsFromIngest(source, []WorkloadSummary{
-		{Ref: resourcemodel.ResourceRef{Kind: "Deployment", Namespace: "team-b", Name: "api"}},
-		{Ref: resourcemodel.ResourceRef{Kind: "Deployment", Namespace: "team-a", Name: "web"}},
-	})
+		{Ref: resourcemodel.ResourceRef{ClusterID: "c", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "team-b", Name: "api"}},
+		{Ref: resourcemodel.ResourceRef{ClusterID: "c", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "team-a", Name: "web"}},
+		{Ref: resourcemodel.ResourceRef{ClusterID: "c", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "private", Name: "skipped"}},
+	}, func(kind, namespace string) bool { return kind == "Pod" && namespace != "private" })
 
 	require.False(t, source.rowsCalled, "all-namespaces owner pod reads should use the ingest owner-key index")
 	require.Equal(t, podOwnerKeyIndexName, source.indexName)

@@ -7,8 +7,7 @@
  * - Modal state (ModalStateContext)
  * - Navigation state (view type, tabs, navigation actions)
  *
- * This context manages core view/navigation state and provides a unified
- * useViewState() hook for backwards compatibility.
+ * Projects the window navigation model through useViewState().
  *
  * For better performance, use the specialized hooks directly:
  * - useSidebarState() - sidebar visibility, width, selection
@@ -22,17 +21,15 @@ import {
   useObjectPanelState,
 } from '@modules/object-panel/contexts/ObjectPanelStateContext';
 import type React from 'react';
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo } from 'react';
 import { eventBus } from '@/core/events';
+import { useWorkspaceViews } from '@/core/navigation/useWorkspaceViews';
+import {
+  type ClusterNavigationTarget,
+  clusterView,
+  resolveNavigationWorkspace,
+  workspaceViews,
+} from '@/core/navigation/workspaceViews';
 import { setActiveViewContext } from '@/core/telemetry/sentry';
 import type {
   ClusterViewType,
@@ -43,9 +40,6 @@ import type {
 import { ModalStateProvider, useModalState } from './ModalStateContext';
 // Import specialized contexts
 import { SidebarStateProvider, useSidebarState } from './SidebarStateContext';
-
-// Re-export types for backwards compatibility
-export type { ClusterViewType, NamespaceViewType, ViewType };
 
 /**
  * Navigation state - core view type and tab management
@@ -70,69 +64,14 @@ interface NavigationStateContextType {
   navigateToNamespace: () => void;
   onNamespaceSelect: (namespace: string) => void;
   onClusterObjectsClick: () => void;
-
-  // Per-cluster view state lookup for background refresh
-  getClusterNavigationState: (clusterId: string) => NavigationTabState;
-  restoreClusterNavigationState: (clusterId: string, state: NavigationTabState) => void;
 }
 
 const NavigationStateContext = createContext<NavigationStateContextType | undefined>(undefined);
 
-export interface NavigationTabState {
-  viewType: Exclude<ViewType, 'global'>;
-  previousView: Exclude<ViewType, 'global'>;
-  activeNamespaceView: NamespaceViewType;
-  activeClusterView: ClusterViewType | null;
-}
-
-export type ClusterNavigationTarget =
-  | {
-      viewType: 'overview' | 'cluster';
-      activeClusterView: ClusterViewType | null;
-    }
-  | {
-      viewType: 'namespace';
-      activeNamespaceView: NamespaceViewType;
-    };
-
-export const DEFAULT_NAVIGATION_STATE: NavigationTabState = {
-  viewType: 'overview',
-  previousView: 'overview',
-  activeNamespaceView: 'workloads',
-  activeClusterView: null,
-};
-
-export type NavigationWorkspace = 'cluster' | 'global';
-
-export const resolveNavigationWorkspace = (
-  workspace: NavigationWorkspace,
-  openClusterCount: number
-): NavigationWorkspace => (workspace === 'global' && openClusterCount > 1 ? 'global' : 'cluster');
-
-export const applyClusterNavigationTarget = (
-  states: Record<string, NavigationTabState>,
-  clusterId: string,
-  target: ClusterNavigationTarget
-): Record<string, NavigationTabState> => {
-  const targetClusterId = clusterId.trim();
-  if (!targetClusterId) {
-    return states;
-  }
-  const current = states[targetClusterId] ?? DEFAULT_NAVIGATION_STATE;
-  const destination =
-    target.viewType === 'namespace'
-      ? { activeNamespaceView: target.activeNamespaceView }
-      : { activeClusterView: target.activeClusterView };
-  return {
-    ...states,
-    [targetClusterId]: {
-      ...current,
-      previousView: current.viewType,
-      viewType: target.viewType,
-      ...destination,
-    },
-  };
-};
+// Global keeps the selected kubeconfig but hides its cluster views. Detached
+// panel windows have no workspace navigation and always show their cluster.
+export const useClusterWorkspaceVisible = () =>
+  useContext(NavigationStateContext)?.viewType !== 'global';
 
 const useNavigationState = () => {
   const context = useContext(NavigationStateContext);
@@ -147,17 +86,12 @@ interface NavigationStateProviderProps {
 }
 
 const NavigationStateProvider: React.FC<NavigationStateProviderProps> = ({ children }) => {
-  const { selectedClusterId, selectedClusterIds, managedClusterIds, setActiveClusterHidden } =
-    useKubeconfig();
+  const { selectedClusterId, selectedClusterIds, setActiveClusterHidden } = useKubeconfig();
   const { showObjectPanel } = useObjectPanelState();
-  // Keep navigation state scoped per cluster tab to avoid cross-tab state bleed.
-  const [navigationStateByCluster, setNavigationStateByCluster] = useState<
-    Record<string, NavigationTabState>
-  >({});
-  const [workspace, setWorkspace] = useState<NavigationWorkspace>('cluster');
-  const [activeGlobalView, setActiveGlobalViewState] = useState<GlobalViewType>('fleet');
-  const clusterKey = selectedClusterId || '__default__';
-  const activeState = navigationStateByCluster[clusterKey] ?? DEFAULT_NAVIGATION_STATE;
+  const snapshot = useWorkspaceViews();
+  const { workspace, activeGlobalView } = snapshot;
+  const clusterId = selectedClusterId ?? '';
+  const activeState = clusterView(snapshot, clusterId).navigation;
   const {
     viewType: activeClusterViewType,
     previousView,
@@ -170,179 +104,75 @@ const NavigationStateProvider: React.FC<NavigationStateProviderProps> = ({ child
   // Global shows no cluster of its own, but the active cluster's panels stay open over
   // it. Before the views' own effects, so that a cluster that comes back into view holds
   // their requests until the backend serves it.
-  const activeClusterHidden = resolvedWorkspace === 'global' && !showObjectPanel;
+  // On reload membership is still unknown. Keep a restored Global window
+  // hidden from the first activation until selection confirms its tabs.
+  const visibilityWorkspace = clusterId ? resolvedWorkspace : workspace;
+  const activeClusterHidden = visibilityWorkspace === 'global' && !showObjectPanel;
   useLayoutEffect(() => {
     setActiveClusterHidden(activeClusterHidden);
   }, [activeClusterHidden, setActiveClusterHidden]);
 
-  // Keep a ref to the latest navigation state map for stable callback access.
-  const navigationStateByClusterRef = useRef(navigationStateByCluster);
-  navigationStateByClusterRef.current = navigationStateByCluster;
-
-  // Lookup a specific cluster's last-viewed navigation state (for background refresh).
-  const getClusterNavigationState = useCallback((clusterId: string): NavigationTabState => {
-    return navigationStateByClusterRef.current[clusterId] ?? DEFAULT_NAVIGATION_STATE;
-  }, []);
-
-  const restoreClusterNavigationState = useCallback(
-    (clusterId: string, state: NavigationTabState) => {
-      setNavigationStateByCluster((previous) => ({ ...previous, [clusterId]: { ...state } }));
-    },
-    []
-  );
-
-  // Get sidebar state for navigation actions
-  const { setSidebarSelection } = useSidebarState();
-
-  const updateActiveState = useCallback(
-    (updater: (prev: NavigationTabState) => NavigationTabState) => {
-      setNavigationStateByCluster((prev) => {
-        const current = prev[clusterKey] ?? DEFAULT_NAVIGATION_STATE;
-        const next = updater(current);
-        return {
-          ...prev,
-          [clusterKey]: next,
-        };
-      });
-    },
-    [clusterKey]
-  );
-
-  useEffect(() => {
-    setNavigationStateByCluster((prev) => {
-      if (managedClusterIds.length === 0) {
-        return prev.__default__ ? { __default__: prev.__default__ } : {};
-      }
-      const allowed = new Set(managedClusterIds);
-      const next: Record<string, NavigationTabState> = {};
-      Object.entries(prev).forEach(([key, storedValue]) => {
-        if (key === '__default__' || allowed.has(key)) {
-          next[key] = storedValue;
-        }
-      });
-      return next;
-    });
-  }, [managedClusterIds]);
-
-  useEffect(() => {
-    const retainedWorkspace = resolveNavigationWorkspace(workspace, managedClusterIds.length);
-    if (workspace === retainedWorkspace) {
-      return;
-    }
-    setWorkspace(retainedWorkspace);
-  }, [managedClusterIds.length, workspace]);
-
-  const setViewType = useCallback(
-    (view: ViewType) => {
-      if (view === 'global') {
-        if (selectedClusterIds.length > 1) {
-          setWorkspace('global');
-        }
-        return;
-      }
-      setWorkspace('cluster');
-      updateActiveState((prev) => ({ ...prev, viewType: view }));
-    },
-    [selectedClusterIds.length, updateActiveState]
-  );
-
   const navigateToGlobal = useCallback(
     (view?: GlobalViewType) => {
-      if (selectedClusterIds.length < 2) {
-        return;
-      }
-      if (view) {
-        setActiveGlobalViewState(view);
-      }
-      setWorkspace('global');
+      workspaceViews.navigateToGlobal(selectedClusterIds.length, view);
     },
     [selectedClusterIds.length]
   );
-
-  // Each cluster's route already lives in its own navigation state.
-  const activateClusterWorkspace = useCallback(() => {
-    setWorkspace('cluster');
-  }, []);
-
-  const setActiveClusterView = useCallback(
-    (tab: ClusterViewType | null) => {
-      updateActiveState((prev) => ({ ...prev, activeClusterView: tab }));
-    },
-    [updateActiveState]
-  );
-
-  const setClusterNavigationTarget = useCallback(
-    (clusterId: string, target: ClusterNavigationTarget) => {
-      const targetClusterId = clusterId.trim();
-      if (!targetClusterId) {
-        return;
-      }
-      setNavigationStateByCluster((previous) =>
-        applyClusterNavigationTarget(previous, targetClusterId, target)
-      );
-    },
-    []
-  );
-
-  const setPreviousView = useCallback(
+  const setViewType = useCallback(
     (view: ViewType) => {
-      updateActiveState((prev) => ({
-        ...prev,
-        previousView: view === 'global' ? prev.viewType : view,
-      }));
+      if (view === 'global') {
+        navigateToGlobal();
+      } else {
+        workspaceViews.navigate(clusterId, view);
+      }
     },
-    [updateActiveState]
+    [clusterId, navigateToGlobal]
   );
-
-  const setActiveNamespaceView = useCallback(
-    (tab: NamespaceViewType) => {
-      updateActiveState((prev) => ({ ...prev, activeNamespaceView: tab }));
-    },
-    [updateActiveState]
-  );
-
-  // Complex navigation actions
   const navigateToClusterView = useCallback(
     (view: ViewType) => {
-      setPreviousView(viewType);
-      setViewType(view);
+      if (view === 'global') {
+        navigateToGlobal();
+      } else {
+        workspaceViews.navigate(clusterId, view, true);
+      }
     },
-    [setPreviousView, viewType, setViewType]
+    [clusterId, navigateToGlobal]
   );
-
-  const navigateToNamespace = useCallback(() => {
-    setPreviousView(viewType);
-    setViewType('namespace');
-  }, [setPreviousView, viewType, setViewType]);
-
+  const setPreviousView = useCallback(
+    (view: ViewType) => {
+      workspaceViews.patchNavigation(clusterId, {
+        previousView: view === 'global' ? workspaceViews.getNavigation(clusterId).viewType : view,
+      });
+    },
+    [clusterId]
+  );
+  const setActiveClusterView = useCallback(
+    (tab: ClusterViewType | null) => {
+      workspaceViews.patchNavigation(clusterId, { activeClusterView: tab });
+    },
+    [clusterId]
+  );
+  const setActiveNamespaceView = useCallback(
+    (tab: NamespaceViewType) => {
+      workspaceViews.patchNavigation(clusterId, { activeNamespaceView: tab });
+    },
+    [clusterId]
+  );
+  const navigateToNamespace = useCallback(
+    () => navigateToClusterView('namespace'),
+    [navigateToClusterView]
+  );
   const onNamespaceSelect = useCallback(
     (namespace: string) => {
-      setViewType('namespace');
-      setSidebarSelection({ type: 'namespace', value: namespace });
-
-      // Default to Workloads if coming from a non-namespace view.
-      const tabToUse = viewType === 'namespace' ? activeNamespaceView : 'workloads';
-      setActiveNamespaceView(tabToUse);
+      workspaceViews.selectNamespace(clusterId, namespace);
     },
-    [setViewType, viewType, activeNamespaceView, setActiveNamespaceView, setSidebarSelection]
+    [clusterId]
   );
-
   const onClusterObjectsClick = useCallback(() => {
-    navigateToClusterView('cluster');
-    setSidebarSelection({ type: 'cluster', value: 'cluster' });
-  }, [navigateToClusterView, setSidebarSelection]);
+    workspaceViews.navigate(clusterId, 'cluster', true, { type: 'cluster', value: 'cluster' });
+  }, [clusterId]);
 
-  // Listen for reset-views event
-  useEffect(() => {
-    const handleResetViews = () => {
-      updateActiveState(() => DEFAULT_NAVIGATION_STATE);
-      setWorkspace('cluster');
-      setActiveGlobalViewState('fleet');
-      setSidebarSelection({ type: 'overview', value: 'overview' });
-    };
-
-    return eventBus.on('view:reset', handleResetViews);
-  }, [setSidebarSelection, updateActiveState]);
+  useEffect(() => eventBus.on('view:reset', () => workspaceViews.reset(clusterId)), [clusterId]);
 
   const value = useMemo(
     () => ({
@@ -355,15 +185,13 @@ const NavigationStateProvider: React.FC<NavigationStateProviderProps> = ({ child
       setPreviousView,
       setActiveNamespaceTab: setActiveNamespaceView,
       setActiveClusterView,
-      setClusterNavigationTarget,
+      setClusterNavigationTarget: workspaceViews.prepareTarget,
       navigateToGlobal,
-      activateClusterWorkspace,
+      activateClusterWorkspace: workspaceViews.activateCluster,
       navigateToClusterView,
       navigateToNamespace,
       onNamespaceSelect,
       onClusterObjectsClick,
-      getClusterNavigationState,
-      restoreClusterNavigationState,
     }),
     [
       viewType,
@@ -375,15 +203,11 @@ const NavigationStateProvider: React.FC<NavigationStateProviderProps> = ({ child
       setPreviousView,
       setActiveNamespaceView,
       setActiveClusterView,
-      setClusterNavigationTarget,
       navigateToGlobal,
-      activateClusterWorkspace,
       navigateToClusterView,
       navigateToNamespace,
       onNamespaceSelect,
       onClusterObjectsClick,
-      getClusterNavigationState,
-      restoreClusterNavigationState,
     ]
   );
 

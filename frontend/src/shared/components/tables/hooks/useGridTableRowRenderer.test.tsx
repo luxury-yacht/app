@@ -26,6 +26,8 @@ const renderHook = <T,>(hook: () => T) => {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = ReactDOM.createRoot(container);
+  const body = document.createElement('tbody');
+  const rows = ReactDOM.createRoot(body);
 
   act(() => {
     root.render(<TestComponent />);
@@ -35,8 +37,13 @@ const renderHook = <T,>(hook: () => T) => {
     get: () =>
       requireValue(result.current, 'expected test value in useGridTableRowRenderer.test.tsx'),
     rerender: () => act(() => root.render(<TestComponent />)),
+    cells(row: React.ReactNode) {
+      act(() => rows.render(row));
+      return Array.from(body.querySelectorAll('td'));
+    },
     cleanup: () => {
       act(() => {
+        rows.unmount();
         root.unmount();
       });
       document.body.removeChild(container);
@@ -75,6 +82,58 @@ describe('useGridTableRowRenderer', () => {
       width: 50,
     },
   ];
+
+  it('reuses unchanged cells as focus moves, and routes a recycled row’s menu to the current object and index', () => {
+    const first = { name: 'alpha' };
+    const second = { name: 'beta' };
+    const menu = vi.fn();
+    const read = vi.fn((column, row: Row) => ({ content: row.name, text: column.key }));
+    const options: RowRendererOptions = {
+      keyExtractor: (row) => row.name,
+      handleRowClick: vi.fn(),
+      handleRowMouseEnter: vi.fn(),
+      handleRowMouseLeave: vi.fn(),
+      columnRenderModels: baseColumns,
+      columnVirtualizationConfig: {
+        enabled: false,
+        overscanColumns: 0,
+        stickyStart: 0,
+        stickyEnd: 0,
+      },
+      columnWindowRange: { startIndex: 0, endIndex: 1 },
+      handleContextMenu: menu,
+      getCachedCellContent: read,
+      measureRowRef: vi.fn(),
+    };
+    function Table({ row, index, focused }: { row: Row; index: number; focused?: boolean }) {
+      const render = useGridTableRowRenderer({
+        ...options,
+        getRowClassName: () => (focused ? 'gridtable-row--focused' : ''),
+      });
+      return (
+        <table>
+          <tbody>{render(row, index, false, 'slot')}</tbody>
+        </table>
+      );
+    }
+    const container = document.createElement('div');
+    const root = ReactDOM.createRoot(container);
+    try {
+      act(() => root.render(<Table row={first} index={0} />));
+      read.mockClear();
+      act(() => root.render(<Table row={first} index={0} focused />));
+      expect(container.querySelector('tr')?.getAttribute('aria-selected')).toBe('true');
+      expect(read).not.toHaveBeenCalled();
+      act(() => root.render(<Table row={second} index={4} />));
+      act(() => root.render(<Table row={second} index={5} />));
+      const cell = requireValue(container.querySelector('td'), 'expected row menu target');
+      expect(cell.textContent).toBe('beta');
+      cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+      expect(menu).toHaveBeenCalledWith(expect.anything(), 'name', second, 5);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 
   it('renders rows with virtualization applied', () => {
     const measureRowRef = vi.fn();
@@ -124,7 +183,7 @@ describe('useGridTableRowRenderer', () => {
     expect(handleRowClick).toHaveBeenCalledOnce();
     expect(handleRowClick).toHaveBeenCalledWith({ name: 'alpha' }, 0, fakeEvent);
 
-    const cells = (rowProps.children as React.ReactNode[]).filter(Boolean);
+    const cells = renderers.cells(rowElement);
     expect(cells).toHaveLength(1); // virtualization trimmed non-sticky column
 
     expect(typeof rowProps.onClick).toBe('function');
@@ -163,7 +222,7 @@ describe('useGridTableRowRenderer', () => {
       })
     );
     try {
-      renderer.get()({ name: 'alpha' }, 0, false, 'alpha');
+      renderer.cells(renderer.get()({ name: 'alpha' }, 0, false, 'alpha'));
       expect(getCachedCellContent.mock.calls.map(([column]) => column.key)).toEqual([
         'name',
         'second',
@@ -172,7 +231,7 @@ describe('useGridTableRowRenderer', () => {
       getCachedCellContent.mockClear();
       range = { startIndex: 1, endIndex: 1 };
       renderer.rerender();
-      renderer.get()({ name: 'beta' }, 1, false, 'beta');
+      renderer.cells(renderer.get()({ name: 'beta' }, 1, false, 'beta'));
       expect(getCachedCellContent.mock.calls.map(([column]) => column.key)).toEqual([
         'name',
         'first',
@@ -218,16 +277,15 @@ describe('useGridTableRowRenderer', () => {
     ) as React.ReactElement;
     const rowProps = rowElement.props as {
       className: string;
-      children: React.ReactNode[];
       onClick: (event: React.MouseEvent<HTMLDivElement>) => void;
       'data-grid-slot'?: string;
     };
     expect(rowProps['data-grid-slot']).toBe('slot-1');
     expect(rowProps.className).toContain('gridtable-row');
-    expect(rowProps.children.length).toBe(2);
-    const cells = rowProps.children as React.ReactElement<{ 'data-align'?: string }>[];
-    expect(cells[0]?.props['data-align']).toBe('left');
-    expect(cells[1]?.props['data-align']).toBe('center');
+    const cells = renderers.cells(rowElement);
+    expect(cells).toHaveLength(2);
+    expect(cells[0]?.dataset.align).toBe('left');
+    expect(cells[1]?.dataset.align).toBe('center');
     const event = {
       stopPropagation: vi.fn(),
       target: document.createElement('div'),
@@ -272,12 +330,7 @@ describe('useGridTableRowRenderer', () => {
 
     const renderRow = renderers.get();
     const rowElement = renderRow({ name: 'gamma' }, 0, false, 'row-gamma') as React.ReactElement;
-    const rowProps = rowElement.props as { children: React.ReactNode[] };
-    const cells = rowProps.children.filter(Boolean) as React.ReactElement<{
-      'data-align'?: string;
-    }>[];
-
-    expect(cells[0]?.props['data-align']).toBe('right');
+    expect(renderers.cells(rowElement)[0]?.dataset.align).toBe('right');
 
     renderers.cleanup();
   });
@@ -307,10 +360,8 @@ describe('useGridTableRowRenderer', () => {
 
     const renderRow = renderers.get();
     const rowElement = renderRow({ name: 'beta' }, 1, false, 'row-beta') as React.ReactElement;
-    const rowProps = rowElement.props as { children: React.ReactNode[] };
-    const cells = rowProps.children.filter(Boolean) as React.ReactElement<{ title?: string }>[];
-
-    expect(cells[0]?.props.title).toBeUndefined();
+    const cells = renderers.cells(rowElement);
+    expect(cells[0]?.hasAttribute('title')).toBe(false);
 
     renderers.cleanup();
   });

@@ -495,8 +495,8 @@ describe('RollbackModal', () => {
       makeRevision(3, true),
       makeRevision(2, false),
     ]);
-    const onMutationChange = vi.fn();
-    await renderModal({ version: 'v99', onMutationChange });
+    const finish = vi.fn();
+    await renderModal({ version: 'v99', beginMutation: () => finish });
     await act(async () => {
       document.querySelector<HTMLButtonElement>('.rollback-modal-footer .button.warning')?.click();
     });
@@ -505,7 +505,7 @@ describe('RollbackModal', () => {
         .querySelector<HTMLButtonElement>('.confirmation-modal-footer .button.warning')
         ?.click();
     });
-    expect(onMutationChange.mock.calls).toEqual([[true], [false]]);
+    expect(finish).toHaveBeenCalledOnce();
     expect(document.querySelector('.rollback-modal-footer-error')?.textContent).toContain(
       'unsupported group/version'
     );

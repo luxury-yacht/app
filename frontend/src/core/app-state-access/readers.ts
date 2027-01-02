@@ -5,7 +5,6 @@ import {
   GetAppSettings,
   GetClusterFindingIgnores,
   GetCostProviders,
-  GetKubeconfigSearchPaths,
   GetKubeconfigs,
   GetPanelWorkspace,
   GetShellSessionBacklog,
@@ -30,7 +29,6 @@ export const readClusterFindingIgnores = (
 export const readCostProviders = () => GetCostProviders();
 export const readThemes = async () => (await GetThemes()) ?? [];
 export const readZoomLevel = () => GetZoomLevel();
-export const readKubeconfigSearchPaths = async () => (await GetKubeconfigSearchPaths()) ?? [];
 export const readAppInfo = () => GetAppInfo();
 export const readAppLogs = async () => (await GetAppLogs()) ?? [];
 export const readAppLogsSince = async (sequence: number) => (await GetAppLogsSince(sequence)) ?? [];

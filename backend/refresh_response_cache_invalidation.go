@@ -149,7 +149,7 @@ func (s *helmCacheSink) evict(record helm.StorageRecord) {
 // helmStorageChange is the bundle's Helm storage record and catalog Summary,
 // or false for an object that is not Helm storage.
 func helmStorageChange(bundle ingest.Bundle) (helm.StorageRecord, objectcatalog.Summary, bool) {
-	record, ok := bundle.Aggregate.(helm.StorageRecord)
+	record, ok := helm.StorageObservation.Read(bundle.Facts)
 	summary, hasSummary := bundle.Catalog.(objectcatalog.Summary)
 	return record, summary, ok && hasSummary
 }

@@ -107,6 +107,7 @@ describe('useGridTableContextMenuWiring', () => {
         enableContextMenu: opts.enableContextMenu ?? true,
         columns,
         tableData,
+        keyExtractor: (row) => row.id,
         sortConfig: undefined,
         focusedRowIndex: opts.focusedRowIndex ?? null,
         focusedRowKey: opts.focusedRowKey ?? null,
@@ -184,6 +185,7 @@ describe('useGridTableContextMenuWiring', () => {
     const columnKey = 'metadata.labels["app:kubernetes.io/name"]';
     mockContextMenuState = {
       columnKey,
+      rowKey,
       item: { id: rowKey, name: 'nginx' },
       position: { x: 100, y: 100 },
     };
@@ -248,6 +250,7 @@ describe('useGridTableContextMenuWiring', () => {
     // Make the mock return a non-null contextMenu so <ContextMenu> renders.
     mockContextMenuState = {
       columnKey: 'name',
+      rowKey: '1',
       item: { id: '1', name: 'Alice' },
       position: { x: 100, y: 100 },
     };

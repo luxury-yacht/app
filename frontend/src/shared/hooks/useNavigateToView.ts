@@ -18,6 +18,7 @@ import { useCallback } from 'react';
 import { useOptionalSidebarState } from '@/core/contexts/SidebarStateContext';
 import { useOptionalViewState } from '@/core/contexts/ViewStateContext';
 import { eventBus } from '@/core/events';
+import { getViewDescriptor } from '@/core/navigation/viewRegistry';
 import type { ClusterViewType, NamespaceViewType } from '@/types/navigation/views';
 import type { KubernetesObjectReference } from '@/types/view-state';
 import { getViewForKind } from '@/utils/kindViewMap';
@@ -74,14 +75,18 @@ function navigationTarget(objectRef: KubernetesObjectReference) {
   const destination = getViewForKind(focus.kind, focus.group, focus.namespace);
   const destinationViewId =
     destination.destinationViewId ?? `${destination.viewType}-${destination.tab}`;
+  const view = getViewDescriptor(destination.viewType, destination.tab);
+  const requiresAnchor =
+    destination.tab === 'browse' ||
+    destination.tab === 'custom' ||
+    destinationViewId === 'cluster-api-resources' ||
+    (view && 'resourceFamily' in view);
   return {
     destination,
     request: {
       ...focus,
       destinationViewId,
-      ...(destination.tab === 'browse' || destinationViewId === 'cluster-api-resources'
-        ? { requiresAnchor: true }
-        : {}),
+      ...(requiresAnchor ? { requiresAnchor: true } : {}),
     },
   };
 }

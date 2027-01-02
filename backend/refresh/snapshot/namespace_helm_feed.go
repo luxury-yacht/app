@@ -1,6 +1,9 @@
 package snapshot
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -21,7 +24,7 @@ type helmReleaseFeed struct {
 	// secrets maps each indexed Secret to its release.
 	releases map[helmReleaseID]map[string]helmStoredRevision
 	secrets  map[string]helmReleaseID
-	batch    *relistBatch
+	batch    map[helmReleaseID]struct{}
 }
 
 type helmReleaseID struct {
@@ -92,22 +95,19 @@ func (f *helmReleaseFeed) SeedBundles(bundles []ingest.Bundle) {
 			rows = append(rows, row)
 		}
 	}
-	f.maintained.store.ReplaceWhere(rows, func(NamespaceHelmSummary) bool { return true })
-	f.maintained.bumpSinkVersion()
+	f.maintained.replaceWhere(rows, func(NamespaceHelmSummary) bool { return true })
 }
 
 func (f *helmReleaseFeed) BeginRelist(string) {
-	f.batch = &relistBatch{}
+	f.batch = make(map[helmReleaseID]struct{})
 }
 
-// EndRelist rings each scope the relist changed once, after the store holds
-// the relisted set.
+// Several Secrets can change the same release. Choose its final revision
+// only after the entire relist, then publish the affected releases together.
 func (f *helmReleaseFeed) EndRelist(string) {
 	batch := f.batch
 	f.batch = nil
-	if batch != nil {
-		f.publish.ring(mergeByDomain(batch.pending))
-	}
+	f.publish.ring(mergeByDomain(f.applyReleases(slices.Collect(maps.Keys(batch)))))
 }
 
 // index records the Secret's revision, or forgets the Secret when stored is
@@ -160,26 +160,34 @@ func (f *helmReleaseFeed) rebuild(bundles []ingest.Bundle) {
 	}
 }
 
-// recompute writes each release's current row, or removes the row when the
-// release has none, and publishes each change.
 func (f *helmReleaseFeed) recompute(releases []helmReleaseID) {
+	if f.batch == nil {
+		f.publish.ring(f.applyReleases(releases))
+		return
+	}
+	for _, id := range releases {
+		f.batch[id] = struct{}{}
+	}
+}
+
+func (f *helmReleaseFeed) applyReleases(releases []helmReleaseID) []doorbell.Change {
+	if len(releases) == 0 {
+		return nil
+	}
+	var deletes []string
+	rows := make([]NamespaceHelmSummary, 0, len(releases))
 	for _, id := range releases {
 		if row, ok := f.currentRow(id); ok {
-			previous, replaced := f.maintained.store.UpsertReplacing(row)
-			f.maintained.bumpSinkVersion()
-			var before *NamespaceHelmSummary
-			if replaced {
-				before = &previous
-			}
-			f.published(f.publish.changes(before, &row, nil, doorbell.MessageTypeComplete))
-			continue
-		}
-		key := namespacedTableKey("HelmRelease", id.namespace, id.name)
-		if removed, existed := f.maintained.store.DeleteReturning(key); existed {
-			f.maintained.bumpSinkVersion()
-			f.published(f.publish.changes(&removed, nil, nil, doorbell.MessageTypeComplete))
+			rows = append(rows, row)
+		} else {
+			deletes = append(deletes, namespacedTableKey("HelmRelease", id.namespace, id.name))
 		}
 	}
+	var pending []doorbell.Change
+	for _, change := range f.maintained.applyDelta(deletes, rows) {
+		pending = append(pending, f.publish.changes(change.Before, change.After, nil, doorbell.MessageTypeComplete)...)
+	}
+	return pending
 }
 
 // currentRow maps the release's latest revision. A release whose latest
@@ -196,16 +204,7 @@ func (f *helmReleaseFeed) currentRow(id helmReleaseID) (NamespaceHelmSummary, bo
 	if latest == nil || latest.Release == nil {
 		return NamespaceHelmSummary{}, false
 	}
-	return mapHelmRelease(latest.Release, "", f.meta)
-}
-
-// published rings the changes now, or adds them to the open relist batch.
-func (f *helmReleaseFeed) published(changes []doorbell.Change) {
-	if f.batch != nil {
-		f.batch.add(changes)
-		return
-	}
-	f.publish.ring(changes)
+	return mapHelmRelease(latest.Release, id.namespace, f.meta)
 }
 
 // helmSecretKey is the storage Secret's namespace/name, from the bundle's
@@ -221,7 +220,7 @@ func helmSecretKey(bundle ingest.Bundle) (string, bool) {
 // storedHelmRevision is the bundle's Helm revision, or nil for a Secret that
 // holds none.
 func storedHelmRevision(bundle ingest.Bundle) *helmStoredRevision {
-	record, ok := bundle.Aggregate.(helm.StorageRecord)
+	record, ok := helm.StorageObservation.Read(bundle.Facts)
 	summary := catalogOf(bundle)
 	if !ok || record.Revision == nil || summary == nil {
 		return nil

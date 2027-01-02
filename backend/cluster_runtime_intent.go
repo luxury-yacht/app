@@ -26,8 +26,11 @@ type ClusterRuntimeIntent struct {
 	Generation uint64
 	Paths      []string
 	Cause      string
-	AuthState  authstate.State
-	Diagnostic authstate.FailureDiagnostic
+	// Preflight can publish before client installation. Recheck the issuing
+	// manager after admission, since reopening the same cluster replaces it.
+	authManager *authstate.Manager
+	AuthState   authstate.State
+	Diagnostic  authstate.FailureDiagnostic
 }
 
 type clusterRuntimeIntentKey struct {
@@ -72,7 +75,11 @@ func (q *clusterRuntimeIntentQueue) Publish(intent ClusterRuntimeIntent) {
 		return
 	}
 	key := clusterRuntimeIntentKey{kind: intent.Kind, clusterID: intent.ClusterID}
-	for _, path := range q.pending[key].Paths {
+	pending := q.pending[key]
+	if pending.Generation > intent.Generation {
+		pending, intent = intent, pending
+	}
+	for _, path := range pending.Paths {
 		if !slices.Contains(intent.Paths, path) {
 			intent.Paths = append(intent.Paths, path)
 		}

@@ -3,7 +3,9 @@ package backend
 import (
 	"context"
 
+	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/common"
+	podres "github.com/luxury-yacht/app/backend/resources/pods"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -13,6 +15,19 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/pager"
 )
+
+func (g *ResourceGateway) nodeForPricing(ctx context.Context, ref resourcemodel.ResourceRef) (*corev1.Node, error) {
+	deps, _, err := g.resolveClusterDependencies(ref.ClusterID)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireResourcePermission(ctx, deps, resourcePermissionCheck{
+		Version: ref.Version, Kind: ref.Kind, Name: ref.Name, Verb: "get",
+	}); err != nil {
+		return nil, err
+	}
+	return deps.KubernetesClient.CoreV1().Nodes().Get(ctx, ref.Name, metav1.GetOptions{})
+}
 
 // readClusterCostNodes lists the selected cluster's nodes for an on-demand
 // report. The cost service checks namespace scope before this read.
@@ -54,10 +69,7 @@ func (g *ResourceGateway) readClusterCostPods(ctx context.Context, clusterID str
 				return deps.KubernetesClient.AppsV1().ReplicaSets(corev1.NamespaceAll).List(ctx, opts)
 			})
 		inputs.ownerResolutionLimited = err != nil
-		inputs.replicaSetOwner = func(namespace, name string) (metav1.OwnerReference, bool) {
-			owner, ok := owners[namespace+"/"+name]
-			return owner, ok
-		}
+		inputs.replicaSetOwner = owners.Lookup
 	}
 	if costPodsHaveController(pods, "batch/v1", "Job") {
 		owners, err := readCostControllerOwners[batchv1.Job](ctx, deps, resourcePermissionCheck{Group: "batch", Version: "v1", Kind: "Job", Verb: "list"},
@@ -65,10 +77,7 @@ func (g *ResourceGateway) readClusterCostPods(ctx context.Context, clusterID str
 				return deps.KubernetesClient.BatchV1().Jobs(corev1.NamespaceAll).List(ctx, opts)
 			})
 		inputs.ownerResolutionLimited = inputs.ownerResolutionLimited || err != nil
-		inputs.jobOwner = func(namespace, name string) (string, string, string, bool) {
-			owner, ok := owners[namespace+"/"+name]
-			return owner.APIVersion, owner.Kind, owner.Name, ok
-		}
+		inputs.jobOwner = owners.Lookup
 	}
 	return inputs, nil
 }
@@ -92,12 +101,12 @@ func costPodsHaveController(pods []corev1.Pod, apiVersion, kind string) bool {
 	return false
 }
 
-// readCostControllerOwners maps namespace/name to each listed object's
+// readCostControllerOwners maps each listed controller instance to its
 // controller. Objects without a controller are left out.
 func readCostControllerOwners[T any, PT interface {
 	*T
 	metav1.Object
-}](ctx context.Context, deps common.Dependencies, check resourcePermissionCheck, list pager.ListPageFunc) (map[string]metav1.OwnerReference, error) {
+}](ctx context.Context, deps common.Dependencies, check resourcePermissionCheck, list pager.ListPageFunc) (podres.ControllerOwners, error) {
 	if err := requireResourcePermission(ctx, deps, check); err != nil {
 		return nil, err
 	}
@@ -105,12 +114,9 @@ func readCostControllerOwners[T any, PT interface {
 	if err != nil {
 		return nil, err
 	}
-	owners := make(map[string]metav1.OwnerReference, len(items))
+	owners := make(podres.ControllerOwners, len(items))
 	for i := range items {
-		item := PT(&items[i])
-		if owner := metav1.GetControllerOfNoCopy(item); owner != nil {
-			owners[item.GetNamespace()+"/"+item.GetName()] = *owner
-		}
+		owners.Add(PT(&items[i]))
 	}
 	return owners, nil
 }

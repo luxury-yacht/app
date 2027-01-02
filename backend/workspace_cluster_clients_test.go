@@ -122,7 +122,7 @@ func TestStartupClusterConnectionDoesNotBlockWorkspaceSelectionMutation(t *testi
 
 func TestStartupClusterConnectionSkipsWithoutSelections(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	require.NoError(t, app.Workspace.connectSelectedClustersAtStartup(context.Background()))
 }
@@ -131,7 +131,7 @@ func TestStartupClusterConnectionSkipsWithoutSelections(t *testing.T) {
 // kubeconfig selection string causes an error during normalization/validation.
 func TestStartupClusterConnectionFailsWithInvalidSelection(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// A selection string that doesn't resolve to a valid kubeconfig path.
 	app.Workspace.selectedKubeconfigs = []string{"/nonexistent/path:context"}
@@ -148,10 +148,12 @@ func TestWorkspaceNeverSubstitutesAnotherClusterForAnUnnamedContext(t *testing.T
 		{Path: "/tmp/unnamed", Context: "", Invalid: true},
 		{Path: "/tmp/team:a", Context: "dev"},
 		{Path: "/tmp/other", Context: "dev"},
+		{Path: "/tmp/multiple", Context: "dev"},
+		{Path: "/tmp/multiple", Context: "prod"},
 	}
 	// A saved unnamed context could be just the path. An explicit empty
 	// context must also fail if the file has since been fixed.
-	invalid := []string{"/tmp/mixed", "/tmp/unnamed", "/tmp/other:", "/tmp/team:a\x00"}
+	invalid := []string{"/tmp/mixed", "/tmp/unnamed", "/tmp/other:", "/tmp/team:a\x00", "/tmp/multiple"}
 	app.Preferences.appSettings = getDefaultAppSettings()
 	app.Preferences.SetSelectedKubeconfigsSnapshot(append(invalid, "/tmp/other"))
 	app.Workspace.restoreKubeconfigSelection()

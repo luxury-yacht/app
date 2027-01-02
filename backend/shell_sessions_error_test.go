@@ -40,14 +40,14 @@ func TestStartShellSessionRequiresClient(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	// Per-cluster clients are stored in clusterClients, not in global fields.
 	// Create a cluster entry WITHOUT a client to test the error path.
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
 			kubeconfigContext: "ctx",
 			// client is intentionally nil
 		},
-	}
+	})
 
 	_, err := operations.StartShellSession(ShellSessionRequest{Target: shellPodTarget("default", "demo")})
 	if err == nil {
@@ -62,7 +62,7 @@ func TestStartShellSessionRequiresRestConfig(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	// Per-cluster clients are stored in clusterClients, not in global fields.
 	fakeClient := fake.NewClientset()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -70,7 +70,7 @@ func TestStartShellSessionRequiresRestConfig(t *testing.T) {
 			client:            fakeClient,
 			// restConfig is intentionally nil
 		},
-	}
+	})
 
 	_, err := operations.StartShellSession(ShellSessionRequest{Target: shellPodTarget("default", "demo")})
 	if err == nil {
@@ -86,7 +86,7 @@ func TestStartShellSessionRequiresNamespace(t *testing.T) {
 	// Per-cluster clients are stored in clusterClients, not in global fields.
 	fakeClient := fake.NewClientset()
 	restConfig := &rest.Config{}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -94,7 +94,7 @@ func TestStartShellSessionRequiresNamespace(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        restConfig,
 		},
-	}
+	})
 
 	_, err := operations.StartShellSession(ShellSessionRequest{Target: shellPodTarget("", "demo")})
 	if err == nil {
@@ -110,7 +110,7 @@ func TestStartShellSessionRequiresPodName(t *testing.T) {
 	// Per-cluster clients are stored in clusterClients, not in global fields.
 	fakeClient := fake.NewClientset()
 	restConfig := &rest.Config{}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -118,7 +118,7 @@ func TestStartShellSessionRequiresPodName(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        restConfig,
 		},
-	}
+	})
 
 	_, err := operations.StartShellSession(ShellSessionRequest{Target: shellPodTarget("default", "")})
 	if err == nil {

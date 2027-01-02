@@ -116,6 +116,46 @@ func TestCheckerCacheKeyIncludesClusterID(t *testing.T) {
 	require.Equal(t, "cluster-a|/pods/list|ns=prod", key)
 }
 
+// Delay a caller at its cancellation check while a peer confirms the same grant.
+type delayedReviewContext struct {
+	context.Context
+	resume <-chan struct{}
+}
+
+func (c delayedReviewContext) Err() error {
+	<-c.resume
+	return c.Context.Err()
+}
+
+func TestReflectorAndTableShareOneDecisionWhenTheFirstCallerIsDelayed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var reviews atomic.Int64
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(context.Context, string, string, string, string) (bool, error) {
+			reviews.Add(1)
+			return true, nil
+		})
+		resume := make(chan struct{})
+		request := delayedReviewContext{t.Context(), resume}
+		first := make(chan Decision, 1)
+		go func() {
+			decision, err := checker.ConfirmInNamespace(request, "", "resourcequotas", "list", "dev")
+			if err != nil {
+				t.Error(err)
+			}
+			first <- decision
+		}()
+		synctest.Wait()
+		time.Sleep(time.Second)
+		second, err := checker.CanInNamespace(t.Context(), "", "resourcequotas", "list", "dev")
+		close(resume)
+		got := <-first
+		require.NoError(t, err)
+		require.True(t, second.Allowed && got.Allowed)
+		require.Equal(t, int64(1), reviews.Load())
+		require.Equal(t, second.ExpiresAt, got.ExpiresAt)
+	})
+}
+
 func TestCheckerDeduplicatesConcurrentCalls(t *testing.T) {
 	// Track how many actual SSAR review calls occur.
 	var reviewCalls int64
@@ -312,12 +352,12 @@ func TestCheckerStaleGracePeriodExpired(t *testing.T) {
 	require.Equal(t, 2, callCount)
 }
 
-func TestCheckerCanListWatch(t *testing.T) {
+func TestGrantsCanListWatchWithContext(t *testing.T) {
 	t.Run("both allowed", func(t *testing.T) {
 		checker := NewCheckerWithReview("cluster-c", time.Minute, func(_ context.Context, _, _, verb, _ string) (bool, error) {
 			return true, nil
 		})
-		require.True(t, checker.CanListWatch("", "pods"))
+		require.True(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 
 	t.Run("list denied", func(t *testing.T) {
@@ -327,7 +367,7 @@ func TestCheckerCanListWatch(t *testing.T) {
 			}
 			return true, nil
 		})
-		require.False(t, checker.CanListWatch("", "pods"))
+		require.False(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 
 	t.Run("watch denied", func(t *testing.T) {
@@ -337,7 +377,7 @@ func TestCheckerCanListWatch(t *testing.T) {
 			}
 			return true, nil
 		})
-		require.False(t, checker.CanListWatch("", "pods"))
+		require.False(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 
 	t.Run("list error", func(t *testing.T) {
@@ -347,12 +387,12 @@ func TestCheckerCanListWatch(t *testing.T) {
 			}
 			return true, nil
 		})
-		require.False(t, checker.CanListWatch("", "pods"))
+		require.False(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 
 	t.Run("nil checker", func(t *testing.T) {
 		var checker *Checker
-		require.False(t, checker.CanListWatch("", "pods"))
+		require.False(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 }
 
@@ -382,6 +422,16 @@ func TestCheckerScopedAllowsWhenAnyNamespaceAllows(t *testing.T) {
 	require.False(t, seen[""], "no cluster-wide SSAR for a scoped resource")
 }
 
+func TestListWatchRequiresBothVerbsInOneNamespace(t *testing.T) {
+	for _, common := range []bool{false, true} {
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, verb, namespace string) (bool, error) {
+			return namespace == "dev" && (common || verb == "list") || namespace == "prod" && verb == "watch", nil
+		})
+		checker.SetScope([]string{"dev", "prod"}, scopeAppliesToPods)
+		require.Equal(t, common, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
+	}
+}
+
 func TestCheckerScopedDeniesWhenAllNamespacesDeny(t *testing.T) {
 	checker := NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, _ string, _ string) (bool, error) {
 		return false, nil
@@ -391,6 +441,18 @@ func TestCheckerScopedDeniesWhenAllNamespacesDeny(t *testing.T) {
 	decision, err := checker.Can(context.Background(), "", "pods", "list")
 	require.NoError(t, err)
 	require.False(t, decision.Allowed)
+}
+
+func TestScopedDenialDoesNotSettleAnUnansweredSiblingReview(t *testing.T) {
+	checker := NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, _, namespace string) (bool, error) {
+		if namespace == "prod" {
+			return false, context.DeadlineExceeded
+		}
+		return false, nil
+	})
+	checker.SetScope([]string{"dev", "prod"}, scopeAppliesToPods)
+	_, err := checker.Can(t.Context(), "", "pods", "list")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestCheckerScopeOnlyAppliesToPredicateResources(t *testing.T) {
@@ -490,7 +552,7 @@ func TestScopedListWatchWithholdsExpiredGrantsUntilConfirmed(t *testing.T) {
 	checker.now = func() time.Time { return now }
 	checker.SetScope([]string{"prod", "dev"}, scopeAppliesToPods)
 	read := func() (map[string]GrantDecision, error) {
-		return checker.ScopedListWatch(t.Context(), "", "pods")
+		return checker.ScopedRead(t.Context(), "", "pods", PartitionListWatch)
 	}
 	granted := GrantDecision{Allowed: true, Confirmed: true}
 	parts, err := read()
@@ -539,5 +601,96 @@ func TestRestoreCanStopWaitingForASharedPermissionReview(t *testing.T) {
 		}
 		close(release)
 		require.True(t, (<-original).Allowed)
+	})
+}
+
+func TestFailedEvaluationIsRetriedInsteadOfCachingADenial(t *testing.T) {
+	client := fake.NewClientset()
+	calls := 0
+	client.Fake.PrependReactor("create", "selfsubjectaccessreviews", func(action cgotesting.Action) (bool, runtime.Object, error) {
+		calls++
+		review := action.(cgotesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+		review.Status = authorizationv1.SubjectAccessReviewStatus{Allowed: calls > 1, EvaluationError: "authorizer unavailable"}
+		return true, review, nil
+	})
+	checker := NewChecker(client, "cluster-a", time.Minute)
+	_, err := checker.ConfirmInNamespace(t.Context(), "", "services", "list", "prod")
+	require.Error(t, err)
+	decision, err := checker.ConfirmInNamespace(t.Context(), "", "services", "list", "prod")
+	require.NoError(t, err)
+	require.True(t, decision.Allowed)
+}
+
+func TestOptionalBudgetDoesNotCancelSharedPartitionReview(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		calls := 0
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(ctx context.Context, _, _, _, _ string) (bool, error) {
+			calls++
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-release:
+				return true, nil
+			}
+		})
+		optional, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		first := make(chan error, 1)
+		go func() {
+			_, err := checker.CanInNamespace(optional, "", "pods", "list", "dev")
+			first <- err
+		}()
+		synctest.Wait()
+		live := make(chan Decision, 1)
+		go func() {
+			decision, _ := checker.ConfirmInNamespace(t.Context(), "", "pods", "list", "dev")
+			live <- decision
+		}()
+		synctest.Wait()
+		require.ErrorIs(t, <-first, context.DeadlineExceeded)
+		synctest.Wait()
+		close(release)
+		require.True(t, (<-live).Allowed)
+		cached, err := checker.ConfirmInNamespace(t.Context(), "", "pods", "list", "dev")
+		require.NoError(t, err)
+		require.True(t, cached.Allowed)
+		require.Equal(t, DecisionSourceCache, cached.Source)
+		require.Equal(t, 1, calls)
+	})
+}
+
+func TestAbandonedPermissionReviewCannotAnswerANewReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		release := make(chan struct{})
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(ctx context.Context, _, _, _, _ string) (bool, error) {
+			calls++
+			if calls == 1 {
+				<-ctx.Done()
+				<-release
+				return true, nil
+			}
+			return false, nil
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		go checker.ConfirmInNamespace(ctx, "", "pods", "list", "one")
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		next := make(chan Decision, 1)
+		go func() {
+			d, _ := checker.ConfirmInNamespace(t.Context(), "", "pods", "list", "one")
+			next <- d
+		}()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		require.False(t, (<-next).Allowed)
+		cached, err := checker.ConfirmInNamespace(t.Context(), "", "pods", "list", "one")
+		require.NoError(t, err)
+		require.Equal(t, DecisionSourceCache, cached.Source)
+		require.False(t, cached.Allowed)
+		require.Equal(t, 2, calls)
 	})
 }

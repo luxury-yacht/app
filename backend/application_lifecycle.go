@@ -1,3 +1,5 @@
+//go:build !headless
+
 /*
  * backend/application_lifecycle.go
  *
@@ -15,13 +17,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
 	"github.com/luxury-yacht/app/backend/internal/errorcapture"
 	"github.com/luxury-yacht/app/backend/internal/logclassify"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
-	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/internal/panelwindow"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -37,10 +37,6 @@ type expiredBetaPrompt struct {
 	OnDownload    func()
 	OnQuit        func()
 }
-
-var newRefreshSubsystemWithServices = system.NewSubsystemWithServices
-
-const beforeCloseSelectionFlushTimeout = 2 * time.Second
 
 // ApplicationLifecycle owns only process/window lifecycle state and the
 // collaborators needed to order startup and shutdown. It is a focused owner,
@@ -84,28 +80,13 @@ type installationMetricRegistrationScheduler interface {
 	scheduleInstallationMetricRegistration(context.Context)
 }
 
-type lifecycleClusterRuntime interface {
-	GetKubeconfigs() (KubeconfigDiscoveryResult, error)
-	clusterLabelForID(string) string
-	consumeIntents(context.Context, func(ClusterRuntimeIntent))
-	discoverKubeconfigs() error
-	initializeClusterLifecycle()
-	startKubeconfigWatcher() error
-	stopAuthRecovery()
-	stopIntentConsumption()
-	stopKubeconfigWatcher()
-}
-
-type refreshSubsystemTeardowner interface {
-	teardownRefreshSubsystem()
-}
-
 type lifecycleWorkspace interface {
 	PersistRestartSelection()
 	HoldRestartSelection()
 	WriteRestartSelectionOf(...string)
-	CloseClusterView(string, string) error
+	CloseClusterView(context.Context, panelwindow.ClusterViewClose) error
 	panelwindow.ClusterViewTransferLifecycle
+	admitWorkspaceWindow(string)
 	ReleaseWorkspaceWindow(string)
 	WindowClusterIDs(string) []string
 	SeedNamedWorkspaceWindow(string, []string, string) error
@@ -115,11 +96,7 @@ type lifecycleWorkspace interface {
 	connectSelectedClustersAtStartup(context.Context) error
 	consumeClusterRuntimeIntent(ClusterRuntimeIntent)
 	initializeSelectedClustersAtStartup() (int, context.Context, error)
-	waitForSelectionMutationIdle(time.Duration) bool
-}
-
-type operationsShutdowner interface {
-	Shutdown()
+	selectionDrainer
 }
 
 type lifecycleUpdates interface {
@@ -177,9 +154,7 @@ func (a *ApplicationLifecycle) ServiceStartup(ctx context.Context, _ application
 	errorcapture.Init()
 	errorcapture.InstallUnhandledErrorDedup()
 	a.cleanupStaleAppStateWrites()
-	a.setApplicationContext(ctx)
-	go a.clusterRuntime.consumeIntents(ctx, a.workspace.consumeClusterRuntimeIntent)
-	a.clusterRuntime.initializeClusterLifecycle()
+	startEngine(ctx, a.signalState(), a.clusterRuntime, a.workspace.consumeClusterRuntimeIntent)
 	a.logger.Info("Application startup initiated", logsources.App)
 	a.startDiagnosticDumpHandler(ctx)
 	a.configureStartupErrorCapture()
@@ -369,9 +344,7 @@ func (a *ApplicationLifecycle) prepareQuitFromWindow(windowName string) bool {
 	}
 	a.preQuitOnce.Do(func() {
 		a.logger.Info("Application close requested", logsources.App)
-		if !a.workspace.waitForSelectionMutationIdle(beforeCloseSelectionFlushTimeout) {
-			a.logger.Warn("Timed out waiting for cluster selection persistence before close", logsources.App)
-		}
+		flushSelectionBeforeClose(a.workspace, a.logger)
 		if windowName != "" {
 			a.SaveWorkspaceWindowGeometry(windowName)
 		}
@@ -397,23 +370,16 @@ func (a *ApplicationLifecycle) ServiceShutdown() error {
 		a.updates.Stop()
 	}
 
-	// Stop cross-owner intent consumption before auth callbacks and watcher
-	// producers are shut down.
-	a.clusterRuntime.stopIntentConsumption()
-	a.clusterRuntime.stopAuthRecovery()
-
-	if a.operations != nil {
-		a.operations.Shutdown()
-	}
-
-	// Stop the kubeconfig directory watcher before tearing down cluster state.
-	a.clusterRuntime.stopKubeconfigWatcher()
-
-	a.refresh.teardownRefreshSubsystem()
-
+	stopEngine(a.clusterRuntime, a.operations, a.refresh)
 	a.logger.Info("Application shutdown completed", logsources.App)
 	a.clearApplicationContext()
 	return nil
+}
+
+// AdmitWorkspaceWindow gives an ordinary peer its tabs before its renderer
+// starts. A removal preflight must see the peer even while it is loading.
+func (a *ApplicationLifecycle) AdmitWorkspaceWindow(windowID string) {
+	a.workspace.admitWorkspaceWindow(windowID)
 }
 
 func (a *ApplicationLifecycle) ReleaseWorkspaceWindow(windowID string) {
@@ -448,8 +414,8 @@ func (a *ApplicationLifecycle) CancelClusterViewTransfer(target, clusterID strin
 	return a.workspace.CancelClusterViewTransfer(target, clusterID)
 }
 
-func (a *ApplicationLifecycle) CloseClusterView(windowID, clusterID string) error {
-	return a.workspace.CloseClusterView(windowID, clusterID)
+func (a *ApplicationLifecycle) CloseClusterView(ctx context.Context, request panelwindow.ClusterViewClose) error {
+	return a.workspace.CloseClusterView(ctx, request)
 }
 
 func (a *ApplicationLifecycle) NamedWorkspaceAvailableClusters() ([]string, error) {
@@ -505,4 +471,14 @@ func (a *ApplicationLifecycle) ResolveNamedWorkspaceGeometry(geometry panelwindo
 	saved := WindowSettings{X: geometry.X, Y: geometry.Y, Width: geometry.Width, Height: geometry.Height, Maximized: geometry.Maximized}
 	bounds, positioned := resolveWindowRestore(saved, a.desktopShell.WindowWorkAreas())
 	return panelwindow.WindowBounds{X: bounds.X, Y: bounds.Y, Width: bounds.Width, Height: bounds.Height}, positioned
+}
+
+func (a *ApplicationLifecycle) setupEnvironment() {
+	if a == nil {
+		return
+	}
+	if a.logger == nil {
+		a.logger = NewLogger(1000)
+	}
+	setupCredentialEnvironment(a.logger)
 }

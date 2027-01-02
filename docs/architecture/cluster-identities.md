@@ -43,10 +43,10 @@ or effective access.
 - User and Group names open read-only identity panels on the shared panel, directory, tab,
   and table components. The `identity` tab target holds only `clusterId`, subject kind, and
   exact name; it never invents a GVK. ServiceAccounts keep resource panels.
-- A visible panel holds query demand on the cluster's shared `cluster-identities` scope,
-  and rereads its own exact-subject query on each signal. Only that base scope streams. A
-  transferred panel's destination takes the lease again, and closing a panel never evicts
-  the shared domain.
+- A visible panel watches its exact subject in `cluster-identities`. The backend
+  shares the selector with other queries and publishes only that subject's page
+  to this panel. The destination of a transfer takes the lease again. Closing
+  the panel releases its watch without evicting other readers.
 - The panel shows direct bindings and their grant scopes, in Local Partial mode when
   coverage is incomplete. An identity removed from all bindings stays open with an empty
   list. No YAML, mutations, group membership, or effective permissions.

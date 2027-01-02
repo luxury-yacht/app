@@ -3,9 +3,12 @@ package backend
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -13,6 +16,12 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/stretchr/testify/require"
+	authorizationv1 "k8s.io/api/authorization/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 // stubSnapshotService provides deterministic snapshot responses for aggregator tests.
@@ -34,17 +43,17 @@ func TestAggregateSnapshotServiceBuildRequiresClusterScope(t *testing.T) {
 		},
 	}
 
-	services := map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{
+	services := map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				return successSnapshot, nil
 			},
-		},
-		"cluster-b": stubSnapshotService{
+		}},
+		"cluster-b": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				return nil, errorstatus.NewPermissionDenied(domain, "")
 			},
-		},
+		}},
 	}
 	aggregate := &aggregateSnapshotService{
 		services: services,
@@ -61,13 +70,13 @@ func TestAggregateSnapshotServiceRoutesClusterIDContainingComma(t *testing.T) {
 	const clusterID = "prod,eu.yaml:ctx"
 	var builtScope string
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{
-			clusterID: stubSnapshotService{
+		services: map[string]*system.Subsystem{
+			clusterID: {SnapshotService: stubSnapshotService{
 				build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 					builtScope = scope
 					return &refresh.Snapshot{Domain: domain, Scope: scope}, nil
 				},
-			},
+			}},
 		},
 	}
 
@@ -85,18 +94,18 @@ func TestAggregateSnapshotServiceNamespaceSnapshotTriggersLifecycleCallback(t *t
 			WorkloadReadiness: snapshot.NamespaceWorkloadReady,
 		},
 	}
-	services := map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{
+	services := map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				return successSnapshot, nil
 			},
-		},
+		}},
 	}
 
 	var called []string
 	aggregate := &aggregateSnapshotService{
 		services: services,
-		onNamespaceSnapshot: func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+		onNamespaceSnapshot: func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 			called = append(called, clusterID)
 		},
 	}
@@ -125,18 +134,18 @@ func TestAggregateSnapshotServiceNamespaceSnapshotSkipsCallbackWhileWorkloadsPen
 			WorkloadReadiness: snapshot.NamespaceWorkloadPending,
 		},
 	}
-	services := map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{
+	services := map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				return notReady, nil
 			},
-		},
+		}},
 	}
 
 	var called []string
 	aggregate := &aggregateSnapshotService{
 		services: services,
-		onNamespaceSnapshot: func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+		onNamespaceSnapshot: func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 			called = append(called, clusterID)
 		},
 	}
@@ -156,12 +165,12 @@ func TestAggregateSnapshotServiceNamespaceSnapshotReportsDegradedReadiness(t *te
 	}
 	var got snapshot.NamespaceWorkloadReadiness
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{
-			"cluster-a": stubSnapshotService{build: func(context.Context, string, string) (*refresh.Snapshot, error) {
+		services: map[string]*system.Subsystem{
+			"cluster-a": {SnapshotService: stubSnapshotService{build: func(context.Context, string, string) (*refresh.Snapshot, error) {
 				return degraded, nil
-			}},
+			}}},
 		},
-		onNamespaceSnapshot: func(_ string, readiness snapshot.NamespaceWorkloadReadiness) {
+		onNamespaceSnapshot: func(_ string, _ *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) {
 			got = readiness
 		},
 	}
@@ -169,6 +178,81 @@ func TestAggregateSnapshotServiceNamespaceSnapshotReportsDegradedReadiness(t *te
 	_, err := aggregate.Build(context.Background(), "namespaces", "cluster-a|")
 	require.NoError(t, err)
 	require.Equal(t, snapshot.NamespaceWorkloadDegraded, got)
+}
+
+// An unanswered Namespace WATCH has no notifier to wake readiness. Once
+// the authorizer answers no, publishing the replacement must settle the
+// cluster even when no window has requested a namespaces snapshot.
+func TestUnansweredNamespaceWatchRecoversToRestrictedReady(t *testing.T) {
+	t.Run("watch denied", func(t *testing.T) {
+		testNamespaceWatchRecovery(t, nil)
+	})
+	t.Run("review rejected", func(t *testing.T) {
+		testNamespaceWatchRecovery(t, apierrors.NewForbidden(authorizationv1.Resource("selfsubjectaccessreviews"), "", nil))
+	})
+}
+
+func testNamespaceWatchRecovery(t *testing.T, reviewErr error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		const id = "restricted"
+		app := newRefreshCoordinatorTestFixture(t)
+		app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
+		aggregate := newAggregateSnapshotService(nil)
+		aggregate.onNamespaceSnapshot = app.ClusterRuntime.applyNamespaceReadiness
+		app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
+		kube := kubefake.NewClientset()
+		var answered atomic.Bool
+		kube.PrependReactor("create", "selfsubjectaccessreviews", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			review := action.(clienttesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+			a := review.Spec.ResourceAttributes
+			review.Status.Allowed = a.Resource == "namespaces" && a.Verb == "list"
+			if a.Resource == "namespaces" && a.Verb == "watch" {
+				if !answered.Load() {
+					review.Status.EvaluationError = "authorizer unavailable"
+				} else if reviewErr != nil {
+					return true, nil, reviewErr
+				}
+			}
+			return true, review, nil
+		})
+		publish := func() *system.Subsystem {
+			t.Helper()
+			s, err := system.NewSubsystemWithServices(t.Context(), system.Config{
+				KubernetesClient: kube, DynamicClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), ClusterID: id,
+				ObjectDetailsProvider: app.Resources.objectDetailProvider(), NodeMaintenanceStore: app.NodeMaintenanceStore,
+			})
+			require.NoError(t, err)
+			t.Cleanup(s.IngestManager.Stop)
+			t.Cleanup(s.ResourceStream.Stop)
+			// The initial namespace LIST can complete while WATCH is unknown.
+			s.IngestManager.StoreFor(snapshot.NamespaceGVR).MarkSynced()
+			app.Refresh.setRefreshSubsystem(id, s)
+			aggregate.Update(map[string]*system.Subsystem{id: s})
+			app.Refresh.startPublishedClusterReadiness(id)
+			synctest.Wait()
+			return s
+		}
+		initial := publish()
+		require.Equal(t, ClusterStateLoading, app.ClusterRuntime.clusterLifecycleState(id))
+		var rebuilds atomic.Int32
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		initial.StartRevalidation(ctx, func(context.Context) bool { rebuilds.Add(1); return true })
+		time.Sleep(config.ClusterLifecycleSlowLoadingThreshold)
+		synctest.Wait()
+		require.Zero(t, rebuilds.Load())
+		require.Equal(t, ClusterStateLoadingSlow, app.ClusterRuntime.clusterLifecycleState(id))
+		answered.Store(true)
+		time.Sleep(config.ClusterLifecycleSlowLoadingThreshold)
+		synctest.Wait()
+		require.EqualValues(t, 1, rebuilds.Load(), "a settled denial cannot wait for the next permissions cache window")
+		cancel()
+		publish()
+		require.Equal(t, ClusterStateReady, app.ClusterRuntime.clusterLifecycleState(id))
+		_, err := aggregate.Build(t.Context(), "namespaces", refresh.JoinClusterScope(id, ""))
+		require.True(t, errorstatus.IsPermissionDenied(err))
+	})
 }
 
 func TestNamespaceLifecycleStateForWorkloadReadiness(t *testing.T) {
@@ -194,18 +278,18 @@ func TestNamespacesReadinessSelfBuildRecoversDegradedCluster(t *testing.T) {
 	lifecycle := newClusterLifecycle(nil)
 	lifecycle.SetState("cluster-a", ClusterStateDegraded)
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{
-			"cluster-a": stubSnapshotService{build: func(context.Context, string, string) (*refresh.Snapshot, error) {
+		services: map[string]*system.Subsystem{
+			"cluster-a": {SnapshotService: stubSnapshotService{build: func(context.Context, string, string) (*refresh.Snapshot, error) {
 				return &refresh.Snapshot{
 					Domain: "namespaces",
 					Payload: snapshot.NamespaceSnapshot{
 						WorkloadReadiness: snapshot.NamespaceWorkloadReady,
 					},
 				}, nil
-			}},
+			}}},
 		},
 	}
-	aggregate.onNamespaceSnapshot = func(clusterID string, readiness snapshot.NamespaceWorkloadReadiness) {
+	aggregate.onNamespaceSnapshot = func(clusterID string, _ *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) {
 		current := lifecycle.GetState(clusterID)
 		next := namespaceLifecycleStateForWorkloadReadiness(current, readiness)
 		if next != current {
@@ -213,7 +297,7 @@ func TestNamespacesReadinessSelfBuildRecoversDegradedCluster(t *testing.T) {
 		}
 	}
 
-	runNamespacesReadinessSelfBuild(lifecycle, aggregate, "cluster-a")
+	runNamespacesReadinessSelfBuild(lifecycle.GetState("cluster-a"), aggregate.generation("cluster-a"))
 	require.Equal(t, ClusterStateReady, lifecycle.GetState("cluster-a"))
 }
 
@@ -222,18 +306,18 @@ func TestAggregateSnapshotServiceNonNamespaceDomainDoesNotTriggerCallback(t *tes
 		Domain:  "cluster-overview",
 		Payload: map[string]string{"test": "data"},
 	}
-	services := map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{
+	services := map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				return successSnapshot, nil
 			},
-		},
+		}},
 	}
 
 	callbackFired := false
 	aggregate := &aggregateSnapshotService{
 		services: services,
-		onNamespaceSnapshot: func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+		onNamespaceSnapshot: func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 			callbackFired = true
 		},
 	}
@@ -251,18 +335,18 @@ func TestAggregateSnapshotServiceNonNamespaceDomainDoesNotTriggerCallback(t *tes
 // wedges in "loading" forever: the Ready transition only ever fires from the
 // namespaces domain.
 func TestAggregateSnapshotServicePermissionDeniedNamespacesStillSignalsReadiness(t *testing.T) {
-	services := map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{
+	services := map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				return nil, errorstatus.NewPermissionDenied(domain, "core/namespaces")
 			},
-		},
+		}},
 	}
 
 	var called []string
 	aggregate := &aggregateSnapshotService{
 		services: services,
-		onNamespaceSnapshot: func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+		onNamespaceSnapshot: func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 			called = append(called, clusterID)
 		},
 	}
@@ -286,8 +370,8 @@ func TestNamespacesReadinessSelfBuildFlipsReady(t *testing.T) {
 	lifecycle.SetState("cluster-a", ClusterStateLoading)
 
 	builds := 0
-	services := map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{
+	services := map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				builds++
 				return &refresh.Snapshot{
@@ -298,28 +382,28 @@ func TestNamespacesReadinessSelfBuildFlipsReady(t *testing.T) {
 					},
 				}, nil
 			},
-		},
+		}},
 	}
 	aggregate := &aggregateSnapshotService{
 		services: services,
 	}
 	// The production wiring: a successful workload-ready namespaces build
 	// moves loading/loading_slow to ready.
-	aggregate.onNamespaceSnapshot = func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+	aggregate.onNamespaceSnapshot = func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 		state := lifecycle.GetState(clusterID)
 		if state == ClusterStateLoading || state == ClusterStateLoadingSlow {
 			lifecycle.SetState(clusterID, ClusterStateReady)
 		}
 	}
 
-	runNamespacesReadinessSelfBuild(lifecycle, aggregate, "cluster-a")
+	runNamespacesReadinessSelfBuild(lifecycle.GetState("cluster-a"), aggregate.generation("cluster-a"))
 
 	require.Equal(t, 1, builds, "the self-build must run the namespaces builder")
 	require.Equal(t, ClusterStateReady, lifecycle.GetState("cluster-a"))
 
 	// Once ready (or in any non-loading state), the self-build must be a
 	// no-op — no steady-state rebuild per doorbell.
-	runNamespacesReadinessSelfBuild(lifecycle, aggregate, "cluster-a")
+	runNamespacesReadinessSelfBuild(lifecycle.GetState("cluster-a"), aggregate.generation("cluster-a"))
 	require.Equal(t, 1, builds, "no self-build once the cluster is ready")
 }
 
@@ -336,8 +420,8 @@ func TestWireNamespacesReadinessObserverFlipsReadyForLateSubsystems(t *testing.T
 
 	builds := 0
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{
-			"cluster-b": stubSnapshotService{
+		services: map[string]*system.Subsystem{
+			"cluster-b": {SnapshotService: stubSnapshotService{
 				build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 					builds++
 					return &refresh.Snapshot{
@@ -348,14 +432,14 @@ func TestWireNamespacesReadinessObserverFlipsReadyForLateSubsystems(t *testing.T
 						},
 					}, nil
 				},
-			},
+			}},
 		},
 	}
 	runtimeManager := &ClusterRuntimeManager{clusterLifecycle: lifecycle}
 	refreshCoordinator := newRefreshCoordinatorTestFixture(t).Refresh
 	refreshCoordinator.clusterRuntime = runtimeManager
 	refreshCoordinator.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
-	aggregate.onNamespaceSnapshot = func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+	aggregate.onNamespaceSnapshot = func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 		state := lifecycle.GetState(clusterID)
 		if state == ClusterStateLoading || state == ClusterStateLoadingSlow {
 			lifecycle.SetState(clusterID, ClusterStateReady)
@@ -364,7 +448,9 @@ func TestWireNamespacesReadinessObserverFlipsReadyForLateSubsystems(t *testing.T
 
 	// A subsystem built after initial setup — exactly what the selector-open
 	// and auth-recovery paths produce.
-	subsystem := &system.Subsystem{NamespacesDoorbell: &system.NamespacesDoorbellObserver{}}
+	subsystem := aggregate.snapshotConfig()["cluster-b"]
+	subsystem.NamespacesDoorbell = &system.NamespacesDoorbellObserver{}
+	refreshCoordinator.setRefreshSubsystem("cluster-b", subsystem)
 	refreshCoordinator.wireNamespacesReadinessObserver("cluster-b", subsystem)
 
 	// The tracker settles and the notifier rings its final doorbell.
@@ -383,8 +469,8 @@ func TestPublishedNamespacesReadinessHealsDroppedSettleRing(t *testing.T) {
 	lifecycle.SetState("cluster-a", ClusterStateLoading)
 
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{
-			"cluster-a": stubSnapshotService{
+		services: map[string]*system.Subsystem{
+			"cluster-a": {SnapshotService: stubSnapshotService{
 				build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 					return &refresh.Snapshot{
 						Domain: "namespaces",
@@ -394,19 +480,20 @@ func TestPublishedNamespacesReadinessHealsDroppedSettleRing(t *testing.T) {
 						},
 					}, nil
 				},
-			},
+			}},
 		},
 	}
 	runtimeManager := &ClusterRuntimeManager{clusterLifecycle: lifecycle}
 	refreshCoordinator := newRefreshCoordinatorTestFixture(t).Refresh
 	refreshCoordinator.clusterRuntime = runtimeManager
 	refreshCoordinator.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
-	aggregate.onNamespaceSnapshot = func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+	aggregate.onNamespaceSnapshot = func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 		if lifecycle.GetState(clusterID) == ClusterStateLoading {
 			lifecycle.SetState(clusterID, ClusterStateReady)
 		}
 	}
 
+	refreshCoordinator.setRefreshSubsystem("cluster-a", aggregate.snapshotConfig()["cluster-a"])
 	refreshCoordinator.startPublishedClusterReadiness("cluster-a")
 
 	require.Eventually(t, func() bool {
@@ -453,18 +540,18 @@ func TestTransitionClusterToLoadingKeepsReadyClustersReady(t *testing.T) {
 // Transient (non-permission) failures are NOT settled: the callback must not
 // fire, so the cluster keeps waiting for a real namespaces build.
 func TestAggregateSnapshotServiceFailedBuildDoesNotTriggerCallback(t *testing.T) {
-	services := map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{
+	services := map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				return nil, fmt.Errorf("apiserver timeout")
 			},
-		},
+		}},
 	}
 
 	callbackFired := false
 	aggregate := &aggregateSnapshotService{
 		services: services,
-		onNamespaceSnapshot: func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+		onNamespaceSnapshot: func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 			callbackFired = true
 		},
 	}
@@ -487,14 +574,14 @@ func TestAggregateSnapshotServiceLifecycleTransitionsReadyAfterInPlaceRebuild(t 
 	}
 
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{
-			"cluster-a": stubSnapshotService{
+		services: map[string]*system.Subsystem{
+			"cluster-a": {SnapshotService: stubSnapshotService{
 				build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 					return successSnapshot, nil
 				},
-			},
+			}},
 		},
-		onNamespaceSnapshot: func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+		onNamespaceSnapshot: func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 			state := lifecycle.GetState(clusterID)
 			if state == ClusterStateLoading || state == ClusterStateLoadingSlow {
 				lifecycle.SetState(clusterID, ClusterStateReady)
@@ -547,14 +634,14 @@ func TestAggregateSnapshotServiceLifecycleIntegration(t *testing.T) {
 		},
 	}
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{
-			"cluster-a": stubSnapshotService{
+		services: map[string]*system.Subsystem{
+			"cluster-a": {SnapshotService: stubSnapshotService{
 				build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 					return successSnapshot, nil
 				},
-			},
+			}},
 		},
-		onNamespaceSnapshot: func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+		onNamespaceSnapshot: func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 			state := lifecycle.GetState(clusterID)
 			if state == ClusterStateLoading || state == ClusterStateLoadingSlow {
 				lifecycle.SetState(clusterID, ClusterStateReady)
@@ -587,14 +674,14 @@ func TestAggregateSnapshotServiceLifecycleNoTransitionIfAlreadyReady(t *testing.
 		},
 	}
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{
-			"cluster-a": stubSnapshotService{
+		services: map[string]*system.Subsystem{
+			"cluster-a": {SnapshotService: stubSnapshotService{
 				build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 					return successSnapshot, nil
 				},
-			},
+			}},
 		},
-		onNamespaceSnapshot: func(clusterID string, _ snapshot.NamespaceWorkloadReadiness) {
+		onNamespaceSnapshot: func(clusterID string, _ *system.Subsystem, _ snapshot.NamespaceWorkloadReadiness) {
 			state := lifecycle.GetState(clusterID)
 			if state == ClusterStateLoading || state == ClusterStateLoadingSlow {
 				lifecycle.SetState(clusterID, ClusterStateReady)
@@ -612,12 +699,12 @@ func TestAggregateSnapshotServiceLifecycleNoTransitionIfAlreadyReady(t *testing.
 }
 
 func TestAggregateSnapshotServiceBuildReturnsErrorWhenClusterFails(t *testing.T) {
-	services := map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{
+	services := map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				return nil, errorstatus.NewPermissionDenied(domain, "")
 			},
-		},
+		}},
 	}
 	aggregate := &aggregateSnapshotService{
 		services: services,
@@ -630,12 +717,12 @@ func TestAggregateSnapshotServiceBuildReturnsErrorWhenClusterFails(t *testing.T)
 }
 
 func TestAggregateSnapshotServiceBuildReturnsErrorWhenClusterUnavailable(t *testing.T) {
-	services := map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{
+	services := map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{
 			build: func(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 				return &refresh.Snapshot{Domain: domain, Scope: scope}, nil
 			},
-		},
+		}},
 	}
 	aggregate := &aggregateSnapshotService{
 		services: services,
@@ -651,7 +738,7 @@ func TestAggregateSnapshotServiceBuildReturnsErrorWhenClusterUnavailable(t *test
 // A request without a cluster is the caller's mistake, not a cluster that is
 // still starting.
 func TestAggregateSnapshotServiceRejectsScopeWithoutACluster(t *testing.T) {
-	aggregate := &aggregateSnapshotService{services: map[string]refresh.SnapshotBuilder{}}
+	aggregate := &aggregateSnapshotService{services: map[string]*system.Subsystem{}}
 	_, err := aggregate.Build(context.Background(), "pods", "namespace:default")
 	require.Equal(t, errorstatus.ReasonBadRequest, errorstatus.Classify(err).Reason)
 }
@@ -744,12 +831,12 @@ func TestReadStoppedByAClusterChangeIsAnsweredByItsCurrentService(t *testing.T) 
 func TestReadItsCallerCancelledIsNotRepeated(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	reads := 0
-	aggregate := &aggregateSnapshotService{services: map[string]refresh.SnapshotBuilder{
-		"cluster-a": stubSnapshotService{build: func(ctx context.Context, _, _ string) (*refresh.Snapshot, error) {
+	aggregate := &aggregateSnapshotService{services: map[string]*system.Subsystem{
+		"cluster-a": {SnapshotService: stubSnapshotService{build: func(ctx context.Context, _, _ string) (*refresh.Snapshot, error) {
 			reads++
 			cancel()
 			return nil, ctx.Err()
-		}},
+		}}},
 	}}
 
 	_, err := aggregate.Build(ctx, "object-details", "cluster-a|")

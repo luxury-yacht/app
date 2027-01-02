@@ -10,6 +10,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 )
 
 type typedTableResourceSource struct {
@@ -18,6 +19,7 @@ type typedTableResourceSource struct {
 	Resource   string
 	State      typedTableResourceState
 	QueryKinds []string
+	Impact     string
 }
 
 type typedTableResourceState uint8
@@ -25,6 +27,8 @@ type typedTableResourceState uint8
 const (
 	typedTableResourceAvailable typedTableResourceState = iota
 	typedTableResourceUnavailable
+	// An unanswered review preserves the kind filter, but never admits rows.
+	typedTableResourceUnconfirmed
 	typedTableResourceSyncing
 	typedTableResourceDegraded
 	// typedTableResourceNotServed is a kind discovery confirmed the cluster does
@@ -40,18 +44,19 @@ func typedTableSourceState(available bool) typedTableResourceState {
 }
 
 func (state typedTableResourceState) servesRows() bool {
-	return state != typedTableResourceUnavailable && state != typedTableResourceNotServed
+	return state != typedTableResourceUnavailable && state != typedTableResourceNotServed && state != typedTableResourceUnconfirmed
 }
 
 func withTypedTableResourceReadiness(ctx context.Context, domainName string, sources []typedTableResourceSource) []typedTableResourceSource {
+	grants, checked := domainpermissions.AllowedResourcesFromContext(ctx, domainName)
 	result := append([]typedTableResourceSource(nil), sources...)
 	for index := range result {
 		source := &result[index]
 		if source.State == typedTableResourceNotServed {
 			continue
 		}
-		if source.State == typedTableResourceUnavailable || !runtimeResourceAllowed(ctx, domainName, source.Group, source.Resource) {
-			source.State = typedTableResourceUnavailable
+		if source.State == typedTableResourceUnavailable || checked && !grants.Allows(source.Group, source.Resource) {
+			source.State = source.blockedState(grants)
 			continue
 		}
 		switch resourceReadinessFor(ctx, source.Group, source.Resource) {
@@ -66,6 +71,18 @@ func withTypedTableResourceReadiness(ctx context.Context, domainName string, sou
 		}
 	}
 	return result
+}
+
+func (source typedTableResourceSource) blockedState(grants domainpermissions.AllowedResources) typedTableResourceState {
+	if grants.UnconfirmedInNamespace(source.Group, source.Resource, "") {
+		return typedTableResourceUnconfirmed
+	}
+	for _, ns := range grants.ScopedNamespaces(source.Group, source.Resource) {
+		if grants.UnconfirmedInNamespace(source.Group, source.Resource, ns) {
+			return typedTableResourceUnconfirmed
+		}
+	}
+	return typedTableResourceUnavailable
 }
 
 // typedTableQueryResourceIssues reports the sources the current query needs
@@ -103,7 +120,7 @@ func (state typedTableResourceState) coverage() storeCoverage {
 	switch state {
 	case typedTableResourceUnavailable:
 		return storeCoverage{all: storeUnreadable}
-	case typedTableResourceSyncing, typedTableResourceDegraded:
+	case typedTableResourceSyncing, typedTableResourceDegraded, typedTableResourceUnconfirmed:
 		return storeCoverage{all: storePending}
 	default:
 		return storeCoverage{all: storeKnown}
@@ -114,15 +131,58 @@ func (state typedTableResourceState) coverage() storeCoverage {
 // serves rows while some namespaces can't be read, so its own state hides them.
 func typedTableSourceCoverage(ctx context.Context, domainName string, source typedTableResourceSource) storeCoverage {
 	readiness := namespaceReadinessFor(ctx, source.Group, source.Resource)
-	if !source.State.servesRows() || len(readiness) == 0 {
+	if !source.State.servesRows() && source.State != typedTableResourceUnconfirmed {
 		return source.State.coverage()
 	}
 	coverage := storeCoverage{byNamespace: make(map[string]storeState, len(readiness))}
 	for namespace, state := range readiness {
 		coverage.byNamespace[namespace] = storeStateOf(state)
 	}
+	// A cooled hub no longer reports partition readiness. Its retained
+	// table still has to report which namespaces this request cannot read.
+	if len(readiness) == 0 || source.State == typedTableResourceUnconfirmed {
+		grants, _ := domainpermissions.AllowedResourcesFromContext(ctx, domainName)
+		for _, namespace := range grants.ScopedNamespaces(source.Group, source.Resource) {
+			coverage.byNamespace[namespace] = source.State.coverage().all
+		}
+		if len(coverage.byNamespace) == 0 {
+			return source.State.coverage()
+		}
+	}
 	gvr := schema.GroupVersionResource{Group: source.Group, Resource: source.Resource}
 	return coverage.restrict(gvr, currentStoreAccess(ctx, domainName, nil))
+}
+
+type rowVisibility func(kind, namespace string) bool
+
+// A read can lose access to one namespace while the same kind remains
+// visible in another. Memoize each partition's decision for the table and
+// any values it contributes to a different kind's row.
+func tableVisibility(ctx context.Context, domainName string, sources []typedTableResourceSource) rowVisibility {
+	access := currentStoreAccess(ctx, domainName, nil)
+	perKind := make(map[string]func(string) bool, len(sources))
+	for _, source := range sources {
+		if !source.State.servesRows() {
+			continue
+		}
+		coverage := typedTableSourceCoverage(ctx, domainName, source)
+		gvr := schema.GroupVersionResource{Group: source.Group, Resource: source.Resource}
+		seen := make(map[string]bool)
+		perKind[source.Kind] = func(namespace string) bool {
+			if allowed, ok := seen[namespace]; ok {
+				return allowed
+			}
+			allowed := coverage.in(namespace) != storeUnreadable && access(gvr, namespace) == storeKnown
+			seen[namespace] = allowed
+			return allowed
+		}
+		// The maintained index stores its kind facet in lower case.
+		perKind[normalizeTypedTableKind(source.Kind)] = perKind[source.Kind]
+	}
+	return func(kind, namespace string) bool {
+		canRead := perKind[kind]
+		return canRead != nil && canRead(namespace)
+	}
 }
 
 // sourceGap is what a table lacks from one source it needs.
@@ -146,7 +206,7 @@ func nameNamespaces(names []string, _ int) string {
 }
 
 func sourceGapIssues(gaps []sourceGap, describe describeNamespaces) []ResourceQueryIssue {
-	wholeNamespaces := missWholeNamespaces(gaps)
+	wholeNamespaces := whollyMissingNamespaces(gaps)
 	var issues []ResourceQueryIssue
 	for _, gap := range gaps {
 		issues = append(issues, gap.issue(wholeNamespaces, describe)...)
@@ -154,25 +214,25 @@ func sourceGapIssues(gaps []sourceGap, describe describeNamespaces) []ResourceQu
 	return issues
 }
 
-// missWholeNamespaces reports whether every source is unreadable in the same
-// namespaces, so the table lists nothing from them. Otherwise the table has
-// some of each namespace, and only a kind can be called missing.
-func missWholeNamespaces(gaps []sourceGap) bool {
+// Only sources that supply rows determine whether entire namespaces are
+// missing. A join may have a separate gap in otherwise visible namespaces.
+func whollyMissingNamespaces(gaps []sourceGap) []string {
 	var missing []string
-	for index, gap := range gaps {
+	for _, gap := range gaps {
+		if !gap.source.listsItsKind() {
+			continue
+		}
 		names, every := gap.coverage.namespacesIn(storeUnreadable)
-		if index == 0 {
-			missing = names
+		if every || len(names) == 0 || (missing != nil && !slices.Equal(names, missing)) {
+			return nil
 		}
-		if every || len(names) == 0 || !slices.Equal(names, missing) || !gap.source.listsItsKind() {
-			return false
-		}
+		missing = names
 	}
-	return len(gaps) > 0
+	return missing
 }
 
 // issue is the source's one issue, or none when nothing is missing.
-func (g sourceGap) issue(wholeNamespaces bool, describe describeNamespaces) []ResourceQueryIssue {
+func (g sourceGap) issue(wholeNamespaces []string, describe describeNamespaces) []ResourceQueryIssue {
 	kinds, total := pluralKind(g.source.Kind), len(g.coverage.byNamespace)
 	denied, allDenied := g.coverage.namespacesIn(storeUnreadable)
 	pending, allPending := g.coverage.namespacesIn(storePending)
@@ -193,16 +253,22 @@ func (g sourceGap) issue(wholeNamespaces bool, describe describeNamespaces) []Re
 	if len(messages) == 0 {
 		return nil
 	}
+	if g.source.Impact != "" {
+		messages = append(messages, g.source.Impact)
+	}
 
 	summary := kinds + " still loading"
 	if allDenied || len(denied) > 0 {
 		summary = g.deniedSummary(kinds, wholeNamespaces, denied, total)
 	}
-	return []ResourceQueryIssue{{Kind: g.source.Kind, Summary: summary, Message: strings.Join(messages, " ")}}
+	return []ResourceQueryIssue{{
+		Kind: g.source.Kind, Summary: summary, Message: strings.Join(messages, " "),
+		pending: allPending || len(pending) > 0,
+	}}
 }
 
-func (g sourceGap) deniedSummary(kinds string, wholeNamespaces bool, denied []string, total int) string {
-	if wholeNamespaces {
+func (g sourceGap) deniedSummary(kinds string, wholeNamespaces, denied []string, total int) string {
+	if len(wholeNamespaces) > 0 && slices.Equal(wholeNamespaces, denied) {
 		return countNamespaces(denied, total) + " not shown"
 	}
 	summary := kinds + " not shown"
@@ -277,7 +343,7 @@ func capabilitiesWithAvailableKinds(capabilities ResourceQueryCapabilities, sour
 	}
 	unavailable := make(map[string]bool, len(sources))
 	for _, source := range sources {
-		if !source.State.servesRows() {
+		if source.State == typedTableResourceUnavailable || source.State == typedTableResourceNotServed {
 			unavailable[normalizeTypedTableKind(source.Kind)] = true
 		}
 	}

@@ -1,9 +1,42 @@
 package snapshot
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
+
+func TestPerBuildCacheKeepsPublishedPodFacetsExactWhenAnotherPageIsDegraded(t *testing.T) {
+	rows := makePodRows(3)
+	cache := &perBuildStoreCache[PodSummary]{}
+	adapter := podTableQueryAdapter()
+	serve := func(sort string, issues ...ResourceQueryIssue) ResourceQueryEnvelope {
+		query := typedTableQuery{Enabled: true, Request: ResourceQueryRequest{
+			ClusterID: "c", Table: podDomainName, SortField: sort, Limit: 1,
+		}}
+		config := newTypedSnapshotPageConfig(podQueryCapabilities(), 1, "pods", adapter.Kind, issues)
+		return resolveTypedSnapshotPageViaStore(podDomainName, rows, query, adapter, podQuerypageSchema(),
+			config, withPerBuildCache(cache, "v1")).Envelope
+	}
+
+	// One window can still be sending its page while another reads the same
+	// matched set in a different order, with its own completeness decision.
+	first := serve("name")
+	require.NotEmpty(t, first.FacetValues)
+	sent := make(chan error, 1)
+	go func() {
+		_, err := json.Marshal(first)
+		sent <- err
+	}()
+	second := serve("age")
+	partial := serve("status", ResourceQueryIssue{Kind: "Pod"})
+	require.NoError(t, <-sent)
+	require.False(t, partial.FacetValues[0].Exact)
+	require.True(t, first.FacetValues[0].Exact)
+	require.True(t, second.FacetValues[0].Exact)
+}
 
 func perBuildCacheItems(n int) []ConfigSummary {
 	items := make([]ConfigSummary, n)

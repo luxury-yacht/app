@@ -92,7 +92,7 @@ type objectMapBenchFixture struct {
 func newObjectMapBenchFixture(b testing.TB, pods int) *objectMapBenchFixture {
 	b.Helper()
 	fixture := &objectMapBenchFixture{
-		ingest:       &fakeObjectMapIngestSource{rows: map[schema.GroupVersionResource][]interface{}{}},
+		ingest:       &fakeObjectMapIngestSource{rows: map[schema.GroupVersionResource][]*objectmapnode.Node{}},
 		pods:         pods,
 		collectorFor: map[schema.GroupVersionResource]objectmapnode.Collector{},
 	}
@@ -109,7 +109,6 @@ func newObjectMapBenchFixture(b testing.TB, pods int) *objectMapBenchFixture {
 	fixture.catalogRows = len(fixture.summaries)
 	catalog := fixture.catalog
 	fixture.builder = &objectMapBuilder{
-		permissions:    allowAllPermissions{},
 		ingest:         fixture.ingest,
 		catalogService: func() *objectcatalog.Service { return catalog },
 	}
@@ -177,7 +176,7 @@ func (f *objectMapBenchFixture) add(b testing.TB, identity resourcekind.Identity
 		b.Fatalf("no object-map collector for %s", gvr)
 	}
 	project := objectmapnode.NewNodeProjector(collector.Status, collector.ActionFacts, objectMapEdgeBuilders[identity.Kind])
-	f.ingest.rows[gvr] = append(f.ingest.rows[gvr], project(objectMapBenchClusterID, obj))
+	f.ingest.rows[gvr] = append(f.ingest.rows[gvr], new(project(objectMapBenchClusterID, obj)))
 }
 
 func (f *objectMapBenchFixture) addCatalogRow(identity resourcekind.Identity, obj metav1.Object) {

@@ -12,6 +12,10 @@ and resizing are in [column sizing](gridtable-columns.md#column-sizing).
 - In the main content area, every GridTable region (filters, header, body, footer) takes
   the right-dock offset, so nothing stays under a right-docked panel.
 - **Focus and selection are separate.**
+  - Go to Table View highlights its target even if a click on a cell control
+    previously hid that highlight. The destination consumes the request
+    when it finds the row, including on an unchanged page. A later page turn
+    must not replay it.
   - `Enter` runs `onRowClick`.
   - `Space` only expands or collapses rows (`onRowExpandToggle`). In a table that cannot,
     the table claims it so the page does not scroll. A focused control keeps its own Space.
@@ -20,7 +24,8 @@ and resizing are in [column sizing](gridtable-columns.md#column-sizing).
   - **A pointer click on a row never opens an object.** Only a link in the row, its menu's
     Open, or `Enter` does. A mocked table that calls `onRowClick` on any click cannot show the difference.
   - A right-click that opens a menu marks its row as a click does. One that opens no menu
-    changes nothing.
+    changes nothing. The menu closes when its row loses focus or leaves
+    the page, including when another window activates a different cluster.
   - A view with selection supplies `isRowSelected` and `onRowSelectionClear`. The shared
     renderer owns the class and `aria-selected`. Clicking empty space, moving by keyboard,
     and entering a nested table clear the highlight.

@@ -21,8 +21,11 @@ interface ScaleModalProps {
   kind: string;
   name?: string;
   namespace?: string;
+  clusterName?: string;
   value: number;
   loading?: boolean;
+  /** A reopened draft remains editable while another scale request is running. */
+  pending?: boolean;
   error?: string | null;
   onCancel: () => void;
   onApply: () => void;
@@ -147,13 +150,23 @@ const ReplicaField = ({
   </div>
 );
 
+const ScaleTargetField = ({ label, value }: Readonly<{ label: string; value?: string }>) =>
+  value ? (
+    <>
+      <span className="scale-modal-label">{label}:</span>
+      <span className="scale-modal-value">{value}</span>
+    </>
+  ) : null;
+
 const ScaleModal = ({
   isOpen,
   kind,
   name,
   namespace,
+  clusterName,
   value,
   loading = false,
+  pending = false,
   error,
   onCancel,
   onApply,
@@ -164,7 +177,11 @@ const ScaleModal = ({
   const elementIdPrefix = useId();
   const replicaText = useReplicaText(value, onValueChange);
   const unchanged = useValueUnchangedSinceOpen(isOpen, value) && !allowUnchanged;
-  const cannotApply = unchanged || replicaText.isEmpty;
+  // A typed zero and the shortcut both need the same confirmation.
+  const confirmZero = value === 0 ? onScaleToZero : undefined;
+  const apply = confirmZero ?? onApply;
+  const busy = loading || (pending && !confirmZero);
+  const cannotApply = busy || unchanged || replicaText.isEmpty;
 
   const modalRef = useRef<HTMLDivElement>(null);
 
@@ -198,18 +215,9 @@ const ScaleModal = ({
       />
       <div className="scale-modal-body">
         <div className="scale-modal-fields">
-          {!!namespace && (
-            <>
-              <span className="scale-modal-label">Namespace:</span>
-              <span className="scale-modal-value">{namespace}</span>
-            </>
-          )}
-          {!!name && (
-            <>
-              <span className="scale-modal-label">{kind || 'Workload'}:</span>
-              <span className="scale-modal-value">{name}</span>
-            </>
-          )}
+          <ScaleTargetField label="Cluster" value={clusterName} />
+          <ScaleTargetField label="Namespace" value={namespace} />
+          <ScaleTargetField label={kind || 'Workload'} value={name} />
           <label className="scale-modal-label" htmlFor={`${elementIdPrefix}-scale-replicas`}>
             Replicas:
           </label>
@@ -219,7 +227,7 @@ const ScaleModal = ({
             replicaText={replicaText}
             loading={loading}
             cannotApply={cannotApply}
-            onApply={onApply}
+            onApply={apply}
             onValueChange={onValueChange}
           />
         </div>
@@ -243,13 +251,8 @@ const ScaleModal = ({
             Scale to 0
           </button>
         )}
-        <button
-          type="button"
-          className="button warning"
-          onClick={onApply}
-          disabled={loading || cannotApply}
-        >
-          {loading ? 'Scaling…' : 'Scale'}
+        <button type="button" className="button warning" onClick={apply} disabled={cannotApply}>
+          {busy ? 'Scaling…' : 'Scale'}
         </button>
       </div>
     </ModalSurface>

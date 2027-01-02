@@ -402,10 +402,9 @@ func parityNamespaceNetworkObjectsCase(meta ClusterMeta) parityCase {
 				gateway:       testsupport.NewNamespacedIndexer(t, gateway),
 			})
 			builder := &NamespaceNetworkBuilder{
-				networkIngest:          newFakeNetworkIngestSource(meta, ingress, policy),
-				includeIngresses:       true,
-				includeNetworkPolicies: true,
-				available:              availableFromIndexers(indexers),
+				networkIngest: newFakeNetworkIngestSource(meta, ingress, policy),
+
+				available: availableFromIndexers(indexers),
 			}
 			seedNetworkMaintained(builder, meta, indexers)
 			snap, err := builder.Build(WithClusterMeta(context.Background(), meta), "namespace:default")

@@ -198,9 +198,6 @@ const GlobalViewNamespaces: React.FC = () => {
   );
   const navigateAttention = useCallback(
     (row: NamespaceTableRow, signal: keyof typeof attentionKindsBySignal) => {
-      if (row.scopeStatus) {
-        return;
-      }
       const target = targetByClusterId.get(row.ref.clusterId);
       if (!target) {
         return;

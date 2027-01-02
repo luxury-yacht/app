@@ -3,6 +3,7 @@ package apiextensions
 import (
 	"slices"
 
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -10,8 +11,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+var DefinitionObservation = observation.Declare[Definition]()
+
 // Definition is the part of a CustomResourceDefinition that API discovery and
-// the dynamic custom-resource sources read. It is the Aggregate half of the
+// the dynamic custom-resource sources read. It is the retained fact of the
 // CRD's ingest bundle; schemas and other spec detail are dropped at intake.
 type Definition struct {
 	Name          string

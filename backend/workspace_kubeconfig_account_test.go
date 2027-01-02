@@ -223,7 +223,7 @@ func TestActionsWaitOnceARebuildCannotReadTheKubeconfig(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(f.path("edited"), append([]byte("{"), content...), 0o600))
 
-	_ = f.Workspace.rebuildClusterTransport(clusterIDOf(f.tab("edited")), "test", nil)
+	_ = f.Workspace.rebuildClusterTransport(f.ClusterRuntime.seedTransportIntent(clusterIDOf(f.tab("edited"))))
 
 	f.requireActionsWait("edited")
 	require.Eventually(t, func() bool { return f.recheck("edited") != nil }, 5*time.Second, time.Millisecond, "the workspace is not told")
@@ -358,7 +358,7 @@ func TestClientsUseTheKubeconfigTheyAreKnownToUse(t *testing.T) {
 			if rebuilds {
 				original := f.Refresh.clusterRuntime
 				f.Refresh.clusterRuntime = &rewrittenDuringRebuild{refreshClusterRuntime: original, rewrite: write(passing.URL), revert: write(named.URL)}
-				require.NoError(t, f.Workspace.rebuildClusterTransport(clusterIDOf(f.tab("edited")), "timeout", nil))
+				require.NoError(t, f.Workspace.rebuildClusterTransport(f.ClusterRuntime.seedTransportIntent(clusterIDOf(f.tab("edited")))))
 			}
 			f.Workspace.handleKubeconfigChange([]string{f.path("edited")})
 			f.settle()

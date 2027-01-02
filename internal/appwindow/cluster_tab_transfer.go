@@ -11,6 +11,7 @@ import (
 type clusterViewTransfer struct {
 	event         panelwindow.ClusterTabTransferEvent
 	createdTarget bool
+	revoked       bool
 	// release cancels the directory move begun at acceptance. Every cluster
 	// transfer ends in removeClusterTransferLocked, so its panels cannot be pinned.
 	release func()
@@ -72,7 +73,7 @@ func (r *Registry) validateClusterTabRequest(caller string, request panelwindow.
 	} else if !r.lifecycle.Contains(request.TargetWindowName) || (caller != request.TargetWindowName && caller != request.SourceWindowName) {
 		return fmt.Errorf("cluster transfer target or caller is not live")
 	}
-	return nil
+	return r.validateClusterWindowOpen(request.ClusterID)
 }
 
 func (r *Registry) AcceptClusterTabTransfer(source, id string, snapshot panelwindow.ClusterViewSnapshot) error {
@@ -81,7 +82,7 @@ func (r *Registry) AcceptClusterTabTransfer(source, id string, snapshot panelwin
 	r.workspaceMu.Lock()
 	defer r.finishClusterTransferMutation(&closeWindows, "")
 	transfer := r.clusterTransfers.get(id)
-	if transfer == nil || !r.clusterTransfers.awaiting(id, transferAwaitingSource) || transfer.event.Request.SourceWindowName != source {
+	if transfer == nil || transfer.revoked || !r.clusterTransfers.awaiting(id, transferAwaitingSource) || transfer.event.Request.SourceWindowName != source {
 		return fmt.Errorf("cluster transfer source or state is stale")
 	}
 	if err := panelwindow.ValidateClusterViewSnapshot(snapshot); err != nil {
@@ -94,6 +95,9 @@ func (r *Registry) AcceptClusterTabTransfer(source, id string, snapshot panelwin
 	request := transfer.event.Request
 	transfer.event = panelwindow.ClusterTabTransferEvent{Request: request, Snapshot: snapshot, TargetAlreadyOpen: alreadyOpen}
 	r.clusterTransfers.accept(id)
+	if transfer.revoked {
+		return errors.Join(panelwindow.ErrStaleWorkspaceEdit, r.cancelClusterTransferLocked(id, &closeWindows))
+	}
 	if err := r.beginClusterViewPlacementLocked(transfer); err != nil {
 		return errors.Join(err, r.cancelClusterTransferLocked(id, &closeWindows))
 	}
@@ -108,7 +112,7 @@ func (r *Registry) AcceptClusterTabTransfer(source, id string, snapshot panelwin
 // with the view; the insert event names them for the target's acknowledgement.
 func (r *Registry) beginClusterViewPlacementLocked(transfer *clusterViewTransfer) error {
 	request := transfer.event.Request
-	groups, err := r.workspace.BeginViewTransfer(request.TransferID, request.SourceWindowName, request.TargetWindowName, request.ClusterID)
+	groups, err := r.workspace.BeginViewTransfer(request.TransferID, request.SourceWindowName, request.TargetWindowName, request.ClusterID, transfer.event.TargetAlreadyOpen)
 	if err != nil {
 		return err
 	}
@@ -124,7 +128,7 @@ func (r *Registry) AcknowledgeClusterTabTransfer(target, id string) error {
 	r.workspaceMu.Lock()
 	defer r.finishClusterTransferMutation(&closeWindows, "")
 	transfer := r.clusterTransfers.get(id)
-	if transfer == nil || !r.clusterTransfers.awaiting(id, transferAwaitingTarget) || transfer.event.Request.TargetWindowName != target {
+	if transfer == nil || transfer.revoked || !r.clusterTransfers.awaiting(id, transferAwaitingTarget) || transfer.event.Request.TargetWindowName != target {
 		return fmt.Errorf("cluster transfer acknowledgement is stale")
 	}
 	event := transfer.event
@@ -204,7 +208,8 @@ func (r *Registry) stageClusterTransferTargetUnlocked(transfer *clusterViewTrans
 	r.workspaceMu.Unlock()
 	alreadyOpen, err := r.stageClusterTransferTarget(&staged)
 	r.workspaceMu.Lock()
-	*transfer = staged
+	// A renderer can withdraw while the backend stages the destination.
+	transfer.event, transfer.createdTarget = staged.event, staged.createdTarget
 	return alreadyOpen, err
 }
 
@@ -220,14 +225,15 @@ func (r *Registry) stageClusterTransferTarget(transfer *clusterViewTransfer) (bo
 		geometrySource = r.lifecycle.MostRecent()
 	}
 	var target string
-	if !r.admitWindow(true, func() { target = r.lifecycle.Add() }) {
-		return false, panelwindow.ErrWorkspaceSwitching
+	if err := r.admitWindow(request.ClusterID, func() { target = r.lifecycle.Add() }); err != nil {
+		return false, err
 	}
 	alreadyOpen, err := r.backend.StageClusterViewTransfer(request.SourceWindowName, target, request.ClusterID)
 	if err != nil {
 		r.lifecycle.BeginClose(target)
 		return false, err
 	}
+	r.workspace.MarkClusterWindowOpen(target, request.ClusterID)
 	window := r.newWindow(r.clusterTransferWindowOptions(target, geometrySource, *request))
 	if window == nil {
 		cleanup := r.backend.CancelClusterViewTransfer(target, request.ClusterID)
@@ -259,6 +265,10 @@ func (r *Registry) clusterTransferWindowOptions(windowName, geometrySource strin
 func (r *Registry) discardQueuedClusterInsert(windowName, id string) {
 	r.closeMu.Lock()
 	defer r.closeMu.Unlock()
+	r.discardQueuedClusterInsertLocked(windowName, id)
+}
+
+func (r *Registry) discardQueuedClusterInsertLocked(windowName, id string) {
 	if r.queuedWorkspaceEvents == nil {
 		return
 	}
@@ -276,11 +286,43 @@ func (r *Registry) closeEmptyClusterTransferWindow(windowName string) {
 }
 
 func (r *Registry) failClusterTransfersForWindow(windowName string) error {
+	return r.cancelWindowClusterTransfers(windowName, true)
+}
+
+// A transfer is guarded by the renderers that started it. Revoke its
+// directory move before admitting another page, even if an acknowledgement
+// is already waiting in the selection queue. Hold workspaceMu and closeMu.
+func (r *Registry) revokeClusterTransfersLocked(windowName string) bool {
+	revoked := false
+	for id, transfer := range r.clusterTransfers.all() {
+		request := transfer.event.Request
+		if request.SourceWindowName != windowName && request.TargetWindowName != windowName {
+			continue
+		}
+		transfer.revoked = true
+		if transfer.release != nil {
+			transfer.release()
+			transfer.release = nil
+		}
+		r.discardQueuedClusterInsertLocked(request.TargetWindowName, id)
+		revoked = true
+	}
+	return revoked
+}
+
+func (r *Registry) cancelWindowClusterTransfers(windowName string, closing bool) error {
 	var closeWindows []string
+	var closingWindow string
+	if closing {
+		closingWindow = windowName
+	}
 	r.clusterTransferMu.Lock()
 	r.workspaceMu.Lock()
-	defer r.finishClusterTransferMutation(&closeWindows, windowName)
+	defer r.finishClusterTransferMutation(&closeWindows, closingWindow)
 	for id, transfer := range r.clusterTransfers.all() {
+		if !closing && !transfer.revoked {
+			continue
+		}
 		request := transfer.event.Request
 		if request.SourceWindowName != windowName && request.TargetWindowName != windowName {
 			continue

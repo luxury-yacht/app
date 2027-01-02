@@ -458,6 +458,9 @@ func defaultKubeconfigSearchPaths() []string {
 
 // getSettingsFilePath returns the path to the new settings.json location.
 func (p *PreferencesService) getSettingsFilePath() (string, error) {
+	if p.profile != nil {
+		return p.profile.SettingsPath(), nil
+	}
 	manifest, err := appstate.Resolve("luxury-yacht")
 	if err != nil {
 		return "", fmt.Errorf("could not find config directory: %w", err)
@@ -471,6 +474,9 @@ func (p *PreferencesService) getSettingsFilePath() (string, error) {
 // the one place that defines the cache base, so Factory Reset can clear the
 // whole subtree in one call.
 func (p *PreferencesService) cacheDirPath() (string, error) {
+	if p.profile != nil {
+		return p.profile.CacheRoot, nil
+	}
 	manifest, err := appstate.Resolve("luxury-yacht")
 	if err != nil {
 		return "", fmt.Errorf("could not find cache directory: %w", err)
@@ -576,14 +582,17 @@ func writeFileAtomicWithReplace(
 }
 
 func (p *PreferencesService) SaveWindowSettings() error {
-	if p != nil && p.shell != nil && p.shell.hasWindowGeometry() {
+	if p == nil || p.shell == nil {
+		return fmt.Errorf("window settings require a desktop host")
+	}
+	if p.shell.hasWindowGeometry() {
 		return p.SaveWindowSettingsForWindow("")
 	}
-	window, err := p.shell.currentWindowWhenReady()
+	window, err := p.shell.currentWindowName()
 	if err != nil {
 		return err
 	}
-	return p.SaveWindowSettingsForWindow(window.Name())
+	return p.SaveWindowSettingsForWindow(window)
 }
 
 // SaveWindowSettingsForWindow persists the geometry of a named peer as the

@@ -40,6 +40,9 @@ operations, permissions, and object actions for one cluster never affect another
 - A selection's text is `path:context`, made the same way by
   `kubeconfigSelection.String` and `kubeconfigSelectionText`. Never trim, split,
   or display it.
+- Desktop and headless `ApplyClusterWorkspace` commands require an explicit
+  context for every tab. Restore accepts an older path-only entry only when
+  the file contains exactly one context and it has a name.
 - Refresh scopes start with one `clusterId|` and are built and decoded only by
   the scope codec ([refresh-system.md](refresh-system.md#scope-and-identity)).
 
@@ -49,9 +52,34 @@ Owners and which may call which: [backend-services](backend-services.md#owner-ma
 Beyond it:
 
 - Watcher, auth, and transport producers publish `ClusterRuntimeIntent` values
-  without blocking. Workspace drops those of a stale generation.
-- `ClusterWorkspaceProjection` holds only replayable health and revisions, never
-  clients, selections, or refresh.
+  without blocking. The queue retains the newest generation per cluster
+  and kind even if publications arrive out of order. Workspace drops stale
+  work. Transport outcomes name the issuing Kubernetes client. A transport
+  rebuild starts its cooldown on admission. Replacing the client resets
+  failure history and keeps the cooldown until it expires or the tab closes.
+- One `clusterSessions` directory per engine indexes the current session by
+  opaque cluster ID. The session holds clients, config and action barriers,
+  transport health, lifecycle timer, work slot, API metrics, permission rules,
+  replayable workspace values, refresh generation and catalog. A disconnected
+  tab can have a session before client construction succeeds.
+- The session owns one Kubernetes rate limiter from discovery onward.
+  Preference changes reach connecting clients, installed clients and diagnostics
+  through the same limiter. Published REST configs retain their initial values.
+- Only `clusterSessions` mutates directory entries. Its transitions check the
+  expected client, work slot, lifecycle entry or refresh generation and commit
+  visible changes with their workspace revision. Auth recovery can reuse a
+  manager across client generations. A stale rebuild, heartbeat, metrics
+  discovery or slow timer must never update its replacement. Preflight and
+  heartbeat report credential failures through the issuing transport and skip
+  errors it already reported, even if recovery has since completed.
+- Session transitions release the lock before waiting, doing I/O, delivering
+  events or stopping services. `ClusterWorkspaceProjection` exposes replayable
+  health, pause and revision values. The refresh topology lock still orders
+  aggregate route changes.
+- Retirement clears connection state even when client construction failed.
+  A cancelled slot or a routed generation can drain after retirement. A
+  replacement catalog can only be removed by its own generation. Empty sessions
+  leave the directory. Shutdown seals it against late producers.
 
 ## Cluster Workspace State Plane
 
@@ -81,6 +109,22 @@ Beyond it:
   selection queue.
 - A tab is acknowledged once its membership is committed, before it connects.
 - Discovery and delayed snapshots never overwrite a newer selection or event.
+- Settings displays the discovery snapshot shared by the window. Each folder
+  edit applies to the latest saved paths, even if another window edited them
+  while the folder picker was open. Before saving an edit or import, every
+  view of each cluster outside the new search roots must approve closing.
+  A failed read of a file still inside a root does not remove its tab.
+- A successful edit refreshes discovery and prunes the affected tabs before
+  notifying every window. Each window rereads its own membership. Only startup
+  can reuse the original workspace hydration. Initial admission requires
+  discovery. Later, a successful membership read remains authoritative
+  even when discovery fails. A rejected selection command can also report
+  an empty window.
+- A window may report foreground and comparison demand for its own tabs
+  as soon as membership commits, even while the clients are connecting.
+  Removing a tab clears that window's demand. The renderer supersedes
+  queued reports even when the window becomes empty, and the backend
+  checks membership again when recording a report already in flight.
 
 ### Close
 

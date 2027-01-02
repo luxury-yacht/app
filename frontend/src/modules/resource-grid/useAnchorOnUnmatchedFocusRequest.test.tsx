@@ -79,7 +79,7 @@ const startCluster = (
     podsPage('shop', ['web-5'], {
       anchor: { found: true, rank: 55 },
       pageStartRank: 50,
-      self: 'web-5-page',
+      self: 'page-2',
     })
 ) => {
   dev = app.cluster({ name: 'dev', context: 'alpha' });
@@ -100,7 +100,7 @@ const startCluster = (
     if (params.has('anchor.name')) {
       return anchored();
     }
-    if (params.get('continue') === 'web-5-page') {
+    if (params.get('continue') === 'page-2') {
       return podsPage('shop', ['web-5']);
     }
     if (selector.kind === 'namespace' && selector.namespace === 'shop') {
@@ -123,8 +123,8 @@ const activate = async (run: () => void) => {
   await app.settle();
 };
 
-/** Alt+click navigation to web-5, as an object panel link does it. */
-const navigateToWeb5 = () =>
+/** Alt+click navigation to a Pod, as an object panel link does it. */
+const navigateToPod = (name: string) =>
   activate(() =>
     requireValue(
       navigateToView,
@@ -136,7 +136,7 @@ const navigateToWeb5 = () =>
       version: 'v1',
       kind: 'Pod',
       namespace: 'shop',
-      name: 'web-5',
+      name,
     })
   );
 
@@ -162,12 +162,38 @@ const selectPanelTab = async (label: string) => {
 };
 
 describe('useAnchorOnUnmatchedFocusRequest — destination scoping', () => {
+  it.each(['shop', 'default'])(
+    'lets Next move away from a Pod after navigating from %s',
+    async (namespace) => {
+      startCluster(() =>
+        podsPage('shop', ['web-0'], {
+          anchor: { found: true, rank: 0 },
+          pageStartRank: 0,
+          continue: 'page-2',
+        })
+      );
+      await mount();
+      await view.goTo({ namespace, view: 'pods' });
+      await navigateToPod('web-0');
+      expect(view.container.querySelector('[data-row-focused="true"]')?.textContent).toContain(
+        'web-0'
+      );
+      const next = requireValue(
+        view.container.querySelector<HTMLElement>('[aria-label="Next page"]'),
+        'expected next page control'
+      );
+      await activate(() => next.click());
+      expect(renderedRows()).toEqual([expect.stringContaining('web-5')]);
+      expect(anchoredReads()).toEqual([]);
+    }
+  );
+
   it('anchors the destination table on an object its first page does not show', async () => {
     startCluster();
     await mount();
     await view.goTo({ namespace: 'default', view: 'pods' });
 
-    await navigateToWeb5();
+    await navigateToPod('web-5');
 
     expect(view.owners().viewState?.activeNamespaceTab).toBe('pods');
     expect(view.owners().namespace.selectedNamespace).toBe('shop');
@@ -192,17 +218,20 @@ describe('useAnchorOnUnmatchedFocusRequest — destination scoping', () => {
 
   it('leaves an open object panel’s Pods list alone while the destination anchors', async () => {
     startCluster();
-    const panel = app.servePanel(
-      dev,
-      deployment,
-      objectDetailOf('deployment', { name: deployment.name, namespace: deployment.namespace })
-    );
+    const panel = app.servePanel(dev, deployment, {
+      ...objectDetailOf('deployment', { name: deployment.name, namespace: deployment.namespace }),
+      uid: 'shop-deployment',
+    });
     await mount();
     await activate(() => view.owners().objectPanel.openWithObject(panel.ref));
     await selectPanelTab('pods');
-    expect(podReads().some((read) => read.selector.kind === 'workload')).toBe(true);
+    expect(
+      podReads()
+        .find((read) => read.selector.kind === 'workload')
+        ?.params.get('predicate.parentUid')
+    ).toBe('shop-deployment');
 
-    await navigateToWeb5();
+    await navigateToPod('web-5');
 
     // The panel still lists its workload's pods beside the destination's landing.
     expect(renderedRows()).toEqual(
@@ -229,7 +258,7 @@ describe('useAnchorOnUnmatchedFocusRequest — a target with no row', () => {
     );
     await mount();
 
-    await navigateToWeb5();
+    await navigateToPod('web-5');
 
     expect(view.owners().viewState?.activeNamespaceTab).toBe('pods');
     const reports = anchorReports();
@@ -244,7 +273,7 @@ describe('useAnchorOnUnmatchedFocusRequest — a target with no row', () => {
     );
     await mount();
 
-    await navigateToWeb5();
+    await navigateToPod('web-5');
 
     const reports = anchorReports();
     expect(reports).toHaveLength(1);

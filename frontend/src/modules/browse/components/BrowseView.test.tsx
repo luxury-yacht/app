@@ -18,9 +18,9 @@ import { OBJECT_ACTION_IDS, objectActionLabel } from '@shared/actions/objectActi
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestContextRefresh } from '@/core/data-access';
+import { CATALOG_WARMUP_RETRY_MS } from '@/core/refresh/orchestrator';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import type { CatalogItem, CatalogSnapshotPayload } from '@/core/refresh/types';
-import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/useLiveQueryRead';
 import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@/shared/components/tables/gridTableFilterState';
 import { requestGridTableFilters } from '@/shared/components/tables/hooks/gridTableFilterRequest';
 import { buildGridTableFocusRequest } from '@/shared/components/tables/hooks/gridTableFocusRequest';
@@ -34,9 +34,11 @@ import { useNavigateToView } from '@/shared/hooks/useNavigateToView';
 import {
   installAppStateHarness,
   type MountedApp,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
-import { snapshotResponse } from '@/test-utils/appState/transport';
+import { snapshotResponse, statusResponse } from '@/test-utils/appState/transport';
+import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
@@ -151,7 +153,7 @@ const catalogPage = (
               ? { found: true, rank }
               : { found: false, rank, reason: anchor ? 'filtered' : 'not-found' },
           pageStartRank: start,
-          self: String(start),
+          self: start > 0 ? String(start) : '',
         }
       : {}),
     continue: start + limit < matching.length ? String(start + limit) : '',
@@ -190,11 +192,17 @@ const lastPageQuery = () =>
   requireValue(pageQueries().slice(-1)[0], 'expected a Browse catalog query');
 
 /** Seeds the table state the app hydrates from GetGridTablePersistence. */
-const persistTables = async (entries: Record<string, Omit<GridTablePersistedState, 'version'>>) => {
+const persistTables = async (
+  entries: Record<string, Omit<GridTablePersistedState, 'version'>>,
+  namespace?: string
+) => {
   const clusterHash = await computeClusterHash(dev.clusterId);
   const persisted = Object.fromEntries(
     Object.entries(entries).map(([viewId, state]) => [
-      requireValue(buildGridTableStorageKey({ clusterHash, viewId }), 'expected a storage key'),
+      requireValue(
+        buildGridTableStorageKey({ clusterHash, viewId, namespace }),
+        'expected a storage key'
+      ),
       { version: 3, ...state },
     ])
   );
@@ -216,6 +224,21 @@ const columnKeys = () =>
 
 const click = async (element: HTMLElement) => {
   await act(async () => element.click());
+  await app.settle();
+};
+const altClickName = async (name: string) => {
+  const link = requireValue(
+    rowOf(name).querySelector('[data-column="name"] button'),
+    'expected name link'
+  );
+  // Pointer-down lets the row's name control take focus before navigation.
+  const options = { bubbles: true, cancelable: true, altKey: true, detail: 1 };
+  await act(async () => {
+    link.dispatchEvent(new PointerEvent('pointerdown', options));
+    for (const type of ['mousedown', 'mouseup', 'click']) {
+      link.dispatchEvent(new MouseEvent(type, options));
+    }
+  });
   await app.settle();
 };
 const clickLabelled = (label: string) =>
@@ -267,6 +290,40 @@ afterEach(() => {
 });
 
 describe('BrowseView', () => {
+  it.each([
+    { clusterView: 'browse', viewId: 'browse' },
+    { clusterView: 'custom', viewId: 'cluster-custom' },
+  ])(
+    'keeps a denied $clusterView page distinct from a saved filter with no matches',
+    async ({ clusterView, viewId }) => {
+      app.preferences({ sidebarClusterExtensionsExpanded: true });
+      await persistTables({
+        [viewId]: { filters: { ...DEFAULT_GRID_TABLE_FILTER_STATE, search: 'payments' } },
+      });
+      serveCatalog([]);
+      app.snapshots.respond(({ domain, scope }) =>
+        domain === 'catalog' && scope.includes('limit=50')
+          ? statusResponse(makeErrorStatus('Forbidden', 'catalog list forbidden'))
+          : undefined
+      );
+      view = await app.mountApp();
+      await view.goTo({ clusterView });
+
+      expect(lastPageQuery().get('search')).toBe('payments');
+      expect(rowNames()).toEqual([]);
+      expect(view.container.textContent).toContain('Insufficient permissions');
+      expect(view.container.querySelector('.gridtable-empty button')).toBeNull();
+
+      app.snapshots.respond(null);
+      await act(async () => {
+        await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+      });
+      await app.settle();
+      expect(lastPageQuery().get('search')).toBe('payments');
+      expect(view.container.querySelector('.gridtable-empty button')).not.toBeNull();
+    }
+  );
+
   it('lists the cluster’s cluster-scoped objects from the catalog query, without a Namespace column', async () => {
     serveCatalog([node(), pod('api', 'team-a')]);
     view = await app.mountApp();
@@ -288,6 +345,141 @@ describe('BrowseView', () => {
     expect(rowNames()).toEqual(['api']);
     expect(lastPageQuery().getAll('scopeNamespace')).toEqual(['team-a']);
     expect(columnKeys()).not.toContain('namespace');
+  });
+
+  it.each([
+    {
+      family: 'argocd',
+      kind: 'Application',
+      group: 'argoproj.io',
+      namespace: 'team-a',
+      paused: true,
+    },
+    {
+      family: 'karpenter',
+      kind: 'NodePool',
+      group: 'karpenter.sh',
+      namespace: undefined,
+      paused: false,
+    },
+  ])(
+    'highlights an off-page object then its sibling in $family on Alt+click with auto-refresh paused=$paused',
+    async ({ family, kind, group, namespace, paused }) => {
+      const item = (name: string) => catalogItem({ kind, group, namespace, name });
+      const target = item('target');
+      const sibling = item('sibling');
+      const items = [
+        ...Array.from({ length: 50 }, (_, index) => item(`before-${index}`)),
+        sibling,
+        target,
+      ];
+      // Only the source table is filtered. The destination needs the exact
+      // object anchor to reach the target on its second page.
+      await persistTables(
+        {
+          [namespace ? 'namespace-browse' : 'browse']: {
+            filters: { ...DEFAULT_GRID_TABLE_FILTER_STATE, search: target.ref.name },
+          },
+        },
+        namespace
+      );
+      serveCatalog(items);
+      app.snapshots.serve(
+        'catalog',
+        `${dev.clusterId}|limit=1`,
+        makeCatalogSnapshotPayload({
+          clusterId: dev.clusterId,
+          resourceFamilies: { namespaced: ['argocd'], cluster: ['karpenter'] },
+        })
+      );
+      app.backend.answer('HydrateCatalogCustomRows', () => []);
+      app.preferences({
+        gridTablePersistenceMode: 'namespaced',
+        sidebarNamespaceExtensionsExpanded: true,
+        sidebarClusterExtensionsExpanded: true,
+      });
+      view = await app.mountApp();
+      await view.goTo(namespace ? { namespace, view: 'browse' } : { clusterView: 'browse' });
+      expect(rowNames()).toEqual([target.ref.name]);
+      if (paused) {
+        await act(async () => setAutoRefresh(false));
+      }
+      await altClickName('target');
+      expect(lastPageQuery().get('resourceFamily')).toBe(family);
+      expect(rowOf('target').getAttribute('data-row-focused')).toBe('true');
+      expect(lastPageQuery().has('continue')).toBe(true);
+      expect(app.backend.calls('HydrateCatalogCustomRows')).toContainEqual([
+        dev.clusterId,
+        [expect.objectContaining(sibling.ref), expect.objectContaining(target.ref)],
+      ]);
+      await altClickName('sibling');
+      expect(pageQueries().some((query) => query.get('anchor.name') === 'sibling')).toBe(true);
+      expect(rowOf('sibling').getAttribute('data-row-focused')).toBe('true');
+      expect(rowOf('target').getAttribute('data-row-focused')).not.toBe('true');
+    }
+  );
+
+  it('lets only the destination namespace claim a jump from All Namespaces in the same family', async () => {
+    const target = catalogItem({
+      kind: 'Application',
+      name: 'target',
+      group: 'argoproj.io',
+      namespace: 'team-a',
+    });
+    serveCatalog([target]);
+    app.snapshots.serve(
+      'catalog',
+      `${dev.clusterId}|limit=1`,
+      makeCatalogSnapshotPayload({
+        clusterId: dev.clusterId,
+        resourceFamilies: { namespaced: ['argocd'] },
+      })
+    );
+    app.backend.answer('HydrateCatalogCustomRows', () => []);
+    app.preferences({ sidebarNamespaceExtensionsExpanded: true });
+    view = await app.mountApp();
+    await view.goTo({ namespace: 'namespace:all', view: 'argocd' });
+    await altClickName('target');
+    expect(view.owners().namespace.selectedNamespace).toBe('team-a');
+    expect(rowOf('target').getAttribute('data-row-focused')).toBe('true');
+    expect(
+      pageQueries()
+        .filter((query) => query.has('anchor.name'))
+        .map((query) => query.get('scopeNamespace'))
+    ).toEqual(['team-a']);
+  });
+
+  it('highlights a second target on the same page after the catalog confirms its identity', async () => {
+    const widget = (name: string) => catalogItem({ kind: 'Widget', name, group: 'example.com' });
+    const items = [widget('first'), widget('second')];
+    serveCatalog(items);
+    const navigateToView = await mountWithNavigation();
+    for (const item of items) {
+      await act(async () => navigateToView({ ...item.ref }));
+      await app.settle();
+      expect(rowOf(item.ref.name).getAttribute('data-row-focused')).toBe('true');
+    }
+  });
+
+  it('stays on page one after a focused Browse object moves to a later page', async () => {
+    await persistTables({ browse: { sort: { key: 'name', direction: 'asc' }, pageSize: 25 } });
+    const widget = (name: string) => catalogItem({ kind: 'Widget', name, group: 'example.com' });
+    const target = widget('widget-target');
+    const items = [target];
+    serveCatalog(items);
+    const navigateToView = await mountWithNavigation();
+    await act(async () => navigateToView({ ...target.ref }));
+    await app.settle();
+    expect(rowOf(target.ref.name).getAttribute('data-row-focused')).toBe('true');
+
+    items.push(...Array.from({ length: 25 }, (_, index) => widget(`widget-${index}`)));
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(rowNames()[0]).toBe('widget-0');
+    expect(rowNames()).not.toContain(target.ref.name);
+    expect(lastPageQuery().has('anchor.name')).toBe(false);
   });
 
   it.each([
@@ -316,7 +508,11 @@ describe('BrowseView', () => {
       await act(async () => navigateToView({ ...target.ref }));
       await app.settle();
 
-      const query = lastPageQuery();
+      const query = requireValue(
+        pageQueries().find((q) => q.get('anchor.name') === target.ref.name),
+        'expected anchor navigation'
+      );
+      expect(lastPageQuery().has('continue')).toBe(true);
       expect(Object.fromEntries(query.entries())).toMatchObject({
         'anchor.name': target.ref.name,
         'anchor.group': target.ref.group,
@@ -561,7 +757,7 @@ describe('BrowseView', () => {
     finishLoading();
     serveCatalog([inApps('StatefulSet', 'db'), inApps('Deployment', 'web')]);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+      await vi.advanceTimersByTimeAsync(CATALOG_WARMUP_RETRY_MS);
     });
     await app.settle();
 
@@ -708,7 +904,9 @@ describe('BrowseView', () => {
       expect(lastPageQuery().get('search')).toBe('widgets.example.com');
       expect(lastPageQuery().get('sortDirection')).toBe('desc');
       expect(lastPageQuery().get('limit')).toBe('25');
-      expect(lastPageQuery().get('anchor.uid')).toBe('cluster-widgets.example.com');
+      expect(pageQueries().map((q) => q.get('anchor.uid'))).toContain(
+        'cluster-widgets.example.com'
+      );
 
       await act(async () => {
         await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
@@ -719,7 +917,8 @@ describe('BrowseView', () => {
       expect(rowNames()).toContain('widgets.example.com');
 
       await clickLabelled('Previous page');
-      expect(lastPageQuery().get('continue')).toBe('0');
+      expect(lastPageQuery().has('continue')).toBe(false);
+      expect(rowNames()[0]).toBe('widgets.example.com.au25');
       expect(rowNames()).not.toContain('widgets.example.com');
     });
 
@@ -731,7 +930,7 @@ describe('BrowseView', () => {
       finishLoading();
       serveCatalog([node(), definition('widgets.example.com')]);
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, QUERY_WARMUP_RETRY_MS));
+        await new Promise((resolve) => setTimeout(resolve, CATALOG_WARMUP_RETRY_MS));
       });
       await app.settle();
 

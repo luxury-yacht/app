@@ -1,9 +1,37 @@
 # Navigation Workspace Contract
 
-The app shell has one independent Global workspace and one retained workspace per open
-cluster. Owners: routes in `frontend/src/core/navigation/viewRegistry.ts`, state in
-`ViewStateContext`, favorites in `favoriteRoute.ts` and `FavoritesContext`, tabs and
-sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/global`.
+Each app window has one Global workspace and one retained route per open cluster.
+`frontend/src/core/navigation/viewRegistry.ts` defines the routes.
+`workspaceViews.ts` in the same directory projects the current window’s routes
+independently of React. `ViewStateContext`, `SidebarStateContext` and `NamespaceContext` subscribe
+to it. Tabs and the sidebar live in `frontend/src/ui/layout` and Global views live
+in `frontend/src/modules/global`.
+
+## Window navigation
+
+- Cluster routes own their error boundaries, including those inside lazy
+  views. Returning home after a crash resets only the affected cluster.
+  Global stays mounted when the selected cluster behind it changes.
+- `core/panel-windows/workspaceCheckpoint.ts` installs one writer per native
+  page before React mounts. It restores the [native revision](../architecture/application-lifecycle.md#windows),
+  then serializes route, tab order, table layout and docked arrangement changes.
+  A retired writer cannot publish over a replacement.
+- The kubeconfig owner confirms membership and active selection. A tab may be
+  visible while it opens. The writer waits for the selection queue to settle
+  before checkpointing routes, order and table layouts. Translate saved
+  tab order by cluster ID once those members are known. Match the active
+  ID even when Global hides that cluster. Pending close or failed discovery
+  must leave the route intact. Only confirmed removal retires it.
+- Table layout changes use the existing persistence codec and hashed cluster
+  keys. A restored window can keep its own overrides while another window
+  changes the shared defaults. Global tables have their own owner identities.
+  Reset All Views clears shared defaults and all open windows' overrides in
+  the backend. Subscribe before restoring layouts. Apply each reset revision
+  once, even if its event and command reply arrive in reverse order. Drop
+  layouts from older page and transfer snapshots while keeping their routes.
+- Flush before handing off a tab or capturing a named workspace. Capture
+  every tab from one route revision. Keep hover, drag previews, keyboard
+  focus and other gestures local to the renderer.
 
 ## Workspaces
 
@@ -37,6 +65,9 @@ sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/globa
 - Opening one waits for the cluster, and for namespaces on namespace routes, then
   navigates, and only then exposes `favoriteToRestore`. The table waits for its route
   and its own saved state before restoring.
+- A generic favorite follows the cluster selected when invoked. Changing
+  clusters cancels a pending navigation or filter restore. Once namespaces
+  load, a missing target leaves the current route intact.
 - Reordering ignores repeated and unknown IDs and appends omitted favorites. Backend and
   frontend cache follow the same rule.
 - Favorite clusters are kubeconfig selections in `favorites.json`, so export, import,
@@ -51,7 +82,7 @@ sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/globa
   full `label` keeps names unique.
 - Filter resource families by discovery before grouping. Map shows only for individual
   namespaces.
-- Workloads stays the default namespace view. That lives in `ViewStateContext`, not in
+- `workspaceViews.ts` defines Workloads as the default namespace view regardless of
   descriptor order.
 - Identities is an observed-subject view, so it sits in Insights. Best Practices has no
   badge: its findings last until the spec changes, so a count would never clear.

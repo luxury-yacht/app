@@ -1,33 +1,11 @@
-/*
- * backend/refresh/snapshot/node_ingest_projector.go
- *
- * The node kind's owned-reflector ingest projector. Nodes has NO streamspec.Descriptor (its
- * table is the bespoke NodeSummary, whose row joins per-node pod aggregates + metrics, not the
- * generic StreamRow dispatch), so the IngestManager's StreamDescriptors loop never builds it.
- * NewNodeIngestProjector is the bespoke ProjectFunc the system wires onto the manager via
- * RegisterReflector: it projects each reflector-decoded Node into a four-half ingest.Bundle so
- * one intake feeds every node consumer, and the typed Node — including its large
- * .status.images list, which no consumer reads — is then dropped:
- *
- *   - Table     = the OWN-fields NodeSummary (buildNodeOwnSummary; the per-node pod-aggregate
- *                 join + metrics overlay happen at serve in reaggregateNodeSummary, exactly as
- *                 the pre-cut single-pass loop did);
- *   - Aggregate = the nodeOverviewFact the cluster-overview domain sums (projectNodeOverviewFact);
- *   - Catalog   = the object-catalog Summary (objectcatalog.SummaryProjector);
- *   - ObjectMap = the object-map graph node (objectmapnode.NewNodeProjector from the node
- *                 collector status + action facts; nodes has no relationship edges).
- *
- * The Table half is built by the SAME buildNodeOwnSummary the serve path calls, so the
- * own-fields the reflector projects and the own-fields the serve path computes come from one
- * function, guaranteeing byte-equivalence (proven in node_ingest_projector_test.go). The
- * pod-aggregate join + metrics are NOT projected; they are re-joined at serve from the
- * already-cut pod store + LatestPodUsage/LatestNodeUsage, exactly as today.
- */
-
+// Each Node contributes a table row, overview facts, a catalog summary
+// and relationships. Drop status.images with the decoded object. Pod
+// aggregates and metrics are joined at serve time.
 package snapshot
 
 import (
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	nodepkg "github.com/luxury-yacht/app/backend/resources/nodes"
@@ -44,8 +22,10 @@ var (
 	NodeGVK = schema.GroupVersionKind{Group: nodepkg.Identity.Group, Version: nodepkg.Identity.Version, Kind: nodepkg.Identity.Kind}
 )
 
+var nodeObservation = observation.Declare[nodeOverviewFact]()
+
 // nodeOverviewFact is the small reduced row the cluster-overview domain reads (the Bundle
-// Aggregate half) instead of the typed *corev1.Node. It carries exactly the fields the
+// retained fact) instead of the typed *corev1.Node. It carries exactly the fields the
 // overview's per-node loop sums/counts — allocatable CPU/memory, the NodeReady health bit,
 // the cordoned bit, the Fargate/virtual-kubelet compute-type bits, and the version watermark
 // contribution — so the overview never touches the dropped typed node.
@@ -96,7 +76,7 @@ func projectNodeOverviewFact(node *corev1.Node) nodeOverviewFact {
 }
 
 // NewNodeIngestProjector returns the ingest.ProjectFunc that projects a reflector-decoded
-// Node into the four-half Bundle every node consumer reads. meta stamps the NodeSummary's
+// Node into the projected Bundle every node consumer reads. meta stamps the NodeSummary's
 // cluster identity and the catalog Summary / object-map node cluster id. The Table half
 // carries the node's OWN fields only (no pods, no metrics) — the serve-time re-join is
 // unchanged — exactly as the maintained-store handler projected before the cutover.
@@ -117,10 +97,10 @@ func NewNodeIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 		}
 		var metaObj metav1.Object = node
 		return ingest.Bundle{
-			Table:     buildNodeOwnSummary(meta, node),
-			Aggregate: projectNodeOverviewFact(node),
-			Catalog:   catalogProject(metaObj),
-			ObjectMap: nodeProject(meta.ClusterID, metaObj),
+			Table:         buildNodeOwnSummary(meta, node),
+			Facts:         nodeObservation.Store(projectNodeOverviewFact(node)),
+			Catalog:       catalogProject(metaObj),
+			Relationships: new(nodeProject(meta.ClusterID, metaObj)),
 		}, nil
 	}
 }

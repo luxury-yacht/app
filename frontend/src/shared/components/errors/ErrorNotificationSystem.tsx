@@ -8,9 +8,11 @@
 import { type ErrorNotification, useErrorContext } from '@contexts/ErrorContext';
 import { nameClustersInText } from '@core/cluster-workspace/clusterDisplayName';
 import { writeClipboardText } from '@core/desktop-runtime';
+import { parseClusterScope } from '@core/refresh/clusterScope';
 import { CopyIcon } from '@shared/components/icons/LogIcons';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
 import { type ErrorSeverity, errorHandler } from '@utils/errorHandler';
+import { errorStatusOf } from '@utils/errorStatus';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatErrorForClipboard } from './formatErrorForClipboard';
@@ -22,7 +24,7 @@ const COPY_FEEDBACK_RESET_MS = 1200;
 interface ErrorNotificationItemProps {
   error: ErrorNotification;
   onDismiss: (id: string) => void;
-  onRetry?: (id: string, retryFn: () => Promise<void>) => void;
+  onRetry: (id: string, retryFn: () => Promise<void>) => void;
   stackPosition: number;
   stackSize: number;
 }
@@ -34,6 +36,18 @@ const getAutoDismissClass = (error: ErrorNotification) => {
   return error.autoDismissTimeout && error.autoDismissTimeout >= 10000
     ? 'error-notification--auto-dismiss-long'
     : 'error-notification--auto-dismiss-short';
+};
+
+// Notifications outlive the selected tab. Reads carry their origin in
+// the refresh scope, and writes carry the target of the action.
+const notificationMessage = (error: ErrorNotification) => {
+  const status = errorStatusOf(error.originalError);
+  const { scope, domain, clusterId: target } = error.context ?? {};
+  const origin = domain && typeof scope === 'string' ? parseClusterScope(scope).clusterId : '';
+  const clusterId = status?.userAction ? (target ?? status.ref?.clusterId) : origin;
+  return typeof clusterId === 'string' && clusterId
+    ? `Cluster ${nameClustersInText(clusterId)} · ${error.userMessage}`
+    : error.userMessage;
 };
 
 const ErrorNotificationItem: React.FC<ErrorNotificationItemProps> = ({
@@ -76,6 +90,7 @@ const ErrorNotificationItem: React.FC<ErrorNotificationItemProps> = ({
 
   const isTop = stackPosition === 0;
   const autoDismissClass = getAutoDismissClass(error);
+  const retry = error.retryable ? error.context?.retryFn : undefined;
 
   const stackStyle = {
     '--notification-stack-index': `${stackPosition}`,
@@ -124,7 +139,7 @@ const ErrorNotificationItem: React.FC<ErrorNotificationItemProps> = ({
       </div>
 
       <div className="error-notification-body">
-        <p className="error-notification-message">{error.userMessage}</p>
+        <p className="error-notification-message">{notificationMessage(error)}</p>
 
         {error.suggestions && error.suggestions.length > 0 && (
           <div className="error-notification-suggestions">
@@ -154,16 +169,12 @@ const ErrorNotificationItem: React.FC<ErrorNotificationItemProps> = ({
         )}
       </div>
 
-      {!!error.retryable && (
+      {typeof retry === 'function' && (
         <div className="error-notification-actions">
           <button
             type="button"
             className="error-notification-retry"
-            onClick={() => {
-              if (onRetry && error.context?.retryFn) {
-                onRetry(error.id, error.context.retryFn as () => Promise<void>);
-              }
-            }}
+            onClick={() => onRetry(error.id, retry as () => Promise<void>)}
           >
             Retry
           </button>

@@ -1,11 +1,10 @@
+//go:build !headless
+
 package backend
 
 import (
 	"context"
 
-	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
-	"github.com/luxury-yacht/app/backend/nodemaintenance"
-	"github.com/luxury-yacht/app/backend/resources/common"
 	"github.com/luxury-yacht/app/internal/panelwindow"
 	"github.com/luxury-yacht/app/internal/sentry"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -19,27 +18,16 @@ const (
 // ApplicationRuntime is the reference-only composition result. Behavior and
 // mutable domain state belong to the referenced owners.
 type ApplicationRuntime struct {
-	Lifecycle             *ApplicationLifecycle
-	ClusterRuntime        *ClusterRuntimeManager
-	ClusterWorkspace      *ClusterWorkspaceProjection
-	Refresh               *RefreshCoordinator
-	Workspace             *WorkspaceCoordinator
-	DesktopShell          *DesktopShell
-	AppLogs               *AppLogService
-	Favorites             *FavoritesService
-	UIState               *UIStateStore
-	Preferences           *PreferencesService
-	ErrorReporting        *ErrorReportingService
-	ContainerLogsPolicy   *ContainerLogsSelectionPolicy
-	PermissionFetchPolicy *PermissionFetchPolicy
-	NodeMaintenance       *nodemaintenance.Store
-	PanelMetrics          *PanelMetricsService
-	DataManagement        *DataManagementCoordinator
-	Attention             *ClusterAttentionService
-	Resources             *ResourceGateway
-	NodeCosts             *NodeCostService
-	Operations            *OperationsCoordinator
-	Updates               *UpdateCoordinator
+	*engineComponents
+	Lifecycle      *ApplicationLifecycle
+	DesktopShell   *DesktopShell
+	AppLogs        *AppLogService
+	Favorites      *FavoritesService
+	UIState        *UIStateStore
+	ErrorReporting *ErrorReportingService
+	PanelMetrics   *PanelMetricsService
+	DataManagement *DataManagementCoordinator
+	Updates        *UpdateCoordinator
 }
 
 // ApplicationRuntimeOptions contains composition-time dependencies that are
@@ -94,9 +82,6 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 			}
 		},
 	)
-	clusterWorkspace := newClusterWorkspaceProjection()
-	containerLogsPolicy := NewContainerLogsSelectionPolicy(preferenceschema.DefaultObjPanelLogsTargetPerScopeLimit)
-	permissionFetchPolicy := NewPermissionFetchPolicy(preferenceschema.DefaultPermissionSSRRFetchConcurrency)
 	updateCheck := &updateCheckPort{}
 	kubeconfigSearchPaths := &kubeconfigSearchPathPort{}
 	desktopShell := NewDesktopShell(
@@ -130,116 +115,59 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 	errorReporting := NewErrorReportingService(
 		options.Reporter, signals.CtxOrBackground, appLogs.Logger(), Version, installationTelemetry,
 	)
-	refreshSettings := newRefreshSettingBridge(
-		preferenceschema.DefaultObjPanelLogsTargetGlobalLimit,
-		preferenceschema.DefaultMetricsRefreshIntervalMs,
-		preferenceschema.DefaultLiveClusterLimit,
-		preferenceschema.DefaultBackgroundClusterMemoryPercent,
-	)
-	clusterRateLimits := newClusterRateLimitBridge(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
+	policies := newEnginePolicies()
 	preferences := NewPreferencesService(
 		desktopShell,
-		NewSettingsEffectDispatcher(errorReporting, clusterRateLimits, permissionFetchPolicy, containerLogsPolicy, refreshSettings, appLogs.Logger()),
+		policies.effects(errorReporting, appLogs.Logger()),
 		appLogs.Logger(),
 		kubeconfigSearchPaths,
 		installationTelemetry,
 	)
-	clusterRuntime := newClusterRuntimeManager(ClusterRuntimeManagerDependencies{
-		DiscoveryRepository: preferences, Logger: appLogs.Logger(), ContainerLogsPolicy: containerLogsPolicy,
-		Projection: clusterWorkspace, EmitEvent: signals.emitEvent, Context: signals.CtxOrBackground,
-		RateLimitsBridge: clusterRateLimits,
-	})
-	attention := NewClusterAttentionService(preferences, appLogs.Logger(), clusterRuntime.clusterNameForID)
-	resourceProjection := newRefreshResourceProjection()
-	nodeMaintenanceStore := nodemaintenance.NewStore(5)
-	operations := newApplicationOperationsCoordinator(
-		clusterRuntime, resourceProjection, nodeMaintenanceStore,
-		signals.CtxOrBackground, signals.emitEvent, appLogs.Logger(),
-	)
-	resources := newResourceGateway(resourceGatewayDependencies{
-		resolveClusterDependencies:       clusterRuntime.resolveClusterDependencies,
-		resourceDependenciesForClusterID: clusterRuntime.resourceDependenciesForClusterID,
-		context:                          signals.CtxOrBackground,
-		logger:                           appLogs.Logger(),
-		clusterName:                      clusterRuntime.clusterNameForID,
-		resourceResolverForCluster: func(clusterID string) common.ResourceResolver {
-			return clusterRuntimeResourceResolver{
-				runtime: clusterRuntime, clusterID: clusterID,
-				catalogService: resourceProjection.objectCatalogServiceForCluster,
-			}
-		},
-		refreshProjection:            resourceProjection,
-		permissionFetchPolicy:        permissionFetchPolicy,
-		containerLogsSelectionPolicy: containerLogsPolicy,
-		nodeMaintenanceStore:         nodeMaintenanceStore,
-		operations:                   operations,
-	})
-	nodeCosts := newNodeCostService(nodeCostSources{
-		resolveProvider: preferences.resolveCostProvider, readNode: resources.nodeForPricing,
-		readCostScope: preferences.clusterAllowedNamespaces,
-		readCostNodes: resources.readClusterCostNodes, readCostPods: resources.readClusterCostPods,
-	}, appLogs.Logger())
-	refresh := newRefreshCoordinator(RefreshCoordinatorDependencies{
-		ClusterRuntime: clusterRuntime, ClusterWorkspace: clusterWorkspace,
-		Attention: attention, Logger: appLogs.Logger(),
-		AllowedNamespaces: preferences.clusterAllowedNamespaces, Preferences: preferences,
-		ContainerLogsPolicy:   containerLogsPolicy,
-		PermissionFetchPolicy: permissionFetchPolicy, Resources: resources,
-		Context:          signals.CtxOrBackground,
-		RuntimeAvailable: signals.runtimeAvailable, EmitEvent: signals.emitEvent,
-		ResourceProjection:   resourceProjection,
-		NodeMaintenanceStore: nodeMaintenanceStore,
-		SettingsBridge:       refreshSettings,
-	})
 	favorites := NewFavoritesService()
-	uiState := NewUIStateStore()
 	// MIGRATION: delete savedData, MigrateFoundClusters, MigrateFavorites and
 	// MigrateSavedData here.
-	savedData := &savedDataMigration{
-		logger: appLogs.Logger(), clusterRuntime: clusterRuntime,
+	var savedData *savedDataMigration
+	engine := newEngine(engineHost{
+		signals: signals, logger: appLogs.Logger(), isWorkspace: isWorkspaceWindow,
+		execDiagnostics:      &execDiagnosticStore{},
+		migrateFoundClusters: func() { savedData.convertFoundClusters() },
+	}, preferences, policies)
+	uiState := NewUIStateStore(engine.Workspace.PanelWorkspaceDirectory(), func(revision uint64) {
+		signals.emitEvent(viewsResetEventName, revision)
+	})
+	savedData = &savedDataMigration{
+		logger: appLogs.Logger(), clusterRuntime: engine.ClusterRuntime,
 		preferences: preferences, favorites: favorites, uiState: uiState,
 	}
-	workspace := newWorkspaceCoordinator(WorkspaceCoordinatorDependencies{
-		ClusterRuntime: clusterRuntime, ClusterWorkspace: clusterWorkspace, Refresh: refresh,
-		Preferences: preferences, Operations: operations, Logger: appLogs.Logger(),
-		Context: signals.CtxOrBackground, RuntimeAvailable: signals.runtimeAvailable, EmitEvent: signals.emitEvent,
-		IsWorkspaceWindow: isWorkspaceWindow, MigrateFoundClusters: savedData.convertFoundClusters,
-	})
+	workspace := engine.Workspace
 	staticState := newStaticAppStateCleaner("luxury-yacht")
 	dataManagement := NewDataManagementCoordinator(DataManagementDependencies{
 		Preferences: preferences, Favorites: favorites, UIState: uiState,
 		Updates: updates, StaticState: staticState,
-		Attention: attention, ErrorReporting: errorReporting,
+		Attention: engine.Attention, ErrorReporting: errorReporting,
 		AppLogs: appLogs, DesktopShell: desktopShell,
 		RuntimeAvailable: signals.runtimeAvailable, Context: signals.CtxOrBackground,
+		FinishReset: workspace.finishFactoryReset,
 		WorkspaceMutation: func(name string, action func() error) error {
 			return workspace.runPreemptingSelectionMutation(name, func(_ *selectionMutation) error { return action() })
 		},
-		ResetRuntime: func() error {
-			if err := workspace.clearKubeconfigSelection(true); err != nil {
-				return err
-			}
-			return refresh.ResetRuntimeState()
-		},
-		SearchPathsChanged: workspace.refreshKubeconfigDiscoveryAfterSearchPathChange,
-		MigrateFavorites:   savedData.convertImportedFavorites,
+		ClearSelection:    workspace.clearKubeconfigSelection,
+		ResetRuntime:      engine.Refresh.ResetRuntimeState,
+		ChangeSearchPaths: workspace.changeKubeconfigSearchPaths,
+		MigrateFavorites:  savedData.convertImportedFavorites,
 	})
 	lifecycle := newApplicationLifecycle(signals, ApplicationLifecycleDependencies{
 		DesktopShell: desktopShell, Logger: appLogs.Logger(), StartupState: staticState, Preferences: preferences,
-		ErrorReporting: errorReporting, ClusterRuntime: clusterRuntime, Refresh: refresh,
-		Workspace: workspace, Operations: operations, Updates: updates,
+		ErrorReporting: errorReporting, ClusterRuntime: engine.ClusterRuntime, Refresh: engine.Refresh,
+		Workspace: workspace, Operations: engine.Operations, Updates: updates,
 		MigrateSavedData: savedData.run,
 	})
-	refresh.initGovernor()
 
 	return &ApplicationRuntime{
-		Lifecycle: lifecycle, ClusterRuntime: clusterRuntime, ClusterWorkspace: clusterWorkspace,
-		Refresh: refresh, Workspace: workspace, DesktopShell: desktopShell, AppLogs: appLogs,
-		Favorites: favorites, UIState: uiState, Preferences: preferences,
-		ErrorReporting: errorReporting, ContainerLogsPolicy: containerLogsPolicy,
-		PermissionFetchPolicy: permissionFetchPolicy, NodeMaintenance: nodeMaintenanceStore,
+		engineComponents: engine,
+		Lifecycle:        lifecycle, DesktopShell: desktopShell, AppLogs: appLogs,
+		Favorites: favorites, UIState: uiState, ErrorReporting: errorReporting,
 		PanelMetrics:   NewPanelMetricsService(workspace.PanelWorkspaceDirectory()),
-		DataManagement: dataManagement,
-		Attention:      attention, Resources: resources, NodeCosts: nodeCosts, Operations: operations, Updates: updates,
+		DataManagement: dataManagement, Updates: updates,
 	}
 }

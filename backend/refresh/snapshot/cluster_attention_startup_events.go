@@ -54,14 +54,15 @@ func startupFailureSignal(fact *EventFact) (attentionSignal, string) {
 	return "", ""
 }
 
-func podIPAllocationFailureMessage(row PodSummary, aggregate any) string {
-	pod, ok := aggregate.(streamrows.PodAggregate)
-	if !ok || !pod.AwaitingIPAllocation {
+func podIPAllocationFailureMessage(row PodSummary, pod streamrows.PodAggregate) string {
+	if !pod.AwaitingIPAllocation {
 		return ""
 	}
 	message := "CNI failed to assign an IP address on " + row.Node
-	if row.OwnerName != "" && row.OwnerName != "None" {
-		message += fmt.Sprintf(" (%s %s)", row.OwnerKind, row.OwnerName)
+	// The finding outlives the grant that resolved a ReplicaSet or Job.
+	// Only the direct controller is part of the Pod itself.
+	if row.DirectOwnerName != "" {
+		message += fmt.Sprintf(" (%s %s)", row.DirectOwnerKind, row.DirectOwnerName)
 	}
 	return message
 }
@@ -76,11 +77,6 @@ func podAwaitingVolumeSetup(pod *corev1.Pod) bool {
 		}
 	}
 	return true
-}
-
-func podVolumeSetupPending(aggregate any) bool {
-	pod, ok := aggregate.(streamrows.PodAggregate)
-	return ok && pod.AwaitingVolumeSetup
 }
 
 func startupFailureTargetKey(failure *attentionStartupFailure) string {

@@ -367,11 +367,12 @@ describe('PortForwardModal', () => {
     expect(mockOnClose).toHaveBeenCalled();
   });
 
-  it('shows error message when port forward fails', async () => {
+  it('releases its panel guard and shows the error when port forwarding fails', async () => {
     const error = new Error('Port already in use');
     runObjectActionMock.mockRejectedValue(error);
 
-    await renderModal();
+    const release = vi.fn();
+    await renderModal({ beginMutation: () => release });
 
     const startButton = document.querySelector('.button.save') as HTMLButtonElement;
 
@@ -380,6 +381,7 @@ describe('PortForwardModal', () => {
       await Promise.resolve();
     });
 
+    expect(release).toHaveBeenCalledOnce();
     const errorMessage = document.querySelector('.port-forward-error');
     expect(errorMessage).toBeTruthy();
     expect(errorMessage?.textContent).toBe('Port already in use');

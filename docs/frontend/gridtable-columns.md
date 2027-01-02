@@ -6,9 +6,11 @@ columns. Apply the [shared GridTable contract](gridtable.md).
 ## Column definitions
 
 - Column keys are durable persistence identifiers; renaming one is a migration.
-- A table saves its state only to an entry it has read, so passing through a view never
-  writes to it, and a waiting change goes to the entry it was made in. State restored with a
-  window is not in storage yet, so its first hydration saves it.
+- A table saves its state only to an entry it has read. A waiting change goes to
+  the entry it was made in. Opening a named workspace adopts its layouts on
+  first hydration. Reloading a window or receiving a transferred view restores
+  local layouts without replacing another window's defaults. The next user edit
+  saves normally.
 - Saved column order reconciles against the declared columns (`reconcileColumnOrder`): a new
   column enters at its declared position, never after the user's last one. Known gap: the
   favorite save modal adds a new column at the end (`reconcileFavoriteColumnOrder`).

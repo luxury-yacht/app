@@ -76,12 +76,13 @@ const Harness = ({
     () => ({
       openCellMenu(opts) {
         const event = buildMouseEvent({ ctrlKey: opts?.enable === false });
-        return contextMenu.openCellContextMenu(event, 'name', { id: '1', name: 'Row 1' });
+        return contextMenu.openCellContextMenu(event, 'name', { id: '1', name: 'Row 1' }, '1');
       },
       openCellMenuViaKeyboard(element?: HTMLElement) {
         return contextMenu.openCellContextMenuFromKeyboard(
           'name',
           { id: '1', name: 'Row 1' },
+          '1',
           element
         );
       },

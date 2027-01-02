@@ -1,22 +1,43 @@
 engine biome(1.0)
 language js(typescript, jsx)
 
-// Keep feature code behind dataAccess instead of coupling it to low-level refresh-orchestrator
-// reads or contextual refresh commands. The plugin scope exempts refresh and data-access
-// infrastructure, which implements that boundary.
+// A scope's lease, read, and release must all go through the same broker.
+// Feature code may subscribe to the store but must not publish snapshots.
 or {
-  `$receiver.fetchScopedDomain($...)` as $call where {
-    register_diagnostic(
-      span = $call,
-      message = "Route read requests through dataAccess instead of calling fetchScopedDomain directly.",
-      severity = "error"
-    )
+  identifier() as $method,
+  member_expression(object=$receiver, property=$method),
+  subscript_expression(index=$method),
+  or {
+    `const $method = $source`,
+    `let $method = $source`
+  } where { $method <: r"(?s)^\{.*" },
+  `import { $method } from $module`,
+  `export { $method } from $module`
+} as $reference where {
+  $method <: contains $name where {
+    $name <: r"^['\"]?(?:fetchScopedDomain|readQuery|refreshCluster|waitForManualRefresh|(?:acquire|release)ScopedDomainLease|resetScopedDomain|(?:set|reset)ScopedDomainState|resetAllScopedDomainStates|resetClusterSnapshots|markPendingRequest|RefreshOrchestrator|ClusterRefreshRuntime|(?:Resource|ContainerLogs)StreamManager|ResourceStreamConnection)['\"]?$"
   },
-  `$receiver.triggerManualRefreshForContext($...)` as $call where {
-    register_diagnostic(
-      span = $call,
-      message = "Route contextual refreshes through dataAccess instead of calling triggerManualRefreshForContext directly.",
-      severity = "error"
-    )
-  }
+  // A view can own query-string parsing or a display flag with the same
+  // name. Calls inside a local function still pass through these rules.
+  or {
+    and {
+      $receiver <: undefined,
+      $program <: not contains or {
+        `import type { $types } from $source` where { $types <: contains $method },
+        `const $method = new URLSearchParams($...)`,
+        `const $method = $fn` where { $fn <: r"^(?:async )?\(.*?\)\s*=>.*" }
+      }
+    },
+    and {
+      $receiver <: not undefined,
+      $program <: not contains `const $receiver = { $method: $local }` where {
+        $local <: r"^(?:(?:async )?\(.*?\)\s*=>.*|true|false|['\"].*['\"])$"
+      }
+    }
+  },
+  register_diagnostic(
+    span = $reference,
+    message = "Route reads, refreshes and leases through dataAccess. Only core/refresh publishes snapshots.",
+    severity = "error"
+  )
 }

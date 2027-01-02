@@ -17,7 +17,7 @@
 
 import { objectPanelId } from '@modules/object-panel/objectPanelRef';
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   makeClusterNodeSnapshotEntry,
   makeClusterNodeSnapshotPayload,
@@ -165,11 +165,9 @@ const press = async (key: string) => {
 const nodeNames = () =>
   nodeRows().map((row) => row.querySelector('[data-column="name"]')?.textContent?.trim());
 
-/** The nodes domain rings its object clock; the view re-queries after the stream's coalescing window. */
 const ringNodes = async (version: string) => {
   await act(async () => {
     app.streams.ring('nodes', buildClusterRefreshScope('nodes', dev.clusterId), 'object', version);
-    await vi.advanceTimersByTimeAsync(200);
   });
   await app.settle();
 };
@@ -192,10 +190,6 @@ const inCluster = (identity: ObjectIdentity) => ({
   clusterId: dev.clusterId,
   clusterName: dev.clusterName,
   ...identity,
-});
-
-afterEach(() => {
-  vi.useRealTimers();
 });
 
 describe('ClusterViewNodes', () => {
@@ -339,7 +333,6 @@ describe('ClusterViewNodes', () => {
   });
 
   it('closes a node’s pods and clears its highlight when the node leaves the list', async () => {
-    vi.useFakeTimers();
     let listed = ['node-1', 'node-2'];
     startCluster();
     app.snapshots.answer(({ domain, scope }) =>

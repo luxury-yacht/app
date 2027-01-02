@@ -26,7 +26,7 @@ func TestWorkspaceTabAdmissionAndCloseDoNotWaitForConnection(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	w := app.Workspace
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	selection := "/tmp/config:slow"
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: "/tmp/config", Context: "slow"}}
 	runtime := &pendingTabRuntime{workspaceClusterRuntime: w.clusterRuntime, started: make(chan struct{})}
@@ -51,7 +51,7 @@ func TestWorkspaceTabAdmissionAndCloseDoNotWaitForConnection(t *testing.T) {
 		t.Fatal("opening the tab waited for the cluster connection")
 	}
 	closed := make(chan error, 1)
-	go func() { closed <- w.CloseClusterView("app-a", clusterIDOf("/tmp/config:slow")) }()
+	go func() { closed <- w.closeTestView("app-a", clusterIDOf("/tmp/config:slow")) }()
 	select {
 	case err := <-closed:
 		require.NoError(t, err)
@@ -68,7 +68,7 @@ func TestWorkspaceTabAdmissionAndCloseDoNotWaitForConnection(t *testing.T) {
 func TestAcceptedTabConnectionFailureLeavesAnUnavailableTabWithDiagnostics(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "missing", Path: "/tmp/missing-tab-config", Context: "dev"}}
 	result := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 		WindowID: "app-a", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: []string{"/tmp/missing-tab-config:dev"},

@@ -72,14 +72,14 @@ type fileTransferFixture struct {
 func newFileTransferFixture(t *testing.T, handler containerExecHandler) *fileTransferFixture {
 	t.Helper()
 	base := newOperationsCoordinatorFixture(t)
-	setTestAppRuntimeReady(t, base.runtime.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, base.runtime.signals, context.Background())
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pod-1"},
 		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "main"}, {Name: "sidecar"}}},
 	}
 	client := fake.NewClientset(pod)
 	allowSelfSubjectAccessReviews(client)
-	base.runtime.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	base.runtime.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -87,7 +87,7 @@ func newFileTransferFixture(t *testing.T, handler containerExecHandler) *fileTra
 			client:            execURLClientset{Clientset: client},
 			restConfig:        &rest.Config{},
 		},
-	}
+	})
 	fixture := &fileTransferFixture{
 		operations: base.coordinator,
 		client:     client,
@@ -129,7 +129,7 @@ func newFileTransferFixture(t *testing.T, handler containerExecHandler) *fileTra
 	fixture.operations.spdyExecutor = func(_ *rest.Config, _ string, target *url.URL) (remotecommand.Executor, error) {
 		return executorFor(target), nil
 	}
-	base.runtime.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	base.runtime.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		if name != fileTransferProgressEventName || len(args) != 1 {
 			return
 		}

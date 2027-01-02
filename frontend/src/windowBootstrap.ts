@@ -7,11 +7,21 @@
  * test harness run these same steps in the same order.
  */
 
+import { discardWindowGridTableState } from '@shared/components/tables/persistence/gridTablePersistenceReset';
 import { initializeScrollbarActivityTracking } from '@shared/scrollbars/scrollbarActivity';
+import { clearAccentColor } from '@utils/accentColor';
+import { clearLinkColor } from '@utils/linkColor';
+import { clearTintedPalette } from '@utils/paletteTint';
 import React from 'react';
 import * as ReactDOM from 'react-dom/client';
-import { initializeWindowIdentity, onBroadcastEvent } from '@/core/desktop-runtime';
+import {
+  desktopRuntimeAvailable,
+  initializeWindowIdentity,
+  onBroadcastEvent,
+} from '@/core/desktop-runtime';
 import { type NativeWindowDescriptor, resolveNativeWindowDescriptor } from '@/core/panel-windows';
+import { rendererPage, startRendererPage } from '@/core/panel-windows/useRendererReadiness';
+import { attachWorkspaceCheckpoint } from '@/core/panel-windows/workspaceCheckpoint';
 import { hydrateAppPreferences, subscribePreference } from '@/core/settings/appPreferences';
 import { notifyThemeLibraryChanged } from '@/core/settings/windowTheme';
 import {
@@ -48,10 +58,32 @@ export const disposeWindowPreparation = (preparation: WindowPreparation): void =
   });
 };
 
+function restartAfterFactoryReset(preparation: WindowPreparation) {
+  // The backend retired this page. Stop the checkpoint writer before
+  // clearing table layouts so the reset cannot publish another edit.
+  disposeWindowPreparation(preparation);
+  discardWindowGridTableState();
+  clearTintedPalette();
+  clearAccentColor();
+  clearLinkColor();
+  for (const key of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      window[key].clear();
+    } catch {
+      // A window may have storage disabled.
+    }
+  }
+  window.location.reload();
+}
+
 export const prepareWindow = async (
   config: SentryRuntimeConfig,
   preparation: WindowPreparation
 ): Promise<PreparedWindow> => {
+  preparation.disposers.push(
+    onBroadcastEvent('settings:factory-reset', () => restartAfterFactoryReset(preparation)),
+    onBroadcastEvent('settings:views-reset', discardWindowGridTableState)
+  );
   // Hydrate preferences before the first render so paused/loading UI starts
   // from the persisted settings instead of a temporary default state.
   const { available } = await configureErrorReportingFromPreferences(
@@ -60,7 +92,17 @@ export const prepareWindow = async (
     (listener) => subscribePreference('errorReportingEnabled', listener)
   );
   const windowName = await initializeWindowIdentity();
+  // Fence the previous page before reading its last committed routes.
+  if (desktopRuntimeAvailable()) {
+    await startRendererPage(windowName);
+  }
   const descriptor = await resolveNativeWindowDescriptor(windowName);
+  discardWindowGridTableState(
+    descriptor.workspace?.state?.tableRevision ?? descriptor.panel?.tableRevision ?? 0
+  );
+  if (descriptor.workspace) {
+    preparation.disposers.push(await attachWorkspaceCheckpoint(descriptor.workspace, rendererPage));
+  }
   if (descriptor.role === 'panel' && descriptor.panel?.state === 'opening') {
     preparation.openingPanel = {
       windowName: descriptor.panel.windowName,

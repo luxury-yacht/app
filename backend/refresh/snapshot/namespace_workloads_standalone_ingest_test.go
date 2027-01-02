@@ -79,7 +79,7 @@ func TestBuildStandalonePodSummaryFromRows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// The ingest rows the pod reflector projects for this pod.
 			podSummary := podres.BuildStreamSummary(streamMeta, tc.pod, nil, nil)
-			agg := projectPodAggregate(tc.pod, PodOwnerSources{})
+			agg := projectPodAggregate(tc.pod, nil)
 			got := buildStandalonePodSummaryFromRows(podSummary, agg, tc.usage)
 
 			if tc.wantFreshAge {
@@ -111,7 +111,7 @@ func TestBuildStandalonePodSummaryFromRowsDistinguishesZeroFromMissingUsage(t *t
 		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 	}
 	podSummary := podres.BuildStreamSummary(ClusterMeta{}, pod, nil, nil)
-	agg := projectPodAggregate(pod, PodOwnerSources{})
+	agg := projectPodAggregate(pod, nil)
 
 	zero := buildStandalonePodSummaryFromRows(podSummary, agg, map[string]metrics.PodUsage{
 		"prod/idle": {Timestamp: created.Add(time.Minute)},

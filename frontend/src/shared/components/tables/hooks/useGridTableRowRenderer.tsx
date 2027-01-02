@@ -10,7 +10,7 @@ import type { GridColumnDefinition } from '@shared/components/tables/GridTable.t
 import type { ColumnRenderModel } from '@shared/components/tables/hooks/useGridTableColumnVirtualization';
 import type { MeasureRowRefFn } from '@shared/components/tables/hooks/useGridTableVirtualization';
 import type React from 'react';
-import { useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 
 // Returns row/cell render callbacks for GridTable, wiring hover handlers,
 // context menus, and slotting for virtualization measurements.
@@ -55,6 +55,24 @@ export interface UseGridTableRowRendererParams<T> {
   };
   measureRowRef: MeasureRowRefFn;
 }
+
+interface RowCellsProps<T> {
+  models: ColumnRenderModel<T>[];
+  item: T;
+  index: number;
+  render: (model: ColumnRenderModel<T>, item: T, index: number) => React.ReactNode;
+}
+
+// Focus, selection and position belong to the row. Only repeat cell work
+// when its inputs change, including the index used by the context menu.
+const RowCells = memo(function RowCellsComponent<T>({
+  models,
+  item,
+  index,
+  render,
+}: RowCellsProps<T>) {
+  return models.map((model) => render(model, item, index));
+}) as <T>(props: RowCellsProps<T>) => React.ReactNode;
 
 function rowPresentation<T>(
   item: T,
@@ -186,7 +204,12 @@ export function useGridTableRowRenderer<T>({
           data-row-selected={isSelected ? 'true' : undefined}
           data-row-focused={isFocused ? 'true' : undefined}
         >
-          {visibleColumnModels.map((model) => renderCell(model, item, absoluteIndex))}
+          <RowCells
+            models={visibleColumnModels}
+            item={item}
+            index={absoluteIndex}
+            render={renderCell}
+          />
         </AriaGridRow>
       );
     },

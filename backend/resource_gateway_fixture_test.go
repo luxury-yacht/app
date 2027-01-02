@@ -38,7 +38,7 @@ func newResourceGatewayFixture() *resourceGatewayFixture {
 		logger:    NewLogger(1000),
 		telemetry: telemetry.NewRecorder(),
 	}
-	refreshProjection := newRefreshResourceProjection()
+	refreshProjection := newRefreshResourceProjection(&clusterSessions{})
 	refreshProjection.publishTelemetry(fixture.telemetry)
 	fixture.nodeMaintenance = nodemaintenance.NewStore(5)
 	operations := NewOperationsCoordinator(OperationsCoordinatorDependencies{
@@ -74,6 +74,7 @@ func newResourceGatewayFixture() *resourceGatewayFixture {
 func (f *resourceGatewayFixture) setCluster(clusterID string, clients *clusterClients) {
 	f.clustersMu.Lock()
 	defer f.clustersMu.Unlock()
+	f.gateway.refreshProjection.sessions.seedClient(clusterID, clients)
 	if clients == nil {
 		delete(f.clusters, clusterID)
 		delete(f.resolvers, clusterID)
@@ -199,12 +200,12 @@ func (f *resourceGatewayFixture) clusterName(clusterID string) string {
 
 func (f *resourceGatewayFixture) FetchPodWithRetry(
 	ctx context.Context,
-	clusterID string,
+	deps common.Dependencies,
 	target string,
 	fetch func(context.Context) (*corev1.Pod, error),
 ) (*corev1.Pod, error) {
 	return executeWithRetry(ctx, resourceRetryDependencies{
 		telemetry: func() resourceRetryTelemetry { return f.telemetry },
 		logger:    f.logger,
-	}, clusterID, "pod-shell", target, fetch)
+	}, deps.ClusterID, "pod-shell", target, fetch)
 }

@@ -15,8 +15,10 @@ import { act } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useFavorites } from '@/core/contexts/FavoritesContext';
 import { installAppStateHarness, type MountedApp } from '@/test-utils/appState/harness';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { partialModelFixture } from '@/test-utils/partialModelFixture';
 import { requireValue } from '@/test-utils/requireValue';
+import { errorHandler } from '@/utils/errorHandler';
 import DataManagementSection from './DataManagementSection';
 
 const app = installAppStateHarness();
@@ -83,6 +85,19 @@ beforeEach(async () => {
 });
 
 describe('DataManagementSection', () => {
+  it('reports a blocking panel on settings import without reloading the old preferences', async () => {
+    const conflict = makeErrorStatus('Conflict', 'pending draft in a peer window');
+    app.backend.answer('ImportSettings', () => {
+      throw bindingRejection(conflict);
+    });
+    const reads = app.backend.calls('GetAppSettings').length;
+    await click(button('Import Settings'));
+    expect(app.errors.take((error) => error.context?.action === 'importSettings')).toHaveLength(1);
+    expect(errorHandler.getHistory().slice(-1)[0]?.userMessage).toBe(conflict.message);
+    expect(app.backend.calls('GetAppSettings')).toHaveLength(reads);
+    expect(operations().every((candidate) => !candidate.disabled)).toBe(true);
+  });
+
   it('saves the Error Reporting switch', async () => {
     expect(errorReporting().getAttribute('aria-checked')).toBe('false');
 

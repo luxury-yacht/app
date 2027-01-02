@@ -163,6 +163,22 @@ describe('RBACOverview', () => {
     expect(warningChip).toBeTruthy();
   });
 
+  it('distinguishes an inherited service account token policy from an explicit opt-out', async () => {
+    const account = partialModelFixture<serviceaccount.ServiceAccountDetails>({
+      kind: 'ServiceAccount',
+      name: 'builder',
+    });
+    await renderDescriptor(serviceAccountDescriptor, account);
+    expect(container.textContent).not.toContain('Automount Token');
+
+    await renderDescriptor(serviceAccountDescriptor, {
+      ...account,
+      automountServiceAccountToken: false,
+    });
+    expect(container.textContent).toContain('Automount Token');
+    expect(container.textContent).toContain('No');
+  });
+
   it('renders service account specific fields', async () => {
     await renderDescriptor(
       serviceAccountDescriptor,

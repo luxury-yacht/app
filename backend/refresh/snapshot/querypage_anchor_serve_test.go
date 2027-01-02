@@ -1,11 +1,13 @@
 package snapshot
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
 	"github.com/luxury-yacht/app/backend/refresh/querypage"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/stretchr/testify/require"
 	"k8s.io/utils/ptr"
 )
 
@@ -15,6 +17,39 @@ func anchorFor(kind, namespace, name string) *ResourceQueryAnchor {
 		ClusterID: "c", Group: "", Version: "v1", Kind: kind,
 		Namespace: namespace, Name: name,
 	}
+}
+
+// A replacement can leave both rows and total unchanged even though the
+// first row is no longer at the rank displayed in the footer.
+func TestTypedCursorReportsEqualCountMovementAcrossRebuilds(t *testing.T) {
+	items := configItems(6)
+	query := typedTableQuery{Enabled: true, Request: ResourceQueryRequest{
+		ClusterID: "c", Table: "namespace-config", SortField: "name", SortDirection: "asc", Limit: 2,
+	}}
+	read := func() (typedTableQueryPage[ConfigSummary], string) {
+		page := applyTypedTableQueryViaStore(items, query, configTableQueryAdapter(), configQuerypageSchema())
+		raw, err := json.Marshal(typedQueryEnvelope(query.Request.Table, page, ResourceQueryCapabilities{}))
+		require.NoError(t, err)
+		var wire struct {
+			OrderRevision string `json:"orderRevision"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &wire))
+		return page, wire.OrderRevision
+	}
+	first, revision := read()
+	query.Request.Continue = first.Continue
+	second, nextRevision := read()
+	require.Equal(t, revision, nextRevision)
+	items[5].Ref.Name = "ahead"
+	shifted, changed := read()
+	require.Equal(t, second.Rows, shifted.Rows)
+	require.Equal(t, second.Total, shifted.Total)
+	require.NotEqual(t, revision, changed)
+	query.Request.Continue = ""
+	query.Request.StartRank = ptr.To(2)
+	repaired, countedRevision := read()
+	require.Equal(t, changed, countedRevision)
+	require.Equal(t, "cfg-001", repaired.Rows[0].Ref.Name)
 }
 
 // configItems builds n ConfigMaps named cfg-000.. in one namespace, sorted

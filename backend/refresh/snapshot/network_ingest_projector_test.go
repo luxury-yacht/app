@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
@@ -66,10 +65,10 @@ func TestNewServiceIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 		t.Fatalf("Service Catalog half mismatch:\n got=%#v\nwant=%#v", gotCatalog, wantCatalog)
 	}
 
-	// ObjectMap half.
-	gotNode, ok := bundle.ObjectMap.(objectmapnode.Node)
+	// relationship node.
+	gotNode, ok := bundle.Relationships, bundle.Relationships != nil
 	if !ok {
-		t.Fatalf("ObjectMap half is %T, want objectmapnode.Node", bundle.ObjectMap)
+		t.Fatalf("relationship node is %T, want objectmapnode.Node", bundle.Relationships)
 	}
 	if gotNode.Namespace != svc.Namespace || gotNode.Name != svc.Name || gotNode.UID != string(svc.UID) {
 		t.Fatalf("Service ObjectMap node metadata mismatch: got=%#v", gotNode)
@@ -114,14 +113,14 @@ func TestNewEndpointSliceIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 		t.Fatalf("EndpointSlice Table half mismatch:\n got=%#v\nwant=%#v", gotTable, want)
 	}
 
-	// Aggregate half: the Service-join fact (owning service + ready count).
-	gotFact, ok := bundle.Aggregate.(streamrows.EndpointSliceServiceFact)
+	// retained fact: the Service-join fact (owning service + ready count).
+	gotFact, ok := streamrows.EndpointSliceObservation.Read(bundle.Facts)
 	if !ok {
-		t.Fatalf("Aggregate half is %T, want EndpointSliceServiceFact", bundle.Aggregate)
+		t.Fatalf("retained fact is %T, want EndpointSliceServiceFact", bundle.Facts)
 	}
 	wantFact := streamrows.EndpointSliceServiceFact{Namespace: "team-a", ServiceName: "web", ReadyEndpointCount: service.ReadyEndpointCount([]*discoveryv1.EndpointSlice{slice})}
 	if !reflect.DeepEqual(gotFact, wantFact) {
-		t.Fatalf("EndpointSlice Aggregate half mismatch:\n got=%#v\nwant=%#v", gotFact, wantFact)
+		t.Fatalf("EndpointSlice retained fact mismatch:\n got=%#v\nwant=%#v", gotFact, wantFact)
 	}
 	if wantFact.ReadyEndpointCount != 1 {
 		t.Fatalf("expected ready count 1 for the single ready endpoint, got %d", wantFact.ReadyEndpointCount)
@@ -137,9 +136,9 @@ func TestNewEndpointSliceIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 		t.Fatalf("EndpointSlice Catalog half mismatch:\n got=%#v\nwant=%#v", gotCatalog, wantCatalog)
 	}
 
-	gotNode, ok := bundle.ObjectMap.(objectmapnode.Node)
+	gotNode, ok := bundle.Relationships, bundle.Relationships != nil
 	if !ok {
-		t.Fatalf("ObjectMap half is %T, want objectmapnode.Node", bundle.ObjectMap)
+		t.Fatalf("relationship node is %T, want objectmapnode.Node", bundle.Relationships)
 	}
 	if gotNode.Namespace != slice.Namespace || gotNode.Name != slice.Name || gotNode.UID != string(slice.UID) {
 		t.Fatalf("EndpointSlice ObjectMap node metadata mismatch: got=%#v", gotNode)

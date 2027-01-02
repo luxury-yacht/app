@@ -13,6 +13,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
+	clocktesting "k8s.io/utils/clock/testing"
 )
 
 func TestTeardownRefreshSubsystem(t *testing.T) {
@@ -86,7 +87,7 @@ func TestTeardownRefreshSubsystemUnpublishesBeforeManagerShutdown(t *testing.T) 
 
 func TestTeardownRefreshSubsystemBlocksRuntimeResurrectionUntilSetup(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 
 	app.Refresh.teardownRefreshSubsystem()
@@ -101,7 +102,7 @@ func TestTeardownRefreshSubsystemBlocksRuntimeResurrectionUntilSetup(t *testing.
 
 func TestTeardownRefreshSubsystemCoordinatesWithConcurrentRuntimeEnsure(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 
 	start := make(chan struct{})
@@ -175,12 +176,12 @@ func TestPerClusterTransportFailure(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 
 	// Record failures for cluster A
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test failure", nil)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test failure", nil)
+	app.ClusterRuntime.testTransportFailure("cluster-a")
+	app.ClusterRuntime.testTransportFailure("cluster-a")
 
 	// Cluster B should be unaffected
-	stateA := app.ClusterRuntime.getTransportState("cluster-a")
-	stateB := app.ClusterRuntime.getTransportState("cluster-b")
+	stateA := app.ClusterRuntime.transportSnapshot("cluster-a")
+	stateB := app.ClusterRuntime.transportSnapshot("cluster-b")
 
 	require.Equal(t, 2, stateA.failureCount)
 	require.Equal(t, 0, stateB.failureCount)
@@ -192,100 +193,51 @@ func TestPerClusterTransportSuccessResets(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 
 	// Record failures for both clusters
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "failure", nil)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "failure", nil)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-b", "failure", nil)
+	app.ClusterRuntime.testTransportFailure("cluster-a")
+	app.ClusterRuntime.testTransportFailure("cluster-a")
+	app.ClusterRuntime.testTransportFailure("cluster-b")
 
 	// Reset cluster A
-	app.ClusterRuntime.recordClusterTransportSuccess("cluster-a")
+	app.ClusterRuntime.sessions.transportSucceeded("cluster-a", app.ClusterRuntime.sessions.client("cluster-a").client)
 
-	stateA := app.ClusterRuntime.getTransportState("cluster-a")
-	stateB := app.ClusterRuntime.getTransportState("cluster-b")
+	stateA := app.ClusterRuntime.transportSnapshot("cluster-a")
+	stateB := app.ClusterRuntime.transportSnapshot("cluster-b")
 
 	require.Equal(t, 0, stateA.failureCount)
 	require.Equal(t, 1, stateB.failureCount)
 }
 
-// TestPerClusterTransportStateInitialization verifies that getTransportState
-// lazily initializes state for new clusters.
-func TestPerClusterTransportStateInitialization(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
-
-	state := app.ClusterRuntime.getTransportState("new-cluster")
-	require.NotNil(t, state)
-	require.Equal(t, 0, state.failureCount)
-	require.False(t, state.rebuildInProgress)
-}
-
-// TestPerClusterTransportWindowReset verifies that the failure window resets
-// after the window duration expires.
 func TestPerClusterTransportWindowReset(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
-
-	// Record a failure
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "failure", nil)
-
-	stateA := app.ClusterRuntime.getTransportState("cluster-a")
-	require.Equal(t, 1, stateA.failureCount)
-
-	// Manually expire the window by setting windowStart in the past
-	stateA.mu.Lock()
-	stateA.windowStart = time.Now().Add(-31 * time.Second)
-	stateA.mu.Unlock()
-
-	// Record another failure - should reset the count first
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "failure", nil)
-
-	stateA.mu.Lock()
-	count := stateA.failureCount
-	stateA.mu.Unlock()
-
-	// The count should be 1 (reset + 1 new failure), not 2
-	require.Equal(t, 1, count)
+	m := newWorkspaceCoordinatorTestFixture(t).ClusterRuntime
+	clock := clocktesting.NewFakeClock(time.Now())
+	m.sessions.clock = clock
+	m.testTransportFailure("cluster-a")
+	clock.Step(31 * time.Second)
+	m.testTransportFailure("cluster-a")
+	require.Equal(t, 1, m.transportSnapshot("cluster-a").failureCount)
+	require.Empty(t, m.intents.Drain())
 }
 
-// TestPerClusterTransportRebuildTriggersAtThreshold verifies that reaching
-// the failure threshold triggers a rebuild for that specific cluster.
 func TestPerClusterTransportRebuildTriggersAtThreshold(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
-
-	// Record 3 failures (threshold) for cluster A
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test", nil)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test", nil)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test", nil)
-
-	stateA := app.ClusterRuntime.getTransportState("cluster-a")
-	stateA.mu.Lock()
-	inProgress := stateA.rebuildInProgress
-	stateA.mu.Unlock()
-
-	// Rebuild should be triggered (or just triggered)
-	// Note: The rebuild runs asynchronously so we can't check completion here
-	require.True(t, inProgress || stateA.failureCount == 0, "expected rebuild to be triggered or already completed")
+	m := newWorkspaceCoordinatorTestFixture(t).ClusterRuntime
+	for range 2 {
+		m.testTransportFailure("cluster-a")
+	}
+	require.Empty(t, m.intents.Drain())
+	m.testTransportFailure("cluster-a")
+	queued := m.intents.Drain()
+	require.Len(t, queued, 1)
+	require.True(t, m.ownsTransportRebuild(queued[0]))
 }
 
-// TestPerClusterTransportRebuildCooldown verifies that the cooldown period
-// prevents rapid successive rebuilds for the same cluster.
 func TestPerClusterTransportRebuildCooldown(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
-
-	stateA := app.ClusterRuntime.getTransportState("cluster-a")
-	// Simulate a recent rebuild
-	stateA.mu.Lock()
-	stateA.lastRebuild = time.Now()
-	stateA.mu.Unlock()
-
-	// Record 3 failures (threshold)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test", nil)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test", nil)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test", nil)
-
-	stateA.mu.Lock()
-	inProgress := stateA.rebuildInProgress
-	count := stateA.failureCount
-	stateA.mu.Unlock()
-
-	// Rebuild should NOT be triggered due to cooldown
-	require.False(t, inProgress, "rebuild should not trigger during cooldown")
-	require.Equal(t, 3, count, "failure count should still be tracked")
+	m := newWorkspaceCoordinatorTestFixture(t).ClusterRuntime
+	m.testTransportFailure("cluster-a")
+	intent := m.seedTransportIntent("cluster-a")
+	m.finishTransportRebuild(intent, true)
+	for range 3 {
+		m.testTransportFailure("cluster-a")
+	}
+	require.Empty(t, m.intents.Drain())
+	require.Equal(t, 3, m.transportSnapshot("cluster-a").failureCount)
 }

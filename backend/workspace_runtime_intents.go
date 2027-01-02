@@ -12,6 +12,6 @@ func (a *WorkspaceCoordinator) consumeClusterRuntimeIntent(intent ClusterRuntime
 			a.dispatchClusterAuthMutation(intent, command)
 		}
 	case ClusterRuntimeIntentTransportRebuild:
-		a.runClusterTransportRebuild(intent.ClusterID, intent.Cause, nil)
+		a.runClusterTransportRebuild(intent)
 	}
 }

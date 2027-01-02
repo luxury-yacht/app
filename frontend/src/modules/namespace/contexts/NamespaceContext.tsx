@@ -17,6 +17,7 @@ import {
   ALL_NAMESPACES_DISPLAY_NAME,
   ALL_NAMESPACES_RESOURCE_VERSION,
   ALL_NAMESPACES_SCOPE,
+  canNavigateNamespace,
   isAllNamespaces,
 } from '@modules/namespace/constants';
 import { useMetricsBannerInfo } from '@shared/hooks/useMetricsBannerInfo';
@@ -33,13 +34,16 @@ import {
   useState,
 } from 'react';
 import { queryNamespacePermissions } from '@/core/capabilities';
+import { useClusterWorkspaceVisible } from '@/core/contexts/ViewStateContext';
 import { requestRefreshDomain, useScopedRefreshDomainLifecycle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
+import { useClusterView } from '@/core/navigation/useWorkspaceViews';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { useRefreshScopedDomain, useRefreshScopedDomainStates } from '@/core/refresh';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
-import type { NamespaceSignalState } from '@/core/refresh/types';
+import type { NamespaceScopeStatus, NamespaceSignalState } from '@/core/refresh/types';
 import { setActiveNamespaceContext } from '@/core/telemetry/sentry';
 import { joinNamespaceMetrics, type NamespaceSummaryWithMetrics } from './namespaceMetrics';
 
@@ -62,7 +66,7 @@ export interface NamespaceListItem {
   quotaPressure: '' | 'warning' | 'critical';
   quotaPressureState: 'available' | 'loading' | 'unavailable';
   resourceVersion: string;
-  scopeStatus?: 'not-found' | 'no-access';
+  scopeStatus?: NamespaceScopeStatus;
   isSynthetic?: boolean;
 }
 
@@ -82,10 +86,9 @@ interface NamespaceContextType {
   // to list namespaces." — no toast, no fallback inference.
   namespacesPermissionDenied: boolean;
   setSelectedNamespace: (namespace: string, clusterId?: string) => void;
+  setPendingNamespaceLookup: (clusterId?: string) => void;
   loadNamespaces: () => Promise<void>;
   refreshNamespaces: () => Promise<void>;
-  // Lookup a specific cluster's selected namespace (for background refresh).
-  getClusterNamespace: (clusterId: string) => string | undefined;
 }
 
 export const NamespaceContext = createContext<NamespaceContextType | undefined>(undefined);
@@ -233,20 +236,42 @@ const projectNamespaceListItem = (
 // Every open, refresh-available cluster keeps its namespaces lease, so a
 // background tab's list stays subscribed (data-freshness rule 3) and repaints
 // on return; a closed cluster's rows are cleared when the orchestrator prunes
-// it. One owner per scope keeps unchanged scopes leased while the set changes,
-// so another cluster's tab or lifecycle change never restarts their streams.
+// it. These subscriptions stay mounted when the visible tab changes.
 const NamespacesScopeLease = ({ scope }: { scope: string }) => {
   useScopedRefreshDomainLifecycle({
     domain: 'namespaces',
     scope,
     enabled: true,
     preserveState: true,
+    fetchOnEnable: 'startup',
   });
   return null;
 };
 
+const useClusterNamespaceLeases = (clusterId: string, scope: string, initial: boolean) => {
+  const clusterVisible = useClusterWorkspaceVisible();
+  const [pendingNamespaceLookup, setPendingNamespaceLookup] = useState<string>();
+  // A favorite can need the list before it can leave Global. Keep the same
+  // lease when its destination becomes visible, avoiding a second read.
+  useScopedRefreshDomainLifecycle({
+    domain: 'namespaces',
+    scope,
+    enabled: clusterVisible || pendingNamespaceLookup === clusterId,
+    preserveState: true,
+    fetchOnEnable: initial ? false : 'foreground',
+  });
+  useScopedRefreshDomainLifecycle({
+    domain: 'namespace-metrics',
+    scope,
+    enabled: clusterVisible,
+    preserveState: true,
+    fetchOnEnable: initial ? 'startup' : 'foreground',
+  });
+  return setPendingNamespaceLookup;
+};
+
 export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }) => {
-  const { selectedKubeconfig, selectedClusterId, selectedClusterIds, managedClusterIds } =
+  const { selectedKubeconfig, selectedClusterId, selectedClusterIds, initialClusterSelection } =
     useKubeconfig();
   const { getClusterState } = useClusterLifecycle();
   const activeClusterId = selectedClusterId?.trim() || '';
@@ -280,12 +305,7 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   const namespaceMetricsDomain = useRefreshScopedDomain('namespace-metrics', namespacesScope);
   const namespaceMetricsBanner = useMetricsBannerInfo(namespaceMetricsDomain.data?.metrics ?? null);
   const { suppressPassiveLoading } = useAutoRefreshLoadingState();
-  // Track namespace selection per cluster tab to avoid cross-tab selection bleed.
-  const [namespaceSelections, setNamespaceSelections] = useState<
-    Record<string, string | undefined>
-  >({});
-  const clusterKey = selectedClusterId || '__default__';
-  const selectedNamespace = namespaceSelections[clusterKey];
+  const { namespace: selectedNamespace } = useClusterView(activeClusterId);
   const selectedNamespaceClusterId =
     selectedNamespace && selectedClusterId ? selectedClusterId : undefined;
 
@@ -294,27 +314,6 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   }, [selectedNamespace]);
 
   const lastEvaluatedNamespaceRef = useRef<string | null>(null);
-  const requestedNamespaceScopesRef = useRef<Set<string>>(new Set());
-  const previousForegroundNamespacesScopeRef = useRef(namespacesRefreshScope);
-  const namespaceMetricsScopeRef = useRef('');
-
-  // Keep a ref to the latest namespace selections map for stable callback access.
-  const namespaceSelectionsRef = useRef(namespaceSelections);
-  namespaceSelectionsRef.current = namespaceSelections;
-
-  // Lookup a specific cluster's selected namespace (for background refresh).
-  const getClusterNamespace = useCallback((clusterId: string): string | undefined => {
-    return namespaceSelectionsRef.current[clusterId];
-  }, []);
-
-  const [namespaceList, setNamespaceList] = useState<{
-    clusterId: string;
-    items: NamespaceListItem[];
-  } | null>(null);
-  const namespaces =
-    namespaceDomain.data && namespaceList?.clusterId === activeClusterId
-      ? namespaceList.items
-      : EMPTY_NAMESPACE_LIST;
   const allNamespaceItem = useMemo<NamespaceListItem>(
     () => ({
       name: ALL_NAMESPACES_DISPLAY_NAME,
@@ -340,13 +339,6 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     []
   );
 
-  const updateNamespaces = useCallback(
-    (items: NamespaceListItem[]) => {
-      setNamespaceList(activeClusterId ? { clusterId: activeClusterId, items } : null);
-    },
-    [activeClusterId]
-  );
-
   const scopedNamespaces = useMemo(() => {
     if (!namespaceDomain.data || !activeClusterId) {
       return [];
@@ -357,10 +349,9 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     return joinNamespaceMetrics(objectRows, namespaceMetricsDomain.data?.namespaces);
   }, [activeClusterId, namespaceDomain.data, namespaceMetricsDomain.data?.namespaces]);
 
-  useEffect(() => {
+  const namespaces = useMemo(() => {
     if (scopedNamespaces.length === 0) {
-      updateNamespaces([]);
-      return;
+      return EMPTY_NAMESPACE_LIST;
     }
     const utilization = {
       state: namespaceMetricsDomain.data?.metricsState ?? 'unavailable',
@@ -371,14 +362,8 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       projectNamespaceListItem(namespace, utilization)
     );
 
-    updateNamespaces([allNamespaceItem, ...mappedNamespaces]);
-  }, [
-    allNamespaceItem,
-    namespaceMetricsDomain.data,
-    namespaceMetricsBanner,
-    scopedNamespaces,
-    updateNamespaces,
-  ]);
+    return [allNamespaceItem, ...mappedNamespaces];
+  }, [allNamespaceItem, namespaceMetricsDomain.data, namespaceMetricsBanner, scopedNamespaces]);
 
   const hasActiveClusterNamespaces = scopedNamespaces.length > 0;
   const namespaceLoading =
@@ -408,119 +393,33 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     );
   }, [namespaceScopes]);
 
-  const applySelection = useCallback(
-    (namespace?: string | null, targetKey?: string) => {
-      const nextNamespace = (namespace ?? '').trim();
-      const normalizedNamespace = nextNamespace.length > 0 ? nextNamespace : undefined;
-      const key = targetKey ?? clusterKey;
-
-      setNamespaceSelections((prev) => {
-        if (prev[key] === normalizedNamespace) {
-          return prev;
-        }
-        return {
-          ...prev,
-          [key]: normalizedNamespace,
-        };
-      });
-    },
-    [clusterKey]
-  );
-
   const handleSetSelectedNamespace = useCallback(
     (namespace: string, clusterId?: string) => {
-      // Explicit cluster targets come from cross-cluster navigation and must not
-      // be rewritten to the currently active tab.
-      const targetKey = clusterId || selectedClusterId || '__default__';
-      applySelection(namespace, targetKey);
+      workspaceViews.setNamespace(clusterId ?? activeClusterId, namespace);
     },
-    [applySelection, selectedClusterId]
+    [activeClusterId]
   );
 
-  const clearSelection = useCallback(() => {
-    applySelection(undefined, clusterKey);
-  }, [applySelection, clusterKey]);
+  const clearSelection = useCallback(
+    () => workspaceViews.setNamespace(activeClusterId),
+    [activeClusterId]
+  );
 
   useEffect(() => {
-    const enabled = Boolean(selectedKubeconfig);
-
-    // A scope that leaves the refresh-available set loses its lease with its
-    // owner (NamespacesScopeLease); forget its one-time startup read.
-    const activeScopeSet = new Set(namespaceScopes);
-    requestedNamespaceScopesRef.current.forEach((scope) => {
-      if (!activeScopeSet.has(scope)) {
-        requestedNamespaceScopesRef.current.delete(scope);
-      }
-    });
-
-    if (!enabled) {
+    if (!selectedKubeconfig) {
       clearSelection();
-      updateNamespaces([]);
       lastEvaluatedNamespaceRef.current = null;
-      requestedNamespaceScopesRef.current.clear();
-      return;
     }
+  }, [clearSelection, selectedKubeconfig]);
 
-    namespaceScopes.forEach((scope) => {
-      if (requestedNamespaceScopesRef.current.has(scope)) {
-        return;
-      }
-      requestedNamespaceScopesRef.current.add(scope);
-      void requestRefreshDomain({
-        domain: 'namespaces',
-        scope,
-        reason: 'startup',
-      });
-    });
-  }, [clearSelection, namespaceScopes, selectedKubeconfig, updateNamespaces]);
+  const setPendingNamespaceLookup = useClusterNamespaceLeases(
+    activeClusterId,
+    namespacesRefreshScope,
+    initialClusterSelection
+  );
 
   useEffect(() => {
-    const previousScope = previousForegroundNamespacesScopeRef.current;
-    previousForegroundNamespacesScopeRef.current = namespacesRefreshScope;
-    if (!previousScope || !namespacesRefreshScope || previousScope === namespacesRefreshScope) {
-      return;
-    }
-
-    // Every open cluster keeps its namespace lease and retained snapshot. A
-    // foreground switch repaints that snapshot first, then refreshes only the
-    // newly visible cluster instead of fanning out across every open tab.
-    void requestRefreshDomain({
-      domain: 'namespaces',
-      scope: namespacesRefreshScope,
-      reason: 'foreground',
-    });
-  }, [namespacesRefreshScope]);
-
-  useScopedRefreshDomainLifecycle({
-    domain: 'namespace-metrics',
-    scope: namespacesRefreshScope,
-    enabled: Boolean(namespacesRefreshScope),
-    preserveState: true,
-  });
-  useEffect(() => {
-    const previousScope = namespaceMetricsScopeRef.current;
-    namespaceMetricsScopeRef.current = namespacesRefreshScope;
-    if (!namespacesRefreshScope) {
-      return;
-    }
-
-    void requestRefreshDomain({
-      domain: 'namespace-metrics',
-      scope: namespacesRefreshScope,
-      reason: previousScope ? 'foreground' : 'startup',
-    });
-  }, [namespacesRefreshScope]);
-
-  useEffect(() => {
-    // Validate against the current snapshot immediately; publishing its rendered
-    // list is a separate effect and must not clear a valid warmed selection.
-    const activeScopes = namespaceDomain.data
-      ? scopedNamespaces.map((item) => item.ref.name)
-      : namespaces.map((item) => item.scope);
-    if (activeScopes.length > 0) {
-      activeScopes.push(ALL_NAMESPACES_SCOPE);
-    }
-    if (!activeScopes.length) {
+    if (!namespaces.length) {
       // Only a list that arrived empty has no namespaces. A change signal marks the
       // domain ready before its list is read.
       if (namespaceDomain.data) {
@@ -531,11 +430,14 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     }
 
     const current = selectedNamespace;
-    if (current && !activeScopes.includes(current)) {
+    if (
+      current &&
+      !namespaces.some((item) => item.scope === current && canNavigateNamespace(item))
+    ) {
       // Avoid auto-selecting; clear stale selections and wait for explicit user choice.
       clearSelection();
     }
-  }, [clearSelection, namespaces, namespaceDomain.data, scopedNamespaces, selectedNamespace]);
+  }, [clearSelection, namespaces, namespaceDomain.data, selectedNamespace]);
 
   useEffect(() => {
     const namespaceToEvaluate = selectedNamespace?.trim();
@@ -559,36 +461,8 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   }, [selectedNamespace, selectedClusterId, selectedNamespaceClusterId]);
 
   useEffect(() => {
-    setNamespaceSelections((prev) => {
-      if (managedClusterIds.length === 0) {
-        return prev.__default__ ? { __default__: prev.__default__ } : {};
-      }
-      const allowed = new Set(managedClusterIds);
-      const next: Record<string, string | undefined> = {};
-      Object.entries(prev).forEach(([key, value]) => {
-        if (key === '__default__' || allowed.has(key)) {
-          next[key] = value;
-        }
-      });
-      return next;
-    });
-  }, [managedClusterIds]);
-
-  useEffect(() => {
-    const handleResetViews = () => {
-      clearSelection();
-      updateNamespaces([]);
-    };
-
-    const handleKubeconfigChanging = () => {
-      requestedNamespaceScopesRef.current.clear();
-      clearSelection();
-      updateNamespaces([]);
-    };
-
     const handleKubeconfigChanged = () => {
       namespaceScopes.forEach((scope) => {
-        requestedNamespaceScopesRef.current.add(scope);
         void requestRefreshDomain({
           domain: 'namespaces',
           scope,
@@ -608,12 +482,11 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       if (!scope) {
         return;
       }
-      requestedNamespaceScopesRef.current.add(scope);
       void requestRefreshDomain({ domain: 'namespaces', scope, reason: 'foreground' });
     };
 
-    const unsubReset = eventBus.on('view:reset', handleResetViews);
-    const unsubChanging = eventBus.on('kubeconfig:changing', handleKubeconfigChanging);
+    const unsubReset = eventBus.on('view:reset', clearSelection);
+    const unsubChanging = eventBus.on('kubeconfig:changing', clearSelection);
     const unsubChanged = eventBus.on('kubeconfig:changed', handleKubeconfigChanged);
     const unsubPermissionsChanged = eventBus.on(
       'cluster:permissions-changed',
@@ -628,7 +501,7 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       unsubScopeChanged();
       unsubPermissionsChanged();
     };
-  }, [clearSelection, namespaceScopes, updateNamespaces]);
+  }, [clearSelection, namespaceScopes]);
 
   // Structural flag stamped by the orchestrator from the typed 403 (checked
   // once per session; the scope is settled and background retries stop).
@@ -647,9 +520,9 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       namespaceReady,
       namespacesPermissionDenied,
       setSelectedNamespace: handleSetSelectedNamespace,
+      setPendingNamespaceLookup,
       loadNamespaces,
       refreshNamespaces: loadNamespaces,
-      getClusterNamespace,
     }),
     [
       namespaces,
@@ -663,8 +536,8 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       namespaceReady,
       namespacesPermissionDenied,
       handleSetSelectedNamespace,
+      setPendingNamespaceLookup,
       loadNamespaces,
-      getClusterNamespace,
     ]
   );
 

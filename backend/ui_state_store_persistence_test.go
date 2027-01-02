@@ -8,7 +8,78 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/internal/panelwindow"
 )
+
+func TestResetViewsRetiresCheckpointsAndDelayedTableEditsAcrossWindows(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	d := app.Workspace.PanelWorkspaceDirectory()
+	edit := panelwindow.WorkspaceEdit{Page: 1, Sequence: 1,
+		GlobalTables: `{"fleet":{"pageSize":75}}`,
+		Tables:       []panelwindow.WorkspaceTables{{ClusterID: "east", Entries: `{"pods":{"pageSize":75}}`}},
+	}
+	for _, name := range []string{"source", "target"} {
+		d.SetWindowClusters(name, []string{"east"})
+		d.BeginWorkspacePage(name, 1)
+		_, err := d.ApplyWorkspaceCommand(name, edit)
+		require.NoError(t, err)
+	}
+	before := d.WorkspaceCursor("source")
+	_, err := d.BeginViewTransfer("move", "source", "target", "east", false)
+	require.NoError(t, err)
+	// A window can have local layouts even if there is no defaults file.
+	_, err = NewUIStateStore(d, func(uint64) {}).ClearGridTablePersistence()
+	require.NoError(t, err)
+	require.NotEqual(t, before, d.WorkspaceCursor("source"))
+	edit.Sequence++
+	_, err = d.ApplyWorkspaceCommand("source", edit)
+	require.ErrorIs(t, err, panelwindow.ErrStaleWorkspaceEdit)
+	require.NoError(t, d.CommitViewTransfer("move", "source", "target", "east"))
+	d.BeginWorkspacePage("target", 2)
+	state := d.WorkspaceWindow("target")
+	require.JSONEq(t, "{}", state.GlobalTables)
+	require.Len(t, state.Tables, 1)
+	require.JSONEq(t, "{}", state.Tables[0].Entries)
+	edit.Page = 2
+	edit.TableRevision = state.TableRevision
+	edit.Tables[0].Entries = `{"pods":{"pageSize":100}}`
+	_, err = d.ApplyWorkspaceCommand("target", edit)
+	require.NoError(t, err)
+	require.Equal(t, edit.Tables, d.WorkspaceWindow("target").Tables)
+}
+
+func TestResetViewsDiscardsWritesFromOldRenderersUntilTheyObserveTheReset(t *testing.T) {
+	setTestConfigEnv(t)
+	d := panelwindow.NewWorkspaceDirectory()
+	var events []uint64
+	store := NewUIStateStore(d, func(revision uint64) {
+		events = append(events, revision)
+	})
+	key := "gridtable:v1:abc123:cluster-nodes"
+	old := json.RawMessage(`{"version":3,"pageSize":75}`)
+	require.NoError(t, store.SetGridTablePersistence(key, old, 0))
+	reset, err := store.ClearGridTablePersistence()
+	require.NoError(t, err)
+	require.Equal(t, []uint64{1}, events)
+	require.Equal(t, events[0], reset.Revision)
+
+	fresh := json.RawMessage(`{"version":3,"pageSize":100}`)
+	require.NoError(t, store.SetGridTablePersistence(key, fresh, reset.Revision))
+	require.NoError(t, store.SetGridTablePersistence(key, old, 0))
+	require.NoError(t, store.DeleteGridTablePersistence(key, 0))
+	entries, err := store.GetGridTablePersistence()
+	require.NoError(t, err)
+	require.JSONEq(t, string(fresh), string(entries[key]))
+
+	path, err := store.getPersistenceFilePath()
+	require.NoError(t, err)
+	writeTestFileWithParents(t, path, []byte("invalid JSON"), 0o644)
+	_, err = store.ClearGridTablePersistence()
+	require.Error(t, err)
+	require.Equal(t, reset.Revision, d.TableRevision())
+	require.Len(t, events, 1)
+}
 
 func TestAppFavoritesRoundTrip(t *testing.T) {
 	setTestConfigEnv(t)
@@ -446,30 +517,30 @@ func TestAppGridTablePersistenceCRUD(t *testing.T) {
 	key := "gridtable:v1:abc123:cluster-nodes"
 	payload := json.RawMessage(`{"version":1,"columnVisibility":{"name":false}}`)
 
-	require.NoError(t, app.UIState.SetGridTablePersistence(key, payload))
+	require.NoError(t, app.UIState.SetGridTablePersistence(key, payload, 0))
 
 	entries, err := app.UIState.GetGridTablePersistence()
 	require.NoError(t, err)
 	require.Contains(t, entries, key)
 	require.JSONEq(t, string(payload), string(entries[key]))
 
-	require.NoError(t, app.UIState.DeleteGridTablePersistence(key))
+	require.NoError(t, app.UIState.DeleteGridTablePersistence(key, 0))
 	entries, err = app.UIState.GetGridTablePersistence()
 	require.NoError(t, err)
 	require.NotContains(t, entries, key)
 
-	require.NoError(t, app.UIState.SetGridTablePersistence(key, payload))
-	require.NoError(t, app.UIState.SetGridTablePersistence(key+"-2", payload))
+	require.NoError(t, app.UIState.SetGridTablePersistence(key, payload, 0))
+	require.NoError(t, app.UIState.SetGridTablePersistence(key+"-2", payload, 0))
 
-	require.NoError(t, app.UIState.DeleteGridTablePersistenceEntries([]string{key}))
+	require.NoError(t, app.UIState.DeleteGridTablePersistenceEntries([]string{key}, 0))
 	entries, err = app.UIState.GetGridTablePersistence()
 	require.NoError(t, err)
 	require.NotContains(t, entries, key)
 	require.Contains(t, entries, key+"-2")
 
-	removed, err := app.UIState.ClearGridTablePersistence()
+	reset, err := app.UIState.ClearGridTablePersistence()
 	require.NoError(t, err)
-	require.Equal(t, 1, removed)
+	require.Equal(t, 1, reset.Removed)
 	entries, err = app.UIState.GetGridTablePersistence()
 	require.NoError(t, err)
 	require.Len(t, entries, 0)
@@ -477,19 +548,19 @@ func TestAppGridTablePersistenceCRUD(t *testing.T) {
 
 func TestDeleteGridTablePersistenceBlankKeyDoesNotAccessFile(t *testing.T) {
 	setTestConfigEnv(t)
-	store := NewUIStateStore()
+	store := newTestUIStateStore()
 	path, err := store.getPersistenceFilePath()
 	require.NoError(t, err)
-	require.NoError(t, store.DeleteGridTablePersistence("missing"))
+	require.NoError(t, store.DeleteGridTablePersistence("missing", 0))
 	require.NoFileExists(t, path)
 
 	invalidFile := []byte("invalid persistence JSON")
 	writeTestFileWithParents(t, path, invalidFile, 0o644)
-	require.NoError(t, store.DeleteGridTablePersistence(" \t\n"))
+	require.NoError(t, store.DeleteGridTablePersistence(" \t\n", 0))
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, invalidFile, after)
-	require.Error(t, store.DeleteGridTablePersistence("saved-view"))
+	require.Error(t, store.DeleteGridTablePersistence("saved-view", 0))
 }
 
 func TestLoadPersistenceFileNormalizesDefaults(t *testing.T) {

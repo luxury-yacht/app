@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -31,6 +32,7 @@ type typedTableQueryPage[T any] struct {
 	// Self addresses the served page itself (counted serves only) — the token a
 	// live refetch uses to stay page-stable after an anchored/offset landing.
 	Self          string
+	OrderRevision string
 	CursorInvalid bool
 	// Anchor is present iff the request carried an anchor (jump-to-object).
 	Anchor *ResourceQueryAnchorResult
@@ -161,6 +163,7 @@ func typedQueryEnvelope[T any](table string, page typedTableQueryPage[T], capabi
 		Continue:        page.Continue,
 		Previous:        page.Previous,
 		Self:            page.Self,
+		OrderRevision:   page.OrderRevision,
 		CursorInvalid:   page.CursorInvalid,
 		Anchor:          page.Anchor,
 		PageStartRank:   page.PageStartRank,
@@ -228,8 +231,13 @@ func typedWindowEnvelope(table string, total int, exact bool, kinds []string, fa
 func (e ResourceQueryEnvelope) withDegraded(exact bool, issues []ResourceQueryIssue) ResourceQueryEnvelope {
 	e.TotalIsExact = e.TotalIsExact && exact
 	e.FacetsExact = e.FacetsExact && exact
-	for index := range e.FacetValues {
-		e.FacetValues[index].Exact = e.FacetValues[index].Exact && exact
+	if !exact {
+		// Other pages can still be encoding these cached facets. Only the
+		// exactness flags change here, so the options can stay shared.
+		e.FacetValues = slices.Clone(e.FacetValues)
+		for index := range e.FacetValues {
+			e.FacetValues[index].Exact = false
+		}
 	}
 	e.Completeness = resourceQueryCompleteness(exact)
 	// Append: the envelope may already carry issues (e.g. an unsupported sort).

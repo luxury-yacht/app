@@ -7,24 +7,27 @@
 
 package common
 
-import corev1 "k8s.io/api/core/v1"
+import (
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
 
-// FilterPodsByControllerOwner returns the pods in podList whose controlling
-// owner reference matches the given kind and name. It is the shared
-// implementation for workloads (DaemonSet, StatefulSet) and port-forward target
-// resolution, which previously each carried an identical copy.
-func FilterPodsByControllerOwner(podList *corev1.PodList, ownerKind, ownerName string) []corev1.Pod {
+// FilterPodsByControllerOwner selects the current controller's Pods for
+// details and port forwarding. The selector can also match an older instance.
+func FilterPodsByControllerOwner(podList *corev1.PodList, owner metav1.Object, gvk schema.GroupVersionKind) []corev1.Pod {
 	if podList == nil {
 		return nil
 	}
 
 	var filtered []corev1.Pod
-	for _, pod := range podList.Items {
-		for _, owner := range pod.OwnerReferences {
-			if owner.Controller != nil && *owner.Controller && owner.Kind == ownerKind && owner.Name == ownerName {
-				filtered = append(filtered, pod)
-				break
-			}
+	want := metav1.NewControllerRef(owner, gvk)
+	for i := range podList.Items {
+		pod := &podList.Items[i]
+		controller := metav1.GetControllerOfNoCopy(pod)
+		if controller != nil && pod.Namespace == owner.GetNamespace() && controller.APIVersion == want.APIVersion &&
+			controller.Kind == want.Kind && controller.Name == want.Name && controller.UID != "" && controller.UID == want.UID {
+			filtered = append(filtered, *pod)
 		}
 	}
 	return filtered

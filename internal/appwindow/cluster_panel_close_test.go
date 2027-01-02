@@ -10,6 +10,11 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+func (r *Registry) closeTestView(ctx context.Context, window, cluster string) (bool, error) {
+	r.workspace.BeginWorkspacePage(window, 1)
+	return r.CloseClusterView(ctx, window, cluster, 1)
+}
+
 func clusterCloseFixture(t *testing.T) (*Registry, *recordingLifecycleBackend, string, []string) {
 	t.Helper()
 	backend := &recordingLifecycleBackend{windowClusters: map[string][]string{}}
@@ -51,7 +56,7 @@ func TestClusterCloseWaitsForAllPanelGuardsAndClosesOnlyItsCluster(t *testing.T)
 	}
 	done := make(chan bool, 1)
 	go func() {
-		allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+		allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 		if err != nil {
 			t.Error(err)
 		}
@@ -106,7 +111,7 @@ func TestClusterCloseDenialOrCancellationPreservesEveryPanel(t *testing.T) {
 			ctx, stop := context.WithCancel(context.Background())
 			defer stop()
 			done := make(chan bool, 1)
-			go func() { allowed, _ := registry.CloseClusterView(ctx, source, "cluster-1"); done <- allowed }()
+			go func() { allowed, _ := registry.closeTestView(ctx, source, "cluster-1"); done <- allowed }()
 			var request panelwindow.ClusterPanelCloseEvent
 			select {
 			case request = <-requests:
@@ -136,10 +141,86 @@ func TestClusterCloseKeepsSharedPanelsForAnotherAppView(t *testing.T) {
 	backend.windowClusters[peer] = []string{"cluster-1"}
 	registry.closeWindow = func(string) bool { t.Error("shared panels must remain open"); return true }
 	registry.emitWindowEvent = func(string, string, any) bool { t.Error("shared panels do not need close preflight"); return true }
-	allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+	allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.ElementsMatch(t, windows, registry.panels.Names(""))
+}
+
+func TestClusterCloseDoesNotCommitAnApprovalFromAReplacedPanelRenderer(t *testing.T) {
+	registry, backend, source, windows := clusterCloseFixture(t)
+	registry.closeWindow = func(string) bool { t.Error("must preserve all panels"); return true }
+	var first string
+	registry.emitWindowEvent = func(name, event string, payload any) bool {
+		if event != panelwindow.ClusterPanelCloseRequestedEventName {
+			return true
+		}
+		request := payload.(panelwindow.ClusterPanelCloseEvent)
+		require.NoError(t, registry.AcknowledgeClusterPanelClose(name, request.TransactionID, true))
+		if first == "" {
+			first = name
+		} else {
+			// The final answer is already queued when the first renderer reloads.
+			require.NoError(t, registry.AcknowledgePanelWorkspaceReady(first, 2))
+		}
+		return true
+	}
+	allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
+	require.NoError(t, err)
+	require.False(t, allowed)
+	require.ElementsMatch(t, windows, registry.panels.Names(""))
+	require.Contains(t, backend.WindowClusterIDs(source), "cluster-1")
+}
+
+func TestClusterRemovalCancelsWhenAnApprovedWindowReloadsWhileItsPeerDecides(t *testing.T) {
+	t.Run("same cluster", func(t *testing.T) { checkRemovalAfterReload(t, []string{"dev"}) })
+	t.Run("different clusters", func(t *testing.T) { checkRemovalAfterReload(t, []string{"dev", "prod"}) })
+}
+
+func checkRemovalAfterReload(t *testing.T, ids []string) {
+	t.Helper()
+	backend := &recordingLifecycleBackend{windowClusters: map[string][]string{}}
+	registry := NewRegistry(application.New(application.Options{}), backend)
+	for i, id := range []string{ids[0], ids[len(ids)-1]} {
+		name := registry.Create(i == 0).Name()
+		backend.windowClusters[name] = []string{id}
+		registry.workspace.SetWindowClusters(name, []string{id})
+		require.NoError(t, registry.AcknowledgePanelWorkspaceReady(name, 1))
+	}
+	var asked, released []string
+	registry.emitWindowEvent = func(name, event string, payload any) bool {
+		switch event {
+		case panelwindow.ClusterPanelCloseRequestedEventName:
+			request := payload.(panelwindow.ClusterPanelCloseEvent)
+			asked = append(asked, name)
+			if len(asked) == 2 {
+				require.NoError(t, registry.WithdrawRendererReady(asked[0], 2))
+				require.NoError(t, registry.AcknowledgePanelWorkspaceReady(asked[0], 2))
+			} else if len(asked) == 4 {
+				// A late withdrawal from the old page cannot revoke fresh approval.
+				require.NoError(t, registry.WithdrawRendererReady(asked[0], 1))
+			}
+			require.NoError(t, registry.AcknowledgeClusterPanelClose(name, request.TransactionID, true))
+		case panelwindow.ClusterPanelCloseSettledEventName:
+			released = append(released, name)
+		}
+		return true
+	}
+	committed := false
+	commit := func() error {
+		committed = true
+		return nil
+	}
+	err := registry.workspace.WithClusterRemovalGuards(t.Context(), ids, commit)
+	var conflict panelwindow.WorkspaceConflict
+	require.ErrorAs(t, err, &conflict)
+	require.False(t, committed)
+	require.ElementsMatch(t, registry.lifecycle.Names(), asked)
+	require.ElementsMatch(t, asked, released)
+	require.NoError(t, registry.workspace.WithClusterRemovalGuards(t.Context(), ids, commit))
+	require.True(t, committed)
+	require.ElementsMatch(t, registry.lifecycle.Names(), asked[2:])
+	require.ElementsMatch(t, asked, released)
 }
 
 func TestClusterCloseRechecksSourceAndPeerViewsAfterPanelPreflight(t *testing.T) {
@@ -165,7 +246,7 @@ func TestClusterCloseRechecksSourceAndPeerViewsAfterPanelPreflight(t *testing.T)
 				require.NoError(t, registry.AcknowledgeClusterPanelClose(event.WindowName, event.TransactionID, true))
 				return true
 			}
-			allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+			allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 			if change == "peer-opens" {
 				require.NoError(t, err)
 				require.True(t, allowed)
@@ -202,7 +283,7 @@ func TestClusterCloseRejectsUnavailableOrTransferringParticipants(t *testing.T) 
 				}
 				event := payload.(panelwindow.ClusterPanelCloseEvent)
 				if scenario == "duplicate-close" {
-					allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+					allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 					require.Error(t, err)
 					require.False(t, allowed)
 				}
@@ -215,7 +296,7 @@ func TestClusterCloseRejectsUnavailableOrTransferringParticipants(t *testing.T) 
 				require.NoError(t, registry.AcknowledgeClusterPanelClose(event.WindowName, event.TransactionID, false))
 				return true
 			}
-			allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+			allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 			require.False(t, allowed)
 			if scenario != "duplicate-close" && scenario != "wrong-acknowledgement" {
 				require.Error(t, err)
@@ -233,7 +314,7 @@ func TestClusterCloseDiscardsRetainedAndDockedPanelsWithoutNativeWindows(t *test
 	tab := validPanelGroupSnapshot().Tabs[0]
 	_, _, err := registry.workspace.Open(tab, panelwindow.PanelLocation{Kind: panelwindow.PanelLocationRetained, GroupID: "right"})
 	require.NoError(t, err)
-	allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+	allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.Empty(t, registry.workspace.Snapshot("cluster-1").Panels)
@@ -246,7 +327,7 @@ func TestClosingDuplicateClusterViewsRecordsRemovalBeforeCheckingTheFinalView(t 
 	backend.windowClusters[peer] = []string{"cluster-1"}
 	var closed []string
 	registry.closeWindow = func(name string) bool { closed = append(closed, name); return true }
-	allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+	allowed, err := registry.closeTestView(context.Background(), source, "cluster-1")
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.NotContains(t, backend.WindowClusterIDs(source), "cluster-1", "the first view must leave before another close checks whether it is last")
@@ -258,7 +339,7 @@ func TestClosingDuplicateClusterViewsRecordsRemovalBeforeCheckingTheFinalView(t 
 		}
 		return true
 	}
-	allowed, err = registry.CloseClusterView(context.Background(), peer, "cluster-1")
+	allowed, err = registry.closeTestView(context.Background(), peer, "cluster-1")
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.ElementsMatch(t, windows[:2], closed)

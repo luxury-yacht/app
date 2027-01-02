@@ -1,20 +1,5 @@
-/*
- * backend/refresh/snapshot/node_ingest_source.go
- *
- * The node read path after the node cut. Node is an owned-reflector ingest kind: the shared
- * factory no longer caches the typed *corev1.Node. The nodes domain now serves each node's
- * projected OWN-fields NodeSummary (the Bundle Table half) from a per-cluster maintained store
- * fed by the node reflector's Sink (see RegisterNodeDomain), NOT through this source; what the
- * nodes domain still reads here is only the node store's revision for its version. The
- * cluster-overview domain reads each node's nodeOverviewFact (the Bundle Aggregate half) keyed
- * off NodeGVR via nodeOverviewFactsFromIngest. The nodes domain re-joins per-node pod aggregates
- * + metrics onto the own-rows at serve (reaggregateNodeSummary), reproducing the pre-cut node
- * row byte for byte; the overview sums the facts.
- *
- * The projected rows carry no per-object resourceVersion, so a domain folds the store's
- * revision (its change count) into its version instead.
- */
-
+// The overview reads compact Node facts while the Nodes view uses the
+// maintained table. Both use the source revision to detect updates.
 package snapshot
 
 import (
@@ -48,7 +33,7 @@ func nodeOverviewFactsFromIngest(source nodeIngestSource) []nodeOverviewFact {
 		if !ok {
 			continue
 		}
-		fact, ok := bundle.Aggregate.(nodeOverviewFact)
+		fact, ok := nodeObservation.Read(bundle.Facts)
 		if !ok {
 			continue
 		}

@@ -167,10 +167,10 @@ export interface GeneratedRefreshDomainPolicy {
     resourceStream: boolean;
     bypassSingleflight: boolean;
   };
+  timing: { interval: number; timeout: number; periodic: boolean };
   frontend: {
     orchestrator: GeneratedRefreshOrchestratorKind;
     diagnosticsStream: GeneratedRefreshDiagnosticsStream | null;
-    timing: { interval: number; timeout: number };
     priority: number | null;
     registrationOrder: number;
   };
@@ -200,6 +200,7 @@ export const REFRESH_DOMAIN_POLICIES = [
 			domain.backendResourceStream,
 			domain.backendBypassSingleflight,
 		)
+		fmt.Fprintf(out, "    timing: { interval: %d, timeout: %d, periodic: %t },\n", domain.queryTimingInterval, domain.queryTimingTimeout, domain.periodic)
 		out.WriteString("    frontend: {\n")
 		fmt.Fprintf(out, "      orchestrator: %s,\n", quoteString(domain.frontendOrchestrator))
 		if domain.frontendDiagnosticsStream == "" {
@@ -207,10 +208,6 @@ export const REFRESH_DOMAIN_POLICIES = [
 		} else {
 			fmt.Fprintf(out, "      diagnosticsStream: %s,\n", quoteString(domain.frontendDiagnosticsStream))
 		}
-		fmt.Fprintf(out, "      timing: { interval: %d, timeout: %d },\n",
-			domain.frontendTimingInterval,
-			domain.frontendTimingTimeout,
-		)
 		if domain.frontendHasPriority {
 			fmt.Fprintf(out, "      priority: %d,\n", domain.frontendPriority)
 		} else {
@@ -715,7 +712,7 @@ func (r *renderer) walkStruct(typeOf reflect.Type) error {
 
 func (r *renderer) walkType(typeOf reflect.Type) error {
 	typeOf = indirect(typeOf)
-	if isSpecialType(typeOf) || r.enums[typeOf].name != "" {
+	if typeOf == snapshotEnvelopeType || isSpecialType(typeOf) || r.enums[typeOf].name != "" {
 		return nil
 	}
 	if typeOf.Name() != "" && typeOf.PkgPath() != "" && typeOf.Kind() != reflect.Struct {
@@ -840,6 +837,9 @@ func (r *renderer) typeScriptTypeWithOuterNull(typeOf reflect.Type, outerNullabl
 }
 
 func (r *renderer) namedTypeScriptType(typeOf reflect.Type, outerNullable bool) (string, bool, error) {
+	if typeOf == snapshotEnvelopeType {
+		return "RefreshSnapshot<unknown>", true, nil
+	}
 	if special, ok := specialTypeScriptType(typeOf); ok {
 		if specialTypeCanMarshalNull(typeOf) {
 			return nullableTypeScriptType(special, outerNullable), true, nil

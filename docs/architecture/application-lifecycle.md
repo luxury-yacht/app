@@ -38,8 +38,39 @@ with its guard and flush order under [Close ordering](../frontend/dockable-panel
 - Workspace windows are peers named `workspace-N`; none is privileged.
   `appwindow.Registry` owns creation, focus order, readiness, and close
   accounting. Focus only updates recency; it never refreshes or selects.
-- Cluster workspace commands carry the window name. Events reach every window, so
-  targeted ones carry the sender and the others ignore them.
+- An ordinary peer inherits the union of tabs and panel references at
+  registration, before renderer startup. A tab that lost its last owner
+  can still be disconnecting and must stay out of the new window.
+  Search path removal and Factory Reset take the same admission lock
+  to identify affected windows. Until the change commits or
+  is cancelled, new ordinary peers and new views or panels of those clusters
+  are refused. A loading peer that becomes ready during approval cancels it.
+- `panelwindow.WorkspaceDirectory` holds each window's ordered cluster IDs,
+  [navigation](../frontend/navigation.md#window-navigation), table layouts and
+  panel placements under one lock. A descriptor reads one revision. Reload
+  keeps it in process memory. Native close drops the window and releases its
+  cluster views. Keep credentials, rows, drafts and session content out of it.
+- A replacement page withdraws readiness and retires the previous writer
+  before reading its descriptor. If withdrawal fails, page startup stops
+  before any descriptor read. A renderer may select clusters during
+  bootstrap. The selection coordinator rechecks the page after queueing and
+  commits membership in the directory. A renderer cannot add members with a
+  navigation edit or a panel arrangement.
+- A new selection waits for all in-flight closes in its window, including
+  those started while it waited. Resume queued selections in request order.
+  An activation reply cannot restore membership removed by a later request.
+- `ApplyWorkspaceCommand` checks the Wails caller, admitted page and increasing
+  sequence. An invalid field rejects the whole edit. A cluster transfer
+  validates both participants and commits panels, route, layout and source
+  removal together. Events addressed to one window carry its name.
+- Reset All Views clears shared defaults and replaces all live table layouts
+  with explicit empty layouts before notifying windows. The directory advances
+  a table revision that fences late writes, moves and captures across windows.
+  Reset leaves saved named workspaces, current routes and page identities intact.
+- Tab, window and application close drain queued edits. A rejected navigation,
+  tab-order or table checkpoint is reported but cannot veto close. Panel
+  placement, close commands and unsaved-work guards still have to succeed.
+  Capture and transfer require a successful checkpoint.
 - Persist logical position, size, and maximized state, never screen IDs or
   physical pixels, and check them against current work areas on restore.
 - Windows and Linux windows are frameless with app-drawn chrome and menus; macOS
@@ -94,26 +125,35 @@ plugins enforce both.
 - **App window:** closing releases that view's cluster tabs. Docked panels stay
   in the directory and floating panels stay open.
 - **Cluster tab:** closing the last view asks every ready panel window of the
-  cluster first. Any denial or changed participant cancels the close.
+  cluster first. Any denial or changed participant cancels the close. After
+  waiting in the selection queue, recheck the initiating page, approvals
+  and whether a peer still owns the cluster. The last view releases its
+  approved panel references with the tab. Acknowledge that selection before
+  slow runtime cleanup so another window cannot inherit a closing panel.
 - **Panel window:** the native close is cancelled and routed through its
   renderer's guard, then removes its panels from the directory.
 - **Quit:** every ready window must approve one preflight before anything
-  closes. Never quit by closing views one at a time, because each close gives up
+  closes. Approval belongs to that registration of the window's guards.
+  Recheck the ready participants before committing quit or replacing the
+  current workspace. A late arrival, withdrawal or replacement invalidates
+  the approvals. Never quit by closing views one at a time, because each close gives up
   part of the selection the next launch restores.
 - A window is asked only while its renderer has announced readiness since its
   last page load. One that cannot answer, such as a crash screen, is closed
   without being asked, and losing readiness after being asked ends the request.
 - Geometry is saved before the last app window is destroyed, and the persistence
   flush runs once.
-- Shutdown order in `ServiceShutdown` matters: updates, the cluster-runtime
-  intent consumer, auth recovery, runtime operations, the kubeconfig watcher,
-  then refresh and catalog. Consumers stop before the producers that feed them.
+- `ServiceShutdown` stops updates and enters the same teardown as the
+  [headless host](backend-services.md#running-without-a-desktop). Stop the
+  intent consumer, auth recovery, runtime operations and the kubeconfig watcher
+  in that order. Retire refresh and catalog generations before sealing sessions
+  and cancelling remaining work and slow-loading timers.
 
 ## Named Workspaces
 
 Opening a saved workspace closes the current windows and then loads the saved
-ones (`internal/appwindow/named_workspace_restore.go`). There is deliberately no
-staging and no rollback of closed windows.
+ones (`internal/appwindow/named_workspace_restore.go`). Closed windows cannot be
+rolled back.
 
 - Everything that can refuse runs before the current windows close: a workspace
   with nothing left to restore, a denied close guard, a window that opened
@@ -128,15 +168,45 @@ staging and no rollback of closed windows.
   presented windows. Until then cluster closes and tab moves are refused. New windows
   and another switch are refused until cleanup finishes, because a new window takes
   the whole selection.
-- Save and switch need every window ready and no cluster view moving. Replace,
-  rename, delete, and open name the saved revision, so a stale dialog is refused.
+- Save and switch need every window ready and no cluster view moving. Each
+  app window waits for tab admission and flushes queued edits and table saves.
+  The workspace writer supplies the confirmed tab order, current selection
+  and routes together with the page and sequence for that capture.
+  A later edit in a window that already answered invalidates the capture.
+  After assembling all windows, recheck the directory revision and every
+  participating renderer's page and readiness. A reload can replace a
+  renderer without changing the directory contents.
+- Restore loads the saved tab order, routes, table layouts and panels into
+  the directory before creating the native windows. A Global window keeps its
+  selected tab, but only its visible dock can put that cluster in the foreground.
+  The same directory projection mounts panels on restore and reload. The
+  restore event lists the expected clusters and docks so the renderer can
+  verify membership, size the docks and acknowledge mounted groups.
+- Replace, rename, delete and open name the saved revision, so a stale
+  dialog is refused.
 
 ## Factory Reset
 
-`DataManagementCoordinator` runs each owner's reset in order. Only when all
-succeed are the config and cache roots (`internal/appstate.Manifest`) and the
-frontend's storage cleared; a partial failure keeps recovery data. Updater
-artifacts are separate ([updates](../workflows/application-updates.md#factory-reset)).
+`DataManagementCoordinator` holds the workspace selection queue while it
+resets the app. Before any owner deletes data, all affected windows must
+allow cluster removal. This uses the same panel checks as removing a
+kubeconfig search path. A refusal releases the other clusters unchanged.
+Approvals belong to the renderer pages that gave them. If a page reloads
+while another window or cluster is still deciding, the entire request is
+cancelled before the settings change begins.
+
+The UI state owner clears saved table defaults and advances the shared
+layout revision under the same lock. It then notifies every window.
+An outstanding save or deletion using the old revision cannot change
+the new defaults.
+
+After the owners succeed, the coordinator clears the config and cache
+roots (`internal/appstate.Manifest`). Only a successful reset retires all
+workspace pages and broadcasts `settings:factory-reset`. Each window
+stops its checkpoint writer, discards pending table saves, clears its
+overrides and browser storage, and reloads. A partial failure keeps
+recovery data. Updater artifacts are separate
+([updates](../workflows/application-updates.md#factory-reset)).
 
 ## Development Inspector On macOS
 

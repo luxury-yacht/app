@@ -85,7 +85,9 @@ func TestReplicaSetServiceReplicaSet(t *testing.T) {
 		podB.OwnerReferences[0].Controller = ptr.To(true)
 	}
 
-	client := cgofake.NewClientset(deployment.DeepCopy(), replicaSet.DeepCopy(), podA.DeepCopy(), podB.DeepCopy())
+	unverified := podA.DeepCopy()
+	unverified.Name, unverified.OwnerReferences[0].UID = "web-unverified", ""
+	client := cgofake.NewClientset(deployment.DeepCopy(), replicaSet.DeepCopy(), podA.DeepCopy(), podB.DeepCopy(), unverified)
 	deps := testsupport.NewResourceDependencies(
 		testsupport.WithDepsKubeClient(client),
 	)
@@ -168,5 +170,17 @@ func TestReplicaSetServiceReplicaSetInactiveRevision(t *testing.T) {
 	}
 	if details.IsActive {
 		t.Fatalf("expected ReplicaSet to be inactive")
+	}
+
+	// A revision comparison with a replacement Deployment cannot determine
+	// the activity of the previous Deployment's ReplicaSet.
+	replicaSet.OwnerReferences[0].UID = "old"
+	deployment.UID = "new"
+	service = replicaset.NewService(testsupport.NewResourceDependencies(
+		testsupport.WithDepsKubeClient(cgofake.NewClientset(deployment, replicaSet)),
+	))
+	details, err = service.ReplicaSet(t.Context(), replicaSet.Namespace, replicaSet.Name)
+	if err != nil || !details.IsActive {
+		t.Fatalf("a replacement Deployment hid the old ReplicaSet's utilization: %v", err)
 	}
 }

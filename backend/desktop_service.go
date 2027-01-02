@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -30,13 +32,13 @@ type FavoritesCommands interface {
 
 // UIStateCommands is the frontend command surface owned by UIStateStore.
 type UIStateCommands interface {
-	ClearGridTablePersistence() (int, error)
-	DeleteGridTablePersistence(string) error
-	DeleteGridTablePersistenceEntries([]string) error
+	ClearGridTablePersistence() (TableLayoutReset, error)
+	DeleteGridTablePersistence(string, uint64) error
+	DeleteGridTablePersistenceEntries([]string, uint64) error
 	GetClusterTabOrder() ([]string, error)
 	GetGridTablePersistence() (map[string]json.RawMessage, error)
 	SetClusterTabOrder([]string) error
-	SetGridTablePersistence(string, json.RawMessage) error
+	SetGridTablePersistence(string, json.RawMessage, uint64) error
 }
 
 // NamedWorkspaceCommands owns the desktop snapshot workflow.
@@ -44,7 +46,7 @@ type NamedWorkspaceCommands interface {
 	OpenNamedWorkspace(context.Context, string, string, string) error
 	AcknowledgeNamedWorkspaceRestore(string, string) error
 	SaveNamedWorkspace(context.Context, string, string, bool, string) error
-	SubmitNamedWorkspaceCapture(string, string, panelwindow.NamedWorkspaceAppView, string) error
+	SubmitNamedWorkspaceCapture(string, string, panelwindow.NamedWorkspaceAppView, string, panelwindow.WorkspaceCursor) error
 	ListNamedWorkspaces() ([]panelwindow.NamedWorkspaceEntry, error)
 	DeleteNamedWorkspace(string, string) error
 	RenameNamedWorkspace(string, string, string) error
@@ -57,7 +59,6 @@ type PreferencesCommands interface {
 	DeleteTheme(string) error
 	GetAppSettings() (*AppSettings, error)
 	GetCostProviders() (CostProviderSettings, error)
-	GetKubeconfigSearchPaths() ([]string, error)
 	GetThemes() ([]Theme, error)
 	GetZoomLevel() int
 	MatchThemeForCluster(string) (*Theme, error)
@@ -97,7 +98,7 @@ type WorkspaceCommands interface {
 	GetClusterWorkspaceStateForWindow(string) ClusterWorkspaceState
 	GetSelectionDiagnostics() (*SelectionDiagnostics, error)
 	SetClusterAllowedNamespaces(string, []string) ([]string, error)
-	SetKubeconfigSearchPaths([]string) error
+	SetKubeconfigSearchPath(string, bool) error
 }
 
 // ClusterRuntimeCommands is the frontend command surface owned by ClusterRuntimeManager.
@@ -329,16 +330,16 @@ func (s *DesktopService) UpdateFavorite(favorite Favorite) error {
 	return s.favorites.UpdateFavorite(favorite)
 }
 
-func (s *DesktopService) ClearGridTablePersistence() (int, error) {
+func (s *DesktopService) ClearGridTablePersistence() (TableLayoutReset, error) {
 	return s.uiState.ClearGridTablePersistence()
 }
 
-func (s *DesktopService) DeleteGridTablePersistence(key string) error {
-	return s.uiState.DeleteGridTablePersistence(key)
+func (s *DesktopService) DeleteGridTablePersistence(key string, revision uint64) error {
+	return s.uiState.DeleteGridTablePersistence(key, revision)
 }
 
-func (s *DesktopService) DeleteGridTablePersistenceEntries(keys []string) error {
-	return s.uiState.DeleteGridTablePersistenceEntries(keys)
+func (s *DesktopService) DeleteGridTablePersistenceEntries(keys []string, revision uint64) error {
+	return s.uiState.DeleteGridTablePersistenceEntries(keys, revision)
 }
 
 func (s *DesktopService) GetClusterTabOrder() ([]string, error) {
@@ -353,8 +354,8 @@ func (s *DesktopService) SetClusterTabOrder(order []string) error {
 	return s.uiState.SetClusterTabOrder(order)
 }
 
-func (s *DesktopService) SetGridTablePersistence(key string, payload json.RawMessage) error {
-	return s.uiState.SetGridTablePersistence(key, payload)
+func (s *DesktopService) SetGridTablePersistence(key string, payload json.RawMessage, revision uint64) error {
+	return s.uiState.SetGridTablePersistence(key, payload, revision)
 }
 
 func (s *DesktopService) CreateTheme(theme Theme) error {
@@ -391,10 +392,6 @@ func (s *DesktopService) GetNodeCostEstimate(ctx context.Context, ref resourcemo
 
 func (s *DesktopService) GetClusterCostReport(ctx context.Context, clusterID string) (ClusterCostReport, error) {
 	return s.nodeCosts.GetClusterCostReport(ctx, clusterID)
-}
-
-func (s *DesktopService) GetKubeconfigSearchPaths() ([]string, error) {
-	return s.preferences.GetKubeconfigSearchPaths()
 }
 
 func (s *DesktopService) GetThemes() ([]Theme, error) {
@@ -477,7 +474,13 @@ func (s *DesktopService) RestoreGlobalAttentionFindingType(clusterID, findingTyp
 	return s.attention.RestoreGlobalAttentionFindingType(clusterID, findingType)
 }
 
-func (s *DesktopService) ApplyClusterWorkspace(command ClusterWorkspaceCommand) ClusterWorkspaceResult {
+func (s *DesktopService) ApplyClusterWorkspace(ctx context.Context, command ClusterWorkspaceCommand) ClusterWorkspaceResult {
+	if err := validatePanelCommandCaller(ctx, command.WindowID); err != nil {
+		return clusterWorkspaceResult(ClusterWorkspaceState{}, err)
+	}
+	if command.Page <= 0 {
+		return clusterWorkspaceResult(ClusterWorkspaceState{}, panelwindow.ErrStaleWorkspaceEdit)
+	}
 	return s.workspace.ApplyClusterWorkspace(command)
 }
 
@@ -497,8 +500,8 @@ func (s *DesktopService) SetClusterAllowedNamespaces(clusterID string, namespace
 	return s.workspace.SetClusterAllowedNamespaces(clusterID, namespaces)
 }
 
-func (s *DesktopService) SetKubeconfigSearchPaths(paths []string) error {
-	return s.workspace.SetKubeconfigSearchPaths(paths)
+func (s *DesktopService) SetKubeconfigSearchPath(path string, included bool) error {
+	return s.workspace.SetKubeconfigSearchPath(path, included)
 }
 
 func (s *DesktopService) GetKubeconfigs() (KubeconfigDiscoveryResult, error) {

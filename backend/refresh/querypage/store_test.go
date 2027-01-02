@@ -317,7 +317,9 @@ func TestSearchWordsRequireEveryWord(t *testing.T) {
 // taking the page, so a limited page holds the best matches, not the first ones in
 // a sort order. Ties keep UID order; the total counts every match.
 func TestQueryRankedTakesTheBestMatchesBeforeTheLimit(t *testing.T) {
-	s := NewStore(podSchema())
+	schema := podSchema()
+	schema.SourceVersion = func(row podRow) string { return row.status }
+	s := NewStore(schema)
 	for i, nm := range []string{"api-a", "api-b", "api-c", "api", "web"} {
 		s.Upsert(podRow{uid: fmt.Sprintf("u%d", i), namespace: "default", name: nm, status: "Running"})
 	}
@@ -328,7 +330,12 @@ func TestQueryRankedTakesTheBestMatchesBeforeTheLimit(t *testing.T) {
 		return 1
 	}
 
-	page := s.QueryRanked(Query{ClusterID: "c", Signature: "sig", Sort: "name", Direction: Ascending, Limit: 2, Search: "api"}, exactFirst)
+	query := Query{ClusterID: "c", Signature: "sig", Sort: "name", Direction: Ascending, Limit: 2, Search: "api"}
+	page := s.QueryRanked(query, exactFirst)
+	regular, err := s.Query(query)
+	if err != nil || page.SourceRevision != regular.SourceRevision {
+		t.Fatalf("ranking changed the source revision for the same matches: %d, %d, %v", page.SourceRevision, regular.SourceRevision, err)
+	}
 
 	got := make([]string, 0, len(page.Rows))
 	for _, r := range page.Rows {

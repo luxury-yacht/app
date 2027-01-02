@@ -32,8 +32,8 @@ func (r *sharedWorkspaceBridgeRecorder) ClosePanelWorkspaceObject(windowName, cl
 func (r *sharedWorkspaceBridgeRecorder) RequestPanelView(windowName, clusterID, panelID string, request panelwindow.PanelViewRequest) error {
 	return r.record(windowName, clusterID, panelID, request)
 }
-func (r *sharedWorkspaceBridgeRecorder) PublishDockedPanels(windowName string, groups []panelwindow.WorkspaceGroup) error {
-	return r.record(windowName, groups)
+func (r *sharedWorkspaceBridgeRecorder) ApplyWorkspaceCommand(windowName string, edit panelwindow.WorkspaceEdit) (uint64, error) {
+	return 42, r.record(windowName, edit)
 }
 func (r *sharedWorkspaceBridgeRecorder) OpenClusterWindow(windowName, clusterID string) error {
 	return r.record(windowName, clusterID)
@@ -54,6 +54,7 @@ func (r *sharedWorkspaceBridgeRecorder) FailClusterTabTransfer(windowName, id st
 func TestSharedWorkspaceBridgePreservesIdentityAndReportsUnboundRegistry(t *testing.T) {
 	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "api", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: "production", Version: "v1", Kind: "Pod", Namespace: "payments", Name: "api"}}
 	groups := []panelwindow.WorkspaceGroup{{ClusterID: "production", GroupID: "right", Tabs: []panelwindow.TabSnapshot{tab}, ActivePanelID: tab.PanelID}}
+	edit := panelwindow.WorkspaceEdit{Page: 1, Sequence: 2, Views: &panelwindow.WorkspaceViews{Revision: 4}, Docked: &groups}
 	viewRequest := panelwindow.PanelViewRequest{View: "yaml", EditYAML: true}
 	request := panelwindow.ClusterTabTransferRequest{TransferID: "transfer-1", SourceWindowName: "workspace-1", TargetWindowName: "workspace-2", ClusterID: "production"}
 	snapshot := panelwindow.ClusterViewSnapshot{SchemaVersion: 1, ViewState: "{}"}
@@ -63,12 +64,12 @@ func TestSharedWorkspaceBridgePreservesIdentityAndReportsUnboundRegistry(t *test
 		want []any
 	}{
 		{"CloseClusterView", func(bridge *Bridge) error {
-			allowed, err := bridge.CloseClusterView(context.Background(), "workspace-1", "production")
+			allowed, err := bridge.CloseClusterView(context.Background(), "workspace-1", "production", 7)
 			if err == nil {
 				require.True(t, allowed)
 			}
 			return err
-		}, []any{"workspace-1", "production"}},
+		}, []any{"workspace-1", "production", int64(7)}},
 		{"AcknowledgeClusterPanelClose", func(bridge *Bridge) error {
 			return bridge.AcknowledgeClusterPanelClose("workspace-1", "close-1", false)
 		}, []any{"workspace-1", "close-1", false}},
@@ -94,7 +95,13 @@ func TestSharedWorkspaceBridgePreservesIdentityAndReportsUnboundRegistry(t *test
 		{"RequestPanelView", func(bridge *Bridge) error {
 			return bridge.RequestPanelView("workspace-1", "production", "api", viewRequest)
 		}, []any{"workspace-1", "production", "api", viewRequest}},
-		{"PublishDockedPanels", func(bridge *Bridge) error { return bridge.PublishDockedPanels("workspace-1", groups) }, []any{"workspace-1", groups}},
+		{"ApplyWorkspaceCommand", func(bridge *Bridge) error {
+			revision, err := bridge.ApplyWorkspaceCommand("workspace-1", edit)
+			if err == nil {
+				require.Equal(t, uint64(42), revision)
+			}
+			return err
+		}, []any{"workspace-1", edit}},
 		{"OpenClusterWindow", func(bridge *Bridge) error {
 			return bridge.OpenClusterWindow("workspace-1", "production")
 		}, []any{"workspace-1", "production"}},
@@ -125,8 +132,8 @@ func TestSharedWorkspaceBridgePreservesIdentityAndReportsUnboundRegistry(t *test
 	}
 }
 
-func (r *sharedWorkspaceBridgeRecorder) CloseClusterView(ctx context.Context, windowName, clusterID string) (bool, error) {
-	return true, r.record(windowName, clusterID)
+func (r *sharedWorkspaceBridgeRecorder) CloseClusterView(ctx context.Context, windowName, clusterID string, page int64) (bool, error) {
+	return true, r.record(windowName, clusterID, page)
 }
 func (r *sharedWorkspaceBridgeRecorder) AcknowledgeClusterPanelClose(windowName, transactionID string, allowed bool) error {
 	return r.record(windowName, transactionID, allowed)

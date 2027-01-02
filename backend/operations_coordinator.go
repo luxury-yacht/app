@@ -22,7 +22,7 @@ import (
 // plus the refresh-owned retry telemetry projection.
 type OperationsClusterAccess interface {
 	ResolveClusterDependencies(string) (common.Dependencies, string, error)
-	FetchPodWithRetry(context.Context, string, string, func(context.Context) (*corev1.Pod, error)) (*corev1.Pod, error)
+	FetchPodWithRetry(context.Context, common.Dependencies, string, func(context.Context) (*corev1.Pod, error)) (*corev1.Pod, error)
 }
 
 // OperationsPermissionCheck carries the complete Kubernetes identity needed by
@@ -288,7 +288,7 @@ func (o *OperationsCoordinator) publishEvent(name string, args ...interface{}) {
 
 type operationsClusterAccessFuncs struct {
 	resolve  func(string) (common.Dependencies, string, error)
-	fetchPod func(context.Context, string, string, func(context.Context) (*corev1.Pod, error)) (*corev1.Pod, error)
+	fetchPod func(context.Context, common.Dependencies, string, func(context.Context) (*corev1.Pod, error)) (*corev1.Pod, error)
 }
 
 func (a operationsClusterAccessFuncs) ResolveClusterDependencies(clusterID string) (common.Dependencies, string, error) {
@@ -297,11 +297,11 @@ func (a operationsClusterAccessFuncs) ResolveClusterDependencies(clusterID strin
 
 func (a operationsClusterAccessFuncs) FetchPodWithRetry(
 	ctx context.Context,
-	clusterID string,
+	deps common.Dependencies,
 	target string,
 	fetch func(context.Context) (*corev1.Pod, error),
 ) (*corev1.Pod, error) {
-	return a.fetchPod(ctx, clusterID, target, fetch)
+	return a.fetchPod(ctx, deps, target, fetch)
 }
 
 func newApplicationOperationsCoordinator(
@@ -315,14 +315,16 @@ func newApplicationOperationsCoordinator(
 	return NewOperationsCoordinator(OperationsCoordinatorDependencies{
 		ClusterAccess: operationsClusterAccessFuncs{
 			resolve: runtimeManager.resolveClusterDependencies,
-			fetchPod: func(ctx context.Context, clusterID, target string, fetch func(context.Context) (*corev1.Pod, error)) (*corev1.Pod, error) {
+			fetchPod: func(ctx context.Context, deps common.Dependencies, target string, fetch func(context.Context) (*corev1.Pod, error)) (*corev1.Pod, error) {
 				return executeWithRetry(ctx, resourceRetryDependencies{
-					recordSuccess: runtimeManager.recordClusterTransportSuccess,
-					recordFailure: runtimeManager.recordClusterTransportFailure,
-					telemetry:     func() resourceRetryTelemetry { return refreshProjection.currentTelemetry() },
-					logger:        logger,
-					clusterName:   runtimeManager.clusterNameForID,
-				}, clusterID, "pod-shell", target, fetch)
+					recordSuccess: func(id string) { runtimeManager.sessions.transportSucceeded(id, deps.KubernetesClient) },
+					recordFailure: func(id, reason string, err error) {
+						runtimeManager.recordClusterTransportFailure(id, deps.KubernetesClient, reason, err)
+					},
+					telemetry:   func() resourceRetryTelemetry { return refreshProjection.currentTelemetry() },
+					logger:      logger,
+					clusterName: runtimeManager.clusterNameForID,
+				}, deps.ClusterID, "pod-shell", target, fetch)
 			},
 		},
 		Permissions: defaultOperationsPermissionChecker{},

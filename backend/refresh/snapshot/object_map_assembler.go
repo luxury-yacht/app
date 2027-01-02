@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 )
 
 type objectMapAssembler struct {
@@ -17,10 +18,8 @@ func (b *objectMapBuilder) newObjectMapAssembler(ctx context.Context) *objectMap
 	meta := ClusterMetaFromContext(ctx)
 	index := newObjectMapIndex(meta, b.allowedNamespaces)
 	index.catalog = b.catalog()
-	index.collectTyped(objectMapTypedSource{
-		permissions: b.permissions,
-		ingest:      b.ingest,
-	})
+	index.grants, _ = domainpermissions.AllowedResourcesFromContext(ctx, objectMapDomain)
+	index.collectTyped(b.ingest)
 	index.enrichActionFacts(b.ingest)
 	return &objectMapAssembler{
 		meta:  meta,

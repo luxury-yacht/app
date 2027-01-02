@@ -151,9 +151,6 @@ const activeOperationKeys = (
       .map((operation) => runtimeOperationKey(operation.clusterId, operation.id))
   );
 
-const isClusterMatch = (clusterId: string | undefined, selectedClusterId?: string | null) =>
-  !selectedClusterId || clusterId === selectedClusterId;
-
 const keepActiveShellSessions = (
   sessions: ShellSessionInfo[],
   operations: RuntimeOperation[],
@@ -265,13 +262,17 @@ function getPortForwardStatusPriority(status: PortForwardStatus): number {
 
 export function selectRuntimeOperationRows(
   state: RuntimeOperationStatusState,
-  selectedClusterId?: string | null
+  selectedClusterId: string
 ): RuntimeOperationRows {
-  const clusterShellSessions = state.shellSessions.filter((session) =>
-    isClusterMatch(session.clusterId, selectedClusterId)
+  // The backend publishes process-wide lists, even to an empty window.
+  if (!selectedClusterId) {
+    return { shellSessions: [], portForwardSessions: [] };
+  }
+  const clusterShellSessions = state.shellSessions.filter(
+    (session) => session.clusterId === selectedClusterId
   );
-  const clusterPortForwards = state.portForwardSessions.filter((session) =>
-    isClusterMatch(session.clusterId, selectedClusterId)
+  const clusterPortForwards = state.portForwardSessions.filter(
+    (session) => session.clusterId === selectedClusterId
   );
 
   return {

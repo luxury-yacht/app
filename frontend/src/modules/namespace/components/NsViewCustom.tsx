@@ -110,7 +110,7 @@ const CustomViewGrid: React.FC<CustomViewProps> = React.memo(
     const showNamespaceFilter = namespace === ALL_NAMESPACES_SCOPE;
     const diagnosticsLabel = `${namespace === ALL_NAMESPACES_SCOPE ? 'All Namespaces' : 'Namespace'} ${config.label}`;
 
-    const persistenceState = useNamespaceGridTablePersistence<CustomResourceData>({
+    const persistence = useNamespaceGridTablePersistence<CustomResourceData>({
       viewId: config.viewId,
       namespace,
       columns,
@@ -120,9 +120,9 @@ const CustomViewGrid: React.FC<CustomViewProps> = React.memo(
       filterOptions: { isNamespaceScoped: namespace !== ALL_NAMESPACES_SCOPE },
       pageSizeOptions: TABLE_PAGE_SIZE_OPTIONS,
     });
-    const persistence = persistenceState.persistence;
 
     const catalog = useCatalogBackedCustomResourceRows({
+      focusViewId: config.viewId,
       clusterId: selectedClusterId,
       resourceFamily,
       namespace,

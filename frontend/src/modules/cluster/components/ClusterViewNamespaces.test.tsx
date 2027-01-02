@@ -16,7 +16,7 @@
 
 import { OBJECT_ACTION_IDS } from '@shared/actions/objectActionContract';
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { eventBus } from '@/core/events';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { DomainPayloadMap, NamespaceMetric, NamespaceSummary } from '@/core/refresh/types';
@@ -243,10 +243,6 @@ const inCluster = (identity: ObjectIdentity) => ({
   ...identity,
 });
 
-afterEach(() => {
-  vi.useRealTimers();
-});
-
 describe('ClusterViewNamespaces', () => {
   it('shows each namespace’s workload, warning, utilization, and quota signals, telling zero from missing', async () => {
     startCluster();
@@ -452,15 +448,12 @@ describe('ClusterViewNamespaces', () => {
   );
 
   it('keeps the listed namespaces, without a loading state, while the list refreshes', async () => {
-    vi.useFakeTimers();
     await start();
     const parked = holdNamespaceReads(() => [namespaceRow('billing'), namespaceRow('payments')]);
 
     // A namespace is added; the domain rings its object clock.
     await act(async () => {
       app.streams.ring('namespaces', namespacesScope(), 'object', 'v2');
-      // Signals apply after the stream's coalescing window (resourceStreamManager.ts).
-      await vi.advanceTimersByTimeAsync(200);
     });
     await app.settle();
     expect(parked).toHaveLength(1);

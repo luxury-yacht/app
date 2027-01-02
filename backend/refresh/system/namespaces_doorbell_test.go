@@ -34,7 +34,7 @@ func TestNamespaceNotifierInvalidatesCacheThenBroadcastsDoorbell(t *testing.T) {
 		},
 	}))
 	service := snapshot.NewServiceWithPermissions(reg, nil, snapshot.ClusterMeta{ClusterID: "c1"}, nil)
-	manager := resourcestream.NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"}, service.InvalidateDomainCache)
+	manager := resourcestream.NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"}, service.Queries)
 	defer manager.Stop()
 	selector, err := resourcestream.ParseStreamSelector("c1", "namespaces", "")
 	require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestNamespacesDoorbellInvokesObserverAfterBroadcast(t *testing.T) {
 		},
 	}))
 	service := snapshot.NewServiceWithPermissions(reg, nil, snapshot.ClusterMeta{ClusterID: "c1"}, nil)
-	manager := resourcestream.NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"}, service.InvalidateDomainCache)
+	manager := resourcestream.NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"}, service.Queries)
 	defer manager.Stop()
 	selector, err := resourcestream.ParseStreamSelector("c1", "namespaces", "")
 	require.NoError(t, err)

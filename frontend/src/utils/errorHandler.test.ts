@@ -69,6 +69,19 @@ describe('ErrorHandler', () => {
     }
   });
 
+  it('does not recommend replaying a timed-out write whose outcome is unknown', () => {
+    const failure = bindingRejection(
+      makeErrorStatus('DeadlineExceeded', 'No answer', {
+        retryable: false,
+        expected: true,
+        userAction: true,
+      })
+    );
+    const details = handler.describe(failure);
+    expect(details.retryable).toBe(false);
+    expect(details.suggestions).toEqual([]);
+  });
+
   // Behavior comes from the status, never from words in the message.
   it.each([
     'permission denied',

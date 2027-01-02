@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { collectSuppressionErrors, readSourceFiles } from './check-biome-suppressions.mjs';
 
@@ -44,6 +47,27 @@ describe('Biome inline suppression policy', () => {
     ]);
   });
 
+  it('keeps the Wails boundary mandatory even for an exact suppression with a rationale', () => {
+    const errors = collectSuppressionErrors([
+      {
+        file: 'src/feature.mts',
+        content: '// biome-ignore lint/style/noRestrictedImports: local adapter',
+      },
+    ]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('noRestrictedImports');
+  });
+
+  it('checks comment directives independently of strings, examples and preceding comments', () => {
+    const file = 'src/help.tsx';
+    const example = 'const help = "biome-ignore-all lint: an example";';
+    expect(collectSuppressionErrors([{ file, content: example }])).toEqual([]);
+    const content = `${example}\n/* biome-ignore lint/a11y/noAutofocus: input */ // biome-ignore lint/style/noRestrictedImports: bypass`;
+    const errors = collectSuppressionErrors([{ file, content }]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('noRestrictedImports');
+  });
+
   it('accepts exact rules with a rationale', () => {
     const errors = collectSuppressionErrors([
       {
@@ -58,12 +82,31 @@ describe('Biome inline suppression policy', () => {
 });
 
 describe('Biome source inventory', () => {
+  it('checks all TypeScript variants, including hand-written helpers called bindings', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'ly-suppression-'));
+    try {
+      mkdirSync(path.join(root, 'src/bindings'), { recursive: true });
+      for (const name of ['read.mts', 'read.cts', 'bindings/helper.ts']) {
+        writeFileSync(path.join(root, 'src', name), '');
+      }
+      expect(
+        readSourceFiles(root)
+          .map(({ file }) => file)
+          .sort()
+      ).toEqual(['src/bindings/helper.ts', 'src/read.cts', 'src/read.mts']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('covers root and JSON files while excluding generated and dependency trees', () => {
     const files = readSourceFiles(process.cwd()).map(({ file }) => file);
 
     expect(files).toEqual(
       expect.arrayContaining(['index.html', 'vite.config.ts', 'vitest.setup.ts', 'biome.jsonc'])
     );
+    expect(files).toContain('scripts/check-biome-suppressions.mjs');
+    expect(files).toContain('scripts/check-biome-suppressions.test.mjs');
     expect(files).not.toContain('package-lock.json');
     expect(files).not.toContain('src/core/refresh/types.generated.ts');
     expect(files.some((file) => file.startsWith('node_modules/'))).toBe(false);

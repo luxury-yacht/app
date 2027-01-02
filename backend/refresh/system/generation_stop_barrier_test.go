@@ -1,7 +1,7 @@
 package system
 
 import (
-	"context"
+	"github.com/luxury-yacht/app/backend/refresh/livequery"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,7 +18,7 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
-	"github.com/luxury-yacht/app/backend/refresh/permissions"
+
 	"github.com/luxury-yacht/app/backend/refresh/resourcestream"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 )
@@ -26,7 +26,7 @@ import (
 // heldInvalidation blocks the first cache invalidation for one domain, so a
 // producer's ring is provably in flight while the generation stops.
 type heldInvalidation struct {
-	next    func(string)
+	*livequery.Engine
 	domain  string
 	armed   atomic.Bool
 	held    chan struct{}
@@ -35,17 +35,17 @@ type heldInvalidation struct {
 	calls   atomic.Int64
 }
 
-func newHeldInvalidation(next func(string), domain string) *heldInvalidation {
-	return &heldInvalidation{next: next, domain: domain, held: make(chan struct{}), release: make(chan struct{})}
+func newHeldInvalidation(next *livequery.Engine, domain string) *heldInvalidation {
+	return &heldInvalidation{Engine: next, domain: domain, held: make(chan struct{}), release: make(chan struct{})}
 }
 
-func (h *heldInvalidation) invalidate(domain string) {
+func (h *heldInvalidation) Invalidate(domain string) {
 	h.calls.Add(1)
 	if domain == h.domain && h.armed.CompareAndSwap(true, false) {
 		close(h.held)
 		<-h.release
 	}
-	h.next(domain)
+	h.Engine.Invalidate(domain)
 }
 
 func (h *heldInvalidation) unblock() {
@@ -69,13 +69,10 @@ func newBarrierHarness(t *testing.T, heldDomain string) *barrierHarness {
 	t.Helper()
 	meta := snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"}
 	client := fake.NewClientset()
-	checker := permissions.NewCheckerWithReview("c1", time.Minute, func(context.Context, string, string, string, string) (bool, error) {
-		return true, nil
-	})
 	reg := domain.New()
 	service := snapshot.NewServiceWithPermissions(reg, nil, meta, nil)
-	invalidation := newHeldInvalidation(service.InvalidateDomainCache, heldDomain)
-	manager := resourcestream.NewManager(nil, nil, meta, invalidation.invalidate)
+	invalidation := newHeldInvalidation(service.Queries, heldDomain)
+	manager := resourcestream.NewManager(nil, nil, meta, invalidation)
 	ingestManager := ingest.NewIngestManager(streamrows.ClusterMeta(meta), client, nil, nil)
 	require.True(t, ingestManager.RegisterReflector(snapshot.EventGVR, snapshot.EventGVK, snapshot.NewEventIngestProjector(meta), false))
 	_, err := snapshot.RegisterClusterEventsDomain(reg, ingestManager, meta, manager)
@@ -91,7 +88,6 @@ func newBarrierHarness(t *testing.T, heldDomain string) *barrierHarness {
 	eventStore.MarkSynced()
 	namespaceNotifier := snapshot.NewNamespaceChangeNotifier(nil, snapshot.NewNamespaceWorkloadTracker(nil), manager, nil)
 	detailsNotifier := snapshot.NewObjectDetailsChangeNotifier(manager)
-	manager.RegisterSources(permissions.NewGrants(checker), nil)
 	t.Cleanup(invalidation.unblock)
 	// Signal-only domains ring only scopes someone subscribed to.
 	for _, subscription := range []struct{ domain, scope string }{

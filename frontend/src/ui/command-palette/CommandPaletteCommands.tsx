@@ -19,7 +19,7 @@ import {
   kubeconfigFileName,
   kubeconfigSelectionText,
 } from '@modules/kubernetes/config/kubeconfigSelection';
-import { isAllNamespaces } from '@modules/namespace/constants';
+import { canNavigateNamespace, isAllNamespaces } from '@modules/namespace/constants';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import { FavoriteGenericIcon, FavoritePinIcon } from '@shared/components/icons/FavoriteIcons';
 import { ZoomInIcon, ZoomOutIcon } from '@shared/components/icons/ObjectMapIcons';
@@ -54,6 +54,7 @@ import { backend, type panelwindow } from '@/core/backend-api/models';
 import { requestContextRefresh } from '@/core/data-access';
 import { getWindowIdentity } from '@/core/desktop-runtime';
 import { eventBus } from '@/core/events';
+import { canOpenFavorite } from '@/core/navigation/favoriteRoute';
 import { GLOBAL_VIEW_DESCRIPTORS } from '@/core/navigation/viewRegistry';
 import { listNamedWorkspaces } from '@/core/persistence/namedWorkspaces';
 import {
@@ -694,7 +695,7 @@ export function useCommandPaletteCommands() {
     // Namespace views use `namespace-<view id>`, and a namespace can share a view's
     // name (cert-manager installs into `cert-manager`). Namespace names are DNS
     // labels and never contain ':', so this separator keeps the two id families apart.
-    return namespace.namespaces.map((ns) => ({
+    return namespace.namespaces.filter(canNavigateNamespace).map((ns) => ({
       id: `namespace:${ns.scope}`,
       label: ns.name,
       icon: <NamespaceIcon width={16} height={16} />,
@@ -731,29 +732,35 @@ export function useCommandPaletteCommands() {
   // Build commands from saved favorites so they appear as a searchable group.
   const favoriteCommands: Command[] = useMemo(
     () =>
-      favorites.map((fav) => ({
-        id: `fav-${fav.id}`,
-        label: fav.name,
-        icon: fav.clusterSelection ? (
-          <FavoritePinIcon width={16} height={16} />
-        ) : (
-          <FavoriteGenericIcon width={16} height={16} />
-        ),
-        category: 'Favorites',
-        action: () => {
-          navigateToFavorite(fav, {
-            selectedKubeconfigs,
-            selectedClusterId,
-            openKubeconfig,
-            setActiveKubeconfig,
-            getClusterMeta,
-            setPendingFavorite,
-          });
-        },
-        keywords: ['favorite', 'bookmark', fav.view, fav.namespace].filter(Boolean),
-      })),
+      favorites
+        .filter((fav) =>
+          canOpenFavorite(fav, { selectedClusterId, selectedKubeconfig }, namespace.namespaces)
+        )
+        .map((fav) => ({
+          id: `fav-${fav.id}`,
+          label: fav.name,
+          icon: fav.clusterSelection ? (
+            <FavoritePinIcon width={16} height={16} />
+          ) : (
+            <FavoriteGenericIcon width={16} height={16} />
+          ),
+          category: 'Favorites',
+          action: () => {
+            navigateToFavorite(fav, {
+              selectedKubeconfigs,
+              selectedClusterId,
+              openKubeconfig,
+              setActiveKubeconfig,
+              getClusterMeta,
+              setPendingFavorite,
+            });
+          },
+          keywords: ['favorite', 'bookmark', fav.view, fav.namespace].filter(Boolean),
+        })),
     [
       favorites,
+      namespace.namespaces,
+      selectedKubeconfig,
       selectedKubeconfigs,
       selectedClusterId,
       openKubeconfig,

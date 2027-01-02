@@ -15,16 +15,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// TestNewPodIngestProjectorBundleMatchesLivePaths proves the four-half bundle the
-// pod ingest projector builds is byte-equivalent, half by half, to what each live
-// consumer path builds from the typed pod:
-//
-//   - Table     == pods.BuildStreamSummary with no-data metrics (the maintained-store
-//     handler's projection);
-//   - Aggregate == projectPodAggregate with the SAME rsLister (the 3 domains' read);
-//   - Catalog   == objectcatalog.SummaryProjector for pods (the catalog's projection);
-//   - ObjectMap == objectmapnode.NewNodeProjector from the pod descriptor (the
-//     object-map's projection).
+// The shared Pod observation must preserve the individual projections
+// consumed by the table, aggregates, catalog and object map.
 func TestNewPodIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 	meta := ClusterMeta{ClusterID: "c-1", ClusterName: "prod"}
 
@@ -65,7 +57,7 @@ func TestNewPodIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 		},
 	}
 
-	project := NewPodIngestProjector(meta, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)})
+	project := fixturePodProjector(meta, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)})
 
 	streamMeta := meta // ClusterMeta is a type alias of streamrows.ClusterMeta
 	catalogProject := objectcatalog.SummaryProjector(meta.ClusterID, podres.Identity)
@@ -86,9 +78,9 @@ func TestNewPodIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 			t.Fatalf("Table half mismatch for %s/%s:\n got=%#v\nwant=%#v", pod.Namespace, pod.Name, bundle.Table, wantTable)
 		}
 
-		wantAgg := projectPodAggregate(pod, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)})
-		if gotAgg, ok := bundle.Aggregate.(streamrows.PodAggregate); !ok || gotAgg != wantAgg {
-			t.Fatalf("Aggregate half mismatch for %s/%s:\n got=%#v\nwant=%#v", pod.Namespace, pod.Name, bundle.Aggregate, wantAgg)
+		wantAgg := projectPodAggregate(pod, replicaSetOwnersFromSlice([]*appsv1.ReplicaSet{rsWithDeploy}))
+		if gotAgg, ok := streamrows.PodObservation.Read(bundle.Facts); !ok || gotAgg.PodAggregate != wantAgg {
+			t.Fatalf("retained fact mismatch for %s/%s:\n got=%#v\nwant=%#v", pod.Namespace, pod.Name, bundle.Facts, wantAgg)
 		}
 
 		wantCatalog, ok := catalogProject(pod).(objectcatalog.Summary)
@@ -107,13 +99,8 @@ func TestNewPodIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 		}
 
 		wantNode := nodeProject(meta.ClusterID, pod)
-		gotNode, ok := bundle.ObjectMap.(objectmapnode.Node)
-		if !ok {
-			t.Fatalf("ObjectMap half is %T, want objectmapnode.Node", bundle.ObjectMap)
-		}
-		if gotNode.Namespace != wantNode.Namespace || gotNode.Name != wantNode.Name || gotNode.UID != wantNode.UID ||
-			gotNode.CreationTimestamp != wantNode.CreationTimestamp {
-			t.Fatalf("ObjectMap node metadata mismatch for %s/%s:\n got=%#v\nwant=%#v", pod.Namespace, pod.Name, gotNode, wantNode)
+		if !reflect.DeepEqual(bundle.Relationships, &wantNode) {
+			t.Fatalf("relationships mismatch for %s/%s:\n got=%#v\nwant=%#v", pod.Namespace, pod.Name, bundle.Relationships, wantNode)
 		}
 	}
 }
@@ -121,7 +108,7 @@ func TestNewPodIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 // TestNewPodIngestProjectorRejectsNonPod proves a non-Pod object yields the typed
 // guard error so the ProjectingStore logs-once and skips it, never panicking.
 func TestNewPodIngestProjectorRejectsNonPod(t *testing.T) {
-	project := NewPodIngestProjector(ClusterMeta{ClusterID: "c-1"}, PodOwnerSources{})
+	project := NewPodIngestProjector(ClusterMeta{ClusterID: "c-1"})
 	if _, err := project(&corev1.ConfigMap{}); err == nil {
 		t.Fatal("expected error for non-Pod object, got nil")
 	}

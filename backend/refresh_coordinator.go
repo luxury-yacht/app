@@ -20,8 +20,8 @@ import (
 )
 
 type refreshClusterRuntime interface {
+	applyNamespaceReadiness(string, *system.Subsystem, snapshot.NamespaceWorkloadReadiness)
 	buildClusterClientsWithManager(context.Context, kubeconfigReading, ClusterMeta, *authstate.Manager) (*clusterClients, error)
-	buildNamespacesReadiness(*aggregateSnapshotService, string)
 	clientsAreOutdated(string, *clusterClients) bool
 	clusterClientsForID(string) *clusterClients
 	clusterLifecycleState(string) ClusterLifecycleState
@@ -41,7 +41,6 @@ type refreshClusterRuntime interface {
 
 type refreshClusterWorkspace interface {
 	markClusterWorkspaceChanged()
-	setClusterHealth(string, ClusterHealthState)
 	setClusterPausedAt(string, int64) bool
 }
 
@@ -93,10 +92,8 @@ type RefreshCoordinator struct {
 	// Clusters connect, reconnect and close side by side, and a route update from
 	// an older map would drop a cluster that was added meanwhile. Nothing may wait
 	// for a cluster, or for its services to stop, while it holds this lock.
-	refreshTopologyMu   sync.Mutex
-	refreshSubsystemsMu sync.RWMutex
-	refreshSubsystems   map[string]*system.Subsystem
-	refreshAggregates   atomic.Pointer[refreshAggregateHandlers]
+	refreshTopologyMu sync.Mutex
+	refreshAggregates atomic.Pointer[refreshAggregateHandlers]
 
 	refreshGenerationMu       sync.Mutex
 	refreshGenerationRuntimes map[*system.Subsystem]refreshGenerationRuntime
@@ -132,9 +129,6 @@ type RefreshCoordinator struct {
 
 	cooledMu          sync.Mutex
 	cooledMmapClosers map[*system.Subsystem][]func() error
-
-	objectCatalogMu      sync.Mutex
-	objectCatalogEntries map[string]*objectCatalogEntry
 }
 
 type refreshResourceGateway interface {
@@ -179,9 +173,7 @@ func newRefreshCoordinator(dependencies RefreshCoordinatorDependencies) *Refresh
 		context:                   dependencies.Context,
 		runtimeAvailableFn:        dependencies.RuntimeAvailable,
 		emitEventFn:               dependencies.EmitEvent,
-		refreshSubsystems:         make(map[string]*system.Subsystem),
 		refreshGenerationRuntimes: make(map[*system.Subsystem]refreshGenerationRuntime),
-		objectCatalogEntries:      make(map[string]*objectCatalogEntry),
 		resourceProjection:        dependencies.ResourceProjection,
 		nodeMaintenanceStore:      dependencies.NodeMaintenanceStore,
 		metricsInterval:           time.Duration(preferenceschema.DefaultMetricsRefreshIntervalMs) * time.Millisecond,

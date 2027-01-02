@@ -95,11 +95,11 @@ func (f *bestPracticesFixture) syncBudgets(budgets ...*policyv1.PodDisruptionBud
 }
 
 // budgetBundle is the generic store's projection of the halves the index
-// reads: the catalog summary and the descriptor's Practices half.
+// reads: the catalog summary and the descriptor's selection facts.
 func (f *bestPracticesFixture) budgetBundle(budget *policyv1.PodDisruptionBudget) ingest.Bundle {
 	return ingest.Bundle{
-		Catalog:   objectcatalog.SummaryProjector(f.meta.ClusterID, pdbres.Identity)(budget),
-		Practices: pdbres.StreamDescriptor.PracticesRow(budget),
+		Catalog: objectcatalog.SummaryProjector(f.meta.ClusterID, pdbres.Identity)(budget),
+		Facts:   pdbres.StreamDescriptor.ProjectFacts(budget),
 	}
 }
 
@@ -278,7 +278,7 @@ func TestBestPracticesWithholdSecurityFindingsAfterAnUnlistedNamespaceRestore(t 
 // registerSpilledHalves registers a bundle's halves for a spill, as the ingest
 // manager does for its kinds. gob panics on a type registered twice.
 func registerSpilledHalves(bundle ingest.Bundle) {
-	for _, half := range []any{bundle.Table, bundle.Catalog, bundle.ObjectMap, bundle.Aggregate, bundle.Practices} {
+	for _, half := range []any{bundle.Table, bundle.Catalog, bundle.Relationships} {
 		if half != nil {
 			func() {
 				defer func() { _ = recover() }()
@@ -357,7 +357,7 @@ func TestBestPracticesReportTemplatesNotReplicas(t *testing.T) {
 	controller := func(apiVersion, kind string) []metav1.OwnerReference {
 		return []metav1.OwnerReference{{APIVersion: apiVersion, Kind: kind, Name: "owner", UID: "owner-uid", Controller: ptr.To(true)}}
 	}
-	podProject := NewPodIngestProjector(f.meta, PodOwnerSources{})
+	podProject := NewPodIngestProjector(f.meta)
 	f.index.objectSink(PodGVR).ReplaceBundles([]ingest.Bundle{
 		projectedBundle(t, podProject, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "web-abc", UID: "p1", OwnerReferences: controller("apps/v1", "ReplicaSet")}, Spec: unsizedSpec()}),
 		projectedBundle(t, podProject, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "debug", UID: "p2"}, Spec: unsizedSpec()}),

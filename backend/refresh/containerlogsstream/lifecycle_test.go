@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -313,25 +315,82 @@ func TestExpiredPodWatchRelistsCreatedAndDeletedPods(t *testing.T) {
 	require.Empty(t, harness.errs, "an expired watch is routine and must not surface an error")
 }
 
+func cronJobRun(name, cronJob string, uid string) *batchv1.Job {
+	owner := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: cronJob, Namespace: "default", UID: types.UID(cronJob + "-uid")}}
+	return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+		Namespace: owner.Namespace, Name: name, UID: types.UID(uid),
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(owner, batchv1.SchemeGroupVersion.WithKind("CronJob"))},
+	}}
+}
+
+func cronJobPod(job *batchv1.Job, container string) *corev1.Pod {
+	pod := jobPod(job.Name+"-x", job.Name, container)
+	pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}
+	return pod
+}
+
 // A CronJob's next Job has a new name; its pods are followed through the Job's
 // owner, and another CronJob's pods in the namespace are not.
 func TestCronJobScopeFollowsPodsOfAFutureJob(t *testing.T) {
-	ownedBy := func(cronJob string) []metav1.OwnerReference {
-		return []metav1.OwnerReference{{Kind: "CronJob", Name: cronJob}}
-	}
 	harness := startRunWith(t, runSetup{
 		opts:    Options{Namespace: "default", Group: "batch", Version: "v1", Kind: "cronjob", Name: "nightly", MaxEntries: 100},
 		respond: linesPerContainer,
 	})
-	require.NoError(t, harness.client.Tracker().Add(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "hourly-1", OwnerReferences: ownedBy("hourly")}}))
-	require.NoError(t, harness.client.Tracker().Add(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "nightly-2", OwnerReferences: ownedBy("nightly")}}))
-
-	// Events are applied in order, so once the nightly pod is followed the
-	// hourly pod has already been considered.
-	harness.send(watch.Added, jobPod("hourly-1-x", "hourly-1", "hourly"))
-	harness.send(watch.Added, jobPod("nightly-2-x", "nightly-2", "nightly"))
+	// Once the nightly Pod is followed the earlier hourly event has been considered.
+	for _, job := range []*batchv1.Job{cronJobRun("hourly-1", "hourly", "first"), cronJobRun("nightly-2", "nightly", "second")} {
+		require.NoError(t, harness.client.Tracker().Add(job))
+		harness.send(watch.Added, cronJobPod(job, job.OwnerReferences[0].Name))
+	}
 	harness.expectLine("nightly line")
 	require.Zero(t, harness.logs.requestCount("hourly"))
+}
+
+func TestCronJobLogsStopFollowingOnlyAfterConfirmedOwnershipLoss(t *testing.T) {
+	first := cronJobRun("nightly-1", "nightly", "first")
+	next := cronJobRun("nightly-2", "nightly", "second")
+	pod := cronJobPod(first, "app")
+	pod.ResourceVersion = "100"
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = writer.Close() })
+	var stopped, checked atomic.Bool
+	harness := startRunWith(t, runSetup{
+		opts:    Options{Namespace: "default", Group: "batch", Version: "v1", Kind: "cronjob", Name: "nightly", MaxEntries: 100},
+		objects: []runtime.Object{first, next},
+		initial: []*corev1.Pod{pod},
+		prepare: func(client *fake.Clientset) {
+			client.PrependReactor("get", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				if action.(k8stesting.GetAction).GetName() == first.Name {
+					checked.Store(true)
+					return true, nil, errors.New("temporary Job lookup failure")
+				}
+				return false, nil, nil
+			})
+		},
+		respond: func(opts *corev1.PodLogOptions) logResponse {
+			if opts.Container == "app" {
+				return logResponse{reader: reader, onClose: func() {
+					stopped.Store(true)
+					_ = reader.Close()
+				}}
+			}
+			return linesPerContainer(opts)
+		},
+	})
+
+	// The next Job's first line proves the earlier update has been processed.
+	pod.ResourceVersion = "101"
+	harness.send(watch.Modified, pod)
+	harness.send(watch.Added, cronJobPod(next, "peer"))
+	harness.expectLine("peer line")
+	require.True(t, checked.Load())
+	go func() { _, _ = io.WriteString(writer, "2026-01-01T00:00:00Z still following\n") }()
+	harness.expectLine("still following")
+
+	// The informer sees the orphaned Pod as an update because it keeps the job-name label.
+	pod.ResourceVersion = "102"
+	pod.OwnerReferences = nil
+	harness.send(watch.Modified, pod)
+	require.Eventually(t, stopped.Load, 3*time.Second, 10*time.Millisecond, "orphaned Pod still followed")
 }
 
 // A user who may read a pod but not list or watch pods is told once, not on

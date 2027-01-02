@@ -27,7 +27,7 @@ func TestTransportBlocksWhenInvalid(t *testing.T) {
 	})
 
 	// Force the manager into Invalid state by reporting a failure
-	manager.ReportFailure("token expired")
+	reportTestAuthFailure(manager, "token expired")
 
 	// Verify state is Invalid
 	state, reason := manager.State()
@@ -36,7 +36,7 @@ func TestTransportBlocksWhenInvalid(t *testing.T) {
 
 	// Create an HTTP client with our auth-aware transport
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// Make a request - it should fail immediately without hitting the server
@@ -79,7 +79,7 @@ func TestTransportAllowsWhenValid(t *testing.T) {
 
 	// Create an HTTP client with our auth-aware transport
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// Make a request - it should succeed
@@ -123,7 +123,7 @@ func TestTransportBlocksWhenRecovering(t *testing.T) {
 	defer close(done)
 
 	// Force the manager into Recovering state
-	manager.ReportFailure("token expired")
+	reportTestAuthFailure(manager, "token expired")
 
 	// Verify state is Recovering
 	state, _ := manager.State()
@@ -131,7 +131,7 @@ func TestTransportBlocksWhenRecovering(t *testing.T) {
 
 	// Create an HTTP client with our auth-aware transport
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// Make a request - it should be blocked
@@ -177,7 +177,7 @@ func TestTransportReportsFailureOn401(t *testing.T) {
 
 	// Create an HTTP client with our auth-aware transport
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// Make a request - server will return 401
@@ -199,6 +199,37 @@ func TestTransportReportsFailureOn401(t *testing.T) {
 
 	// State should have changed to Invalid
 	require.Contains(t, stateChanges, StateInvalid)
+}
+
+func TestResponseFromBeforeAuthFailureCannotResumeRequests(t *testing.T) {
+	finishProbe := make(chan struct{})
+	manager := New(Config{MaxAttempts: 1, RecoveryTest: func() error {
+		<-finishProbe
+		return nil
+	}})
+	defer manager.Shutdown()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Another request was rejected after this one was sent.
+		if r.URL.Path == "/slow" {
+			reportTestAuthFailure(manager, "credentials expired")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	client := &http.Client{Transport: manager.NewClientTransport().Wrap(http.DefaultTransport)}
+	resp, err := client.Get(server.URL + "/slow")
+	require.NoError(t, err)
+	resp.Body.Close()
+	_, err = client.Get(server.URL)
+	close(finishProbe)
+	var blocked *AuthInvalidError
+	require.ErrorAs(t, err, &blocked)
+	require.Equal(t, StateRecovering, blocked.State)
+	require.Eventually(t, manager.IsValid, time.Second, time.Millisecond)
+	resp, err = client.Get(server.URL)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 // TestTransportSuccessKeepsValidState verifies that the transport keeps state
@@ -239,7 +270,7 @@ func TestTransportSuccessKeepsValidState(t *testing.T) {
 
 			// Create an HTTP client with our auth-aware transport
 			client := &http.Client{
-				Transport: manager.WrapTransport(http.DefaultTransport),
+				Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 			}
 
 			// Make a request - server will return success
@@ -300,7 +331,7 @@ func TestTransportPassesThrough4xxErrors(t *testing.T) {
 
 			// Create an HTTP client with our auth-aware transport
 			client := &http.Client{
-				Transport: manager.WrapTransport(http.DefaultTransport),
+				Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 			}
 
 			// Make a request - server will return error
@@ -325,7 +356,7 @@ func TestTransportPassesThrough4xxErrors(t *testing.T) {
 	}
 }
 
-// TestTransportUsesDefaultTransportWhenNil verifies that WrapTransport
+// TestTransportUsesDefaultTransportWhenNil verifies that Wrap
 // uses http.DefaultTransport when nil is passed.
 func TestTransportUsesDefaultTransportWhenNil(t *testing.T) {
 	// Create a test server
@@ -340,7 +371,7 @@ func TestTransportUsesDefaultTransportWhenNil(t *testing.T) {
 	})
 
 	// Wrap nil transport - should use DefaultTransport
-	transport := manager.WrapTransport(nil)
+	transport := manager.NewClientTransport().Wrap(nil)
 	require.NotNil(t, transport)
 
 	// Create an HTTP client with the transport
@@ -369,7 +400,7 @@ func TestTransportPassesThroughNetworkErrors(t *testing.T) {
 
 	// Create an HTTP client with our auth-aware transport
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// Make a request to an invalid address - will cause a network error
@@ -457,7 +488,7 @@ func TestTransportReportsFailureOnCredentialError(t *testing.T) {
 
 			// Wrap with auth-aware transport
 			client := &http.Client{
-				Transport: manager.WrapTransport(mockTransport),
+				Transport: manager.NewClientTransport().Wrap(mockTransport),
 			}
 
 			// Make a request

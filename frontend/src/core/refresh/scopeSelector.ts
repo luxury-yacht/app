@@ -34,7 +34,7 @@ export type ScopeSelector =
   | { kind: 'object'; object: ScopeObjectIdentity }
   | { kind: 'helm-release'; namespace: string; name: string };
 
-export type ScopeSelectorKind = GeneratedRefreshScopeSelector;
+type ScopeSelectorKind = GeneratedRefreshScopeSelector;
 
 export const CLUSTER_SELECTOR: ScopeSelector = { kind: 'cluster' };
 export const ALL_NAMESPACES_SELECTOR: ScopeSelector = { kind: 'all-namespaces' };
@@ -74,17 +74,6 @@ const grammarFor = (domain: RefreshDomain): ScopeGrammar => {
   }
   return grammar;
 };
-
-/** The selector kinds a domain's scopes may use. */
-export const domainScopeSelectors = (domain: RefreshDomain): readonly ScopeSelectorKind[] =>
-  grammarFor(domain).selectors;
-
-/**
- * True when a decoded scope carries a one-shot query after its selector
- * (typed-table and catalog pages, object-map limits). Query readers keep
- * current through their domain's base scope, which streams.
- */
-export const hasOneShotQuery = (scope: RefreshScope): boolean => scope.query !== '';
 
 /**
  * The namespace views' selection is a namespace name, or the all-namespaces

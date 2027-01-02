@@ -13,6 +13,8 @@ import { eventBus } from '@/core/events';
 import { getPreference, subscribePreference } from '@/core/settings/appPreferences';
 import { APP_PREFERENCE_SPECS } from '@/core/settings/appPreferences.generated';
 import type { SnapshotStats } from '../client';
+import { onClusterAccessChange } from '../clusterAccess';
+import { parseClusterScope } from '../clusterScope';
 import { localFailure, type RefreshFailure } from '../refreshFailure';
 import { resetScopedDomainState, setScopedDomainState } from '../store';
 import type {
@@ -113,8 +115,8 @@ type ResumeRun = {
   closed: boolean;
 };
 
-const containerIdentity = (entry: ContainerLogsWireEntry): string =>
-  `${entry.pod}/${entry.container}/${entry.isInit}/${Boolean(entry.isEphemeral)}`;
+const containerIdentity = (entry: ContainerLogsWireEntry | ContainerLogsTargetIssue): string =>
+  `${entry.pod}/${entry.container}/${Boolean(entry.isInit)}/${Boolean(entry.isEphemeral)}`;
 
 // Takes the container's next older line into its run while the line shares the
 // run's timestamp and fits the budget; the first line that does not ends it.
@@ -264,6 +266,14 @@ const containerOf = (entry: ContainerLogsEntry): types.PodContainer => ({
  * The oldest entries are evicted first.
  */
 class LogBuffer {
+  private readonly nextAccessRevision: () => number;
+  accessRevision: number;
+
+  constructor(nextAccessRevision: () => number) {
+    this.nextAccessRevision = nextAccessRevision;
+    this.accessRevision = nextAccessRevision();
+  }
+
   entries: ContainerLogsEntry[] = [];
   private keys: string[] = [];
   private bytes = 0;
@@ -304,13 +314,38 @@ class LogBuffer {
   /** Drops the lines of pods that no longer exist; they are not counted as received. */
   dropPods(pods: readonly string[]): void {
     const gone = new Set(pods.filter((pod) => this.heldPods.holds(pod)));
-    if (gone.size === 0) {
-      return;
+    if (gone.size) {
+      this.dropLines((entry) => gone.has(entry.pod));
     }
+  }
+
+  // A resumed snapshot can grant some targets and deny others. Revoke
+  // exactly the denied history, including its future resume points.
+  setIssues(issues: ContainerLogsTargetIssue[]): void {
+    const denied = new Set(
+      issues.filter((issue) => issue.state === 'forbidden').map(containerIdentity)
+    );
+    if (denied.size) {
+      this.dropLines((entry) => denied.has(containerIdentity(entry)));
+      // A scrolled-up viewer can retain lines that already left the buffer.
+      // Fence its old copy even if the issue clears before React renders.
+      for (const issue of this.issues) {
+        if (issue.state === 'forbidden') {
+          denied.delete(containerIdentity(issue));
+        }
+      }
+      if (denied.size) {
+        this.accessRevision = this.nextAccessRevision();
+      }
+    }
+    this.issues = issues;
+  }
+
+  private dropLines(remove: (entry: ContainerLogsEntry) => boolean) {
     const entries: ContainerLogsEntry[] = [];
     const keys: string[] = [];
     this.entries.forEach((entry, index) => {
-      if (gone.has(entry.pod)) {
+      if (remove(entry)) {
         this.bytes -= utf8Length(entry.line);
         this.received -= 1;
         this.countHeld(entry, -1);
@@ -560,6 +595,7 @@ export class ContainerLogsStreamManager {
   private readonly buffers = new Map<string, LogBuffer>();
   /** Monotonically increasing counter for stable entry keys across evictions. */
   private seqCounter = 0;
+  private accessRevision = 0;
   private readonly errorNotifier = new StreamErrorNotifier();
   private readonly visibility = new StreamVisibilityController<string>({
     captureActive: () => Array.from(this.connections.keys()),
@@ -590,6 +626,11 @@ export class ContainerLogsStreamManager {
     eventBus.on('kubeconfig:changing', () => {
       this.stopAll(true);
     });
+    // A retained buffer can outlive the tab's lease and the scoped snapshot.
+    // Never resume from lines read under an earlier access decision.
+    const forgetCluster = ({ clusterId }: { clusterId: string }) => this.stopAll(true, clusterId);
+    onClusterAccessChange(forgetCluster);
+    eventBus.on('refresh:cluster-pruned', forgetCluster);
     eventBus.on('app:visibility-hidden', this.visibility.suspend);
     eventBus.on('app:visibility-visible', this.visibility.resume);
     this.maxEntries = limits.maxEntries ?? getPreference('objPanelLogsBufferMaxSize');
@@ -631,7 +672,7 @@ export class ContainerLogsStreamManager {
     this.markIdle(scope);
   }
 
-  stopAll(reset = false): void {
+  stopAll(reset = false, clusterId?: string): void {
     const scopes = new Set(this.connections.keys());
     if (reset) {
       for (const scope of this.buffers.keys()) {
@@ -639,7 +680,9 @@ export class ContainerLogsStreamManager {
       }
     }
     for (const scope of scopes) {
-      this.stop(scope, reset);
+      if (clusterId === undefined || parseClusterScope(scope).clusterId === clusterId) {
+        this.stop(scope, reset);
+      }
     }
   }
 
@@ -671,6 +714,9 @@ export class ContainerLogsStreamManager {
     if (this.connections.get(scope) !== connection) {
       return;
     }
+    if (phase.status === 'failed' && phase.failure?.reason === 'Forbidden') {
+      this.buffers.delete(scope);
+    }
     const buffer = this.bufferFor(scope);
     let snapshotApplied = false;
     for (const effect of effects) {
@@ -701,7 +747,7 @@ export class ContainerLogsStreamManager {
         // The buffer may have shrunk while the snapshot was on its way.
         buffer.limitBasis(this.maxEntries);
         buffer.warnings = effect.warnings;
-        buffer.issues = effect.issues;
+        buffer.setIssues(effect.issues);
         return true;
       case 'append-entries':
         buffer.insert(effect.entries, nextSeq);
@@ -713,7 +759,7 @@ export class ContainerLogsStreamManager {
         buffer.warnings = effect.warnings;
         return false;
       case 'replace-issues':
-        buffer.issues = effect.issues;
+        buffer.setIssues(effect.issues);
         return false;
       default:
         return false;
@@ -729,7 +775,7 @@ export class ContainerLogsStreamManager {
   private bufferFor(scope: string): LogBuffer {
     let buffer = this.buffers.get(scope);
     if (!buffer) {
-      buffer = new LogBuffer();
+      buffer = new LogBuffer(() => ++this.accessRevision);
       this.buffers.set(scope, buffer);
     }
     return buffer;
@@ -750,6 +796,7 @@ export class ContainerLogsStreamManager {
       const error = phase.status === 'failed' ? phase.reason : null;
       const data: ContainerLogsSnapshotPayload = {
         entries: buffer.entries,
+        accessRevision: buffer.accessRevision,
         sequence: (previousPayload?.sequence ?? 0) + (update.snapshotApplied ? 1 : 0),
         generatedAt: now,
         resetCount: (previousPayload?.resetCount ?? 0) + (update.snapshotApplied ? 1 : 0),

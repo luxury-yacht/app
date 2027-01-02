@@ -33,9 +33,9 @@ func TestClusterWorkspaceSnapshotSourcesAdvanceRevision(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	assertAdvance := func(mutate func()) {
 		t.Helper()
-		before := app.ClusterWorkspace.clusterWorkspaceRevision.Load()
+		before := app.ClusterWorkspace.revision()
 		mutate()
-		require.Greater(t, app.ClusterWorkspace.clusterWorkspaceRevision.Load(), before)
+		require.Greater(t, app.ClusterWorkspace.revision(), before)
 	}
 
 	assertAdvance(func() {
@@ -49,9 +49,7 @@ func TestClusterWorkspaceSnapshotSourcesAdvanceRevision(t *testing.T) {
 		app.Refresh.governorMu.Unlock()
 	})
 	assertAdvance(func() {
-		app.ClusterRuntime.clusterClientsMu.Lock()
-		app.ClusterRuntime.setClusterClientLocked("cluster-a", &clusterClients{meta: ClusterMeta{ID: "cluster-a"}})
-		app.ClusterRuntime.clusterClientsMu.Unlock()
+		require.True(t, app.ClusterRuntime.sessions.installClient(t.Context(), "cluster-a", &clusterClients{meta: ClusterMeta{ID: "cluster-a"}}))
 	})
 	assertAdvance(func() {
 		app.ClusterWorkspace.setClusterHealth("cluster-a", ClusterHealthHealthy)
@@ -63,8 +61,7 @@ func TestClusterWorkspaceSnapshotSourcesAdvanceRevision(t *testing.T) {
 		app.ClusterWorkspace.setClusterPausedAt("cluster-a", 1)
 	})
 	assertAdvance(func() {
-		lifecycle := newClusterLifecycle(nil)
-		lifecycle.setSnapshotChangeObserver(app.ClusterWorkspace.markClusterWorkspaceChanged)
+		lifecycle := newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 		lifecycle.SetState("cluster-a", ClusterStateReady)
 	})
 }
@@ -103,14 +100,14 @@ func TestApplyClusterWorkspaceVisibilityRemainsWritableDuringSelectionMutation(t
 	go func() {
 		result <- app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 			WindowID:         "workspace-1",
-			VisibleClusterID: "cluster-a",
+			VisibleClusterID: clusterIDOf("/tmp/config:prod"),
 		})
 	}()
 
 	select {
 	case state := <-result:
 		require.Empty(t, state.Error)
-		require.Equal(t, "cluster-a", state.State.VisibleClusterID)
+		require.Equal(t, clusterIDOf("/tmp/config:prod"), state.State.VisibleClusterID)
 		require.Equal(t, generation, app.Workspace.selectionGeneration.Load())
 		require.NoError(t, generationContext.Err())
 	case <-time.After(50 * time.Millisecond):
@@ -125,17 +122,17 @@ func TestClusterWorkspaceStateCombinesClusterFacts(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	app.Workspace.selectedKubeconfigs = []string{"/tmp/config:prod"}
 	app.Refresh.governorVisible = "cluster-a"
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 	app.ClusterWorkspace.setClusterHealth("cluster-a", ClusterHealthHealthy)
 	app.ClusterWorkspace.incrementClusterScopeRevision("cluster-a")
 
 	authManager := authstate.New(authstate.Config{MaxAttempts: 0})
-	authManager.ReportFailure("token expired")
-	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{
+	reportTestAuthFailure(authManager, "token expired")
+	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{
 		meta:        ClusterMeta{ID: "cluster-a", Name: "Production"},
 		authManager: authManager,
-	}
+	})
 
 	state := app.Workspace.GetClusterWorkspaceState()
 	require.Equal(t, []string{"/tmp/config:prod"}, state.SelectedKubeconfigs)
@@ -201,26 +198,28 @@ func TestClusterWorkspaceStateProjectsVisibleClusterPerPeerWindow(t *testing.T) 
 
 func TestApplyClusterWorkspaceRecordsWindowIdentity(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
+	app.Workspace.selectedKubeconfigs = []string{"/tmp/config:prod", "/tmp/config:stage"}
+	prod, stage := clusterIDOf("/tmp/config:prod"), clusterIDOf("/tmp/config:stage")
 
 	first := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 		WindowID:         "workspace-1",
-		VisibleClusterID: "cluster-a",
+		VisibleClusterID: prod,
 	})
 	second := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 		WindowID:         "workspace-2",
-		VisibleClusterID: "cluster-b",
+		VisibleClusterID: stage,
 	})
 
 	require.Empty(t, first.Error)
 	require.Empty(t, second.Error)
-	require.Equal(t, "cluster-a", app.Workspace.GetClusterWorkspaceStateForWindow("workspace-1").VisibleClusterID)
-	require.Equal(t, "cluster-b", app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2").VisibleClusterID)
+	require.Equal(t, prod, app.Workspace.GetClusterWorkspaceStateForWindow("workspace-1").VisibleClusterID)
+	require.Equal(t, stage, app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2").VisibleClusterID)
 	app.Refresh.governorMu.Lock()
 	require.Equal(t, map[string]string{
-		"workspace-1": "cluster-a",
-		"workspace-2": "cluster-b",
+		"workspace-1": prod,
+		"workspace-2": stage,
 	}, app.Refresh.governorWindows)
-	require.Equal(t, map[string]bool{"cluster-a": true, "cluster-b": true}, app.Refresh.visibleClustersLocked())
+	require.Equal(t, map[string]bool{prod: true, stage: true}, app.Refresh.visibleClustersLocked())
 	app.Refresh.governorMu.Unlock()
 }
 
@@ -231,9 +230,7 @@ func TestApplyClusterWorkspaceKeepsClusterUntilEveryWindowClosesItsTab(t *testin
 	app.Workspace.kubeconfigsMu.Lock()
 	app.Workspace.setSelectedKubeconfigsLocked([]string{selection})
 	app.Workspace.kubeconfigsMu.Unlock()
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}})
 
 	require.Equal(t, []string{selection}, app.Workspace.GetClusterWorkspaceStateForWindow("workspace-1").SelectedKubeconfigs)
 	require.Equal(t, []string{selection}, app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2").SelectedKubeconfigs)
@@ -246,9 +243,7 @@ func TestApplyClusterWorkspaceKeepsClusterUntilEveryWindowClosesItsTab(t *testin
 	require.Empty(t, firstClose.State.SelectedKubeconfigs)
 	require.Equal(t, []string{selection}, app.Workspace.GetSelectedKubeconfigs())
 	require.Equal(t, []string{selection}, app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2").SelectedKubeconfigs)
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	require.Contains(t, app.ClusterRuntime.clusterClients, "cluster-a")
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	require.Contains(t, app.ClusterRuntime.snapshotClusterClients(), "cluster-a")
 
 	lastClose := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 		WindowID:                  "workspace-2",
@@ -258,23 +253,43 @@ func TestApplyClusterWorkspaceKeepsClusterUntilEveryWindowClosesItsTab(t *testin
 	require.Empty(t, app.Workspace.GetSelectedKubeconfigs())
 	// The close is answered before its disconnect finishes in the background.
 	require.True(t, app.Workspace.waitForSelectionMutationIdle(time.Second))
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	require.NotContains(t, app.ClusterRuntime.clusterClients, "cluster-a")
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	require.NotContains(t, app.ClusterRuntime.snapshotClusterClients(), "cluster-a")
 }
 
 func TestApplyClusterWorkspaceRecordsTheClustersAWindowCompares(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
+	app.Workspace.selectedKubeconfigs = []string{"/tmp/config:prod", "/tmp/config:stage"}
+	prod, stage := clusterIDOf("/tmp/config:prod"), clusterIDOf("/tmp/config:stage")
 
 	app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 		WindowID:           "workspace-1",
-		VisibleClusterID:   "cluster-a",
-		ComparedClusterIDs: []string{"cluster-b"},
+		VisibleClusterID:   prod,
+		ComparedClusterIDs: []string{stage},
 	})
-	require.Equal(t, map[string][]string{"workspace-1": {"cluster-b"}}, app.Refresh.governorCompared)
+	require.Equal(t, map[string][]string{"workspace-1": {stage}}, app.Refresh.governorCompared)
 
-	app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{WindowID: "workspace-1", VisibleClusterID: "cluster-a"})
+	app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{WindowID: "workspace-1", VisibleClusterID: prod})
 	require.Empty(t, app.Refresh.governorCompared)
+}
+
+func TestClusterDemandRequiresTheReportingWindowsOwnTab(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	w := app.Workspace
+	w.selectedKubeconfigs = []string{"/tmp/config:prod", "/tmp/config:stage"}
+	prod, stage := clusterIDOf("/tmp/config:prod"), clusterIDOf("/tmp/config:stage")
+	w.GetClusterWorkspaceStateForWindow("peer")
+	report := ClusterWorkspaceCommand{WindowID: "source", VisibleClusterID: prod, ComparedClusterIDs: []string{prod, stage}}
+	require.Equal(t, prod, w.ApplyClusterWorkspace(report).State.VisibleClusterID)
+	require.NoError(t, w.closeTestView("source", prod))
+	require.Empty(t, w.GetClusterWorkspaceStateForWindow("source").VisibleClusterID)
+	require.Equal(t, []string{stage}, app.Refresh.governorCompared["source"])
+	report.VisibleClusterID = stage
+	require.Equal(t, stage, w.ApplyClusterWorkspace(report).State.VisibleClusterID)
+	require.Equal(t, []string{stage}, app.Refresh.governorCompared["source"])
+	report.VisibleClusterID = prod
+	require.Equal(t, stage, w.ApplyClusterWorkspace(report).State.VisibleClusterID)
+	report.WindowID = "peer"
+	require.Equal(t, prod, w.ApplyClusterWorkspace(report).State.VisibleClusterID)
 }
 
 func TestReleaseWorkspaceWindowDropsOnlyThatWindowsTabOwnership(t *testing.T) {
@@ -348,11 +363,11 @@ func TestVisibilityUpdateBypassesQueuedPeerSelectionAndPreservesTabOwnership(t *
 	go func() {
 		secondResult <- app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 			WindowID:         "workspace-2",
-			VisibleClusterID: "cluster-a",
+			VisibleClusterID: clusterIDOf(selection),
 		})
 	}()
 	requireWorkspaceResult(t, secondResult)
-	require.Equal(t, "cluster-a", app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2").VisibleClusterID)
+	require.Equal(t, clusterIDOf(selection), app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2").VisibleClusterID)
 	require.Eventually(t, func() bool {
 		app.Workspace.selectionMutationDrainMu.Lock()
 		defer app.Workspace.selectionMutationDrainMu.Unlock()
@@ -406,11 +421,10 @@ func TestClearSelectionRemovesTabsFromEveryWorkspaceWindow(t *testing.T) {
 // whichever way it closes.
 func TestClosingATabThatNeverConnectedDropsItsPanels(t *testing.T) {
 	for name, closeTab := range map[string]func(app *workspaceCoordinatorTestFixture, other string){
-		"kubeconfig is gone": func(app *workspaceCoordinatorTestFixture, _ string) {
-			app.ClusterRuntime.availableKubeconfigs = app.ClusterRuntime.availableKubeconfigs[1:]
-			app.Workspace.selectionMutationMu.Lock()
-			defer app.Workspace.selectionMutationMu.Unlock()
-			app.Workspace.pruneSelectionsAgainstDiscoveredKubeconfigs()
+		"kubeconfig is gone": func(app *workspaceCoordinatorTestFixture, other string) {
+			selection, err := parseKubeconfigSelection(other)
+			require.NoError(t, err)
+			require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{selection.Path}))
 		},
 		"another tab stays": func(app *workspaceCoordinatorTestFixture, other string) {
 			_ = app.Workspace.SetSelectedKubeconfigs([]string{other}) // the other cluster does not answer
@@ -483,20 +497,20 @@ func TestClosingAWindowsLastTabClearsItsForegroundDemand(t *testing.T) {
 
 func TestClearKubeconfigSelectionRemovesClusterWorkspaceState(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 	app.ClusterWorkspace.setClusterHealth("cluster-a", ClusterHealthDegraded)
 	app.ClusterWorkspace.incrementClusterScopeRevision("cluster-a")
 	app.ClusterWorkspace.setClusterPausedAt("cluster-a", 1)
-	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}}
+	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}})
 
-	require.NoError(t, app.Workspace.clearKubeconfigSelection(true))
+	require.NoError(t, app.Workspace.clearKubeconfigSelection())
 
 	state := app.Workspace.GetClusterWorkspaceState()
 	require.NotContains(t, state.Clusters, "cluster-a")
 	require.Empty(t, app.ClusterRuntime.clusterLifecycle.GetAllStates())
 
-	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}}
+	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}})
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateConnected)
 	readded := app.Workspace.GetClusterWorkspaceState().Clusters["cluster-a"]
 	require.Equal(t, ClusterHealthUnknown, readded.Health)
@@ -508,19 +522,19 @@ func TestApplySelectionPruneRemovesClusterWorkspaceState(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	survivor := kubeconfigSelection{Path: "/tmp/config", Context: "staging"}
 	clusterB := clusterMetaForSelection(survivor).ID
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 	app.ClusterWorkspace.setClusterHealth("cluster-a", ClusterHealthHealthy)
 	app.ClusterWorkspace.incrementClusterScopeRevision("cluster-a")
-	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}}
+	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}})
 	app.ClusterRuntime.clusterLifecycle.SetState(clusterB, ClusterStateReady)
 	app.ClusterWorkspace.setClusterHealth(clusterB, ClusterHealthDegraded)
 	app.ClusterWorkspace.incrementClusterScopeRevision(clusterB)
-	app.ClusterRuntime.clusterClients[clusterB] = &clusterClients{meta: ClusterMeta{ID: clusterB, Name: "Staging"}}
+	app.ClusterRuntime.sessions.seedClient(clusterB, &clusterClients{meta: ClusterMeta{ID: clusterB, Name: "Staging"}})
 
-	registry := app.ClusterRuntime.ensureKubernetesAPIMetricsRegistry()
-	registry.getOrCreate(ClusterMeta{ID: "cluster-a"}, 200, 500)
-	registry.getOrCreate(ClusterMeta{ID: clusterB}, 200, 500)
+	registry := app.ClusterRuntime.sessions
+	registry.apiUsageFor(t.Context(), ClusterMeta{ID: "cluster-a"})
+	registry.apiUsageFor(t.Context(), ClusterMeta{ID: clusterB})
 	app.Workspace.applySelectionPrune([]string{survivor.String()}, []kubeconfigSelection{survivor}, "test")
 
 	state := app.Workspace.GetClusterWorkspaceState()
@@ -537,16 +551,18 @@ func TestApplySelectionPruneRemovesClusterWorkspaceState(t *testing.T) {
 
 func TestApplyClusterWorkspaceReturnsAuthoritativeActivationState(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}}
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
-	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
-	app.Refresh.governorApplied["cluster-a"] = system.TierForeground
-	app.Refresh.governorPlanned["cluster-a"] = system.TierForeground
+	app.Workspace.selectedKubeconfigs = []string{"/tmp/config:prod"}
+	prod := clusterIDOf("/tmp/config:prod")
+	app.ClusterRuntime.sessions.seedClient(prod, &clusterClients{meta: ClusterMeta{ID: prod, Name: "Production"}})
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
+	app.ClusterRuntime.clusterLifecycle.SetState(prod, ClusterStateReady)
+	app.Refresh.governorApplied[prod] = system.TierForeground
+	app.Refresh.governorPlanned[prod] = system.TierForeground
 
-	result := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{VisibleClusterID: "cluster-a"})
+	result := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{VisibleClusterID: prod})
 	require.Empty(t, result.Error)
-	require.Equal(t, "cluster-a", result.State.VisibleClusterID)
-	require.Equal(t, ClusterStateReady, result.State.Clusters["cluster-a"].Lifecycle)
+	require.Equal(t, prod, result.State.VisibleClusterID)
+	require.Equal(t, ClusterStateReady, result.State.Clusters[prod].Lifecycle)
 }
 
 func requireWorkspaceResult(t *testing.T, result <-chan ClusterWorkspaceResult) {
@@ -575,4 +591,27 @@ func TestApplyClusterWorkspaceReportsARejectedSelectionWithItsStatus(t *testing.
 	require.NotNil(t, result.Error)
 	require.Equal(t, errorstatus.ReasonBadRequest, result.Error.Reason)
 	require.Empty(t, result.State.SelectedKubeconfigs)
+}
+
+func TestSearchPathChangeNotifiesWindowsAfterPruningMembership(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	app.Workspace.kubeconfigsMu.Lock()
+	app.Workspace.setSelectedKubeconfigsLocked([]string{"/tmp/config:prod"})
+	app.Workspace.kubeconfigsMu.Unlock()
+	app.Workspace.GetClusterWorkspaceStateForWindow("workspace-1")
+	app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2")
+	var selections [][]string
+	app.Workspace.emitEventFn = func(name string, _ ...interface{}) {
+		if name == kubeconfigAvailableChangedEventName {
+			for _, window := range []string{"workspace-1", "workspace-2"} {
+				state := app.Workspace.GetClusterWorkspaceStateForWindow(window)
+				selections = append(selections, state.SelectedKubeconfigs)
+			}
+		}
+	}
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{t.TempDir()}))
+	require.Len(t, selections, 2)
+	require.Empty(t, selections[0])
+	require.Empty(t, selections[1])
 }

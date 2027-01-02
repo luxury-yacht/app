@@ -14,16 +14,18 @@
 import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestContextRefresh } from '@/core/data-access';
+import { eventBus } from '@/core/events';
+import { CATALOG_WARMUP_RETRY_MS } from '@/core/refresh/orchestrator';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { failureMessage } from '@/core/refresh/refreshFailure';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { CatalogItem, CatalogSnapshotPayload, ErrorStatus } from '@/core/refresh/types';
 import { backendQuerySource } from '@/modules/resource-grid/backendQuerySource';
-import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/useLiveQueryRead';
 import { useResourceInventoryTable } from '@/modules/resource-grid/useResourceInventoryTable';
 import {
   installAppStateHarness,
   type MountedApp,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { snapshotResponse, statusResponse } from '@/test-utils/appState/transport';
@@ -94,9 +96,11 @@ const pageOf = (scope: string, query: URLSearchParams): Partial<CatalogSnapshotP
       (pinned.length === 0 || pinned.includes(entry.ref.namespace ?? ''))
   );
   const kinds = query.getAll('kind');
+  const namespaces = query.getAll('namespace');
   const matching = inScope.filter(
     (entry) =>
       (kinds.length === 0 || kinds.includes(entry.ref.kind)) &&
+      (namespaces.length === 0 || namespaces.includes(entry.ref.namespace ?? 'cluster')) &&
       entry.ref.name.includes(query.get('search') ?? '')
   );
   const limit = Number(query.get('limit'));
@@ -248,8 +252,6 @@ const ringCatalog = async () => {
       'catalog',
       `catalog:${doorbell}`
     );
-    // Doorbells coalesce before the hook re-reads (resourceStreamManager.ts UPDATE_COALESCE_MS).
-    await vi.advanceTimersByTimeAsync(200);
   });
   await app.settle();
 };
@@ -393,6 +395,86 @@ describe('useBrowseCatalog queries', () => {
     expect(catalogNow().pageStale).toBe(false);
   });
 
+  it.each(['cluster:permissions-changed', 'cluster:scope-changed'] as const)(
+    'withdraws the old page and facets until access is rechecked after %s',
+    async (event) => {
+      catalog.items = [item('private')];
+      await show();
+      catalog.hold = () => true;
+      await run(() => eventBus.emit(event, { clusterId: stg.clusterId }));
+      expect(names()).toEqual(['private']);
+      await run(() => eventBus.emit(event, { clusterId: dev.clusterId }));
+      expect(names()).toEqual([]);
+      expect(shown()).toBe('');
+      expect(catalogNow().totalCount).toBe(0);
+      expect(catalogNow().filterOptions.kinds).toEqual([]);
+      catalog.items = [item('public')];
+      await releaseHeld();
+      expect(names()).toEqual(['public']);
+    }
+  );
+
+  it('withdraws a previously successful page when the live read is denied', async () => {
+    vi.useFakeTimers();
+    catalog.items = [item('private')];
+    await show();
+    expect(names()).toEqual(['private']);
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await ringCatalog();
+    expect(catalogNow().error).toBeTruthy();
+    expect(names()).toEqual([]);
+    expect(shown()).toBe('');
+    expect(catalogNow().totalCount).toBe(0);
+    expect(catalogNow().filterOptions.kinds).toEqual([]);
+    app.errors.take(() => true);
+  });
+
+  it('recovers the same Browse page and footer on Refresh Now after a live denial', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().handleLoadMore());
+    await run(() => catalogNow().handleLoadMore());
+    expect(catalogNow().pageIndex).toBe(3);
+
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await ringCatalog();
+    expect(names()).toEqual([]);
+    expect(catalogNow().totalCount).toBe(0);
+    app.errors.take(() => true);
+
+    catalog.override = null;
+    await run(() => requestContextRefresh({ reason: 'user', clusterId: dev.clusterId }));
+    expect(names()).toEqual(['e']);
+    expect(catalogNow().pageIndex).toBe(3);
+    await run(() => catalogNow().pagination.onRequestPrevious());
+    expect(names()).toEqual(['c', 'd']);
+    expect(catalogNow().pageIndex).toBe(2);
+  });
+
+  it('recovers the denied Browse destination after a transient Refresh Now failure', async () => {
+    catalog.items = ['a', 'b', 'c', 'd'].map((name) => item(name));
+    await show();
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await run(() => catalogNow().handleLoadMore());
+    app.errors.take(() => true);
+    expect(catalogNow().error).toMatchObject({ status: { reason: 'Forbidden' } });
+
+    catalog.override = (query) =>
+      query.has('continue') ? makeErrorStatus('InternalError') : undefined;
+    await run(() => requestContextRefresh({ reason: 'user', clusterId: dev.clusterId }));
+    app.errors.take(() => true);
+    expect(catalogNow().error).toMatchObject({ status: { reason: 'InternalError' } });
+    expect(shown()).toBe('');
+    expect(catalogNow().isRequestingMore).toBe(false);
+
+    catalog.override = null;
+    await ringCatalog();
+    expect(catalogNow().error).toBeNull();
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(shown()).toBe('c,d');
+  });
+
   it('keeps the rows marked stale when the new query fails', async () => {
     catalog.items = [item('api'), item('web', { kind: 'Deployment' })];
     await show();
@@ -450,6 +532,73 @@ describe('useBrowseCatalog queries', () => {
 });
 
 describe('useBrowseCatalog loading and scope switches', () => {
+  it('offers the retained filter choices immediately on return until metadata is refreshed', async () => {
+    catalog.items = [item('a'), item('b', { kind: 'Deployment' })];
+    await show({ kinds: ['Pod'] });
+    await view.show(null);
+    catalog.hold = () => true;
+    await show({ kinds: ['Pod'] });
+    expect(catalogNow().filterOptions.kinds).toEqual(['Deployment', 'Pod']);
+    catalog.items = [item('new')];
+    await releaseHeld();
+    expect(catalogNow().filterOptions.kinds).toEqual(['Pod']);
+  });
+
+  it('finishes the requested cursor page when pausing cancels its first delivery', async () => {
+    catalog.items = ['a', 'b', 'old'].map((name) => item(name));
+    await show();
+    catalog.asOfRequest = true;
+    catalog.hold = (query) => query.has('continue');
+    await run(() => catalogNow().handleLoadMore());
+    expect(catalogNow().isRequestingMore).toBe(true);
+    catalog.hold = null;
+    catalog.items[2] = item('new');
+    await run(() => setAutoRefresh(false));
+    expect(names()).toEqual(['new']);
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(catalogNow().isRequestingMore).toBe(false);
+    await releaseHeld();
+    expect(names()).toEqual(['new']);
+  });
+
+  it('finishes Next over a finite read when the stream disconnects mid-navigation', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show();
+    catalog.hold = (query) => query.has('continue');
+    await run(() => catalogNow().handleLoadMore());
+    catalog.hold = null;
+    await run(() => app.streams.disconnect({ stayOffline: true }));
+    expect(names()).toEqual(['c']);
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(catalogNow().error).toBeNull();
+    expect(catalogNow().isRequestingMore).toBe(false);
+    await releaseHeld();
+    expect(catalogNow().pageIndex).toBe(2);
+  });
+
+  it('recovers on the visible page if the finite read also fails during navigation', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show();
+    catalog.hold = (query) => query.has('continue');
+    await run(() => catalogNow().handleLoadMore());
+    catalog.hold = null;
+    catalog.override = (query) =>
+      query.has('continue') ? makeErrorStatus('InternalError') : undefined;
+    await run(() => app.streams.disconnect());
+    expect(app.errors.take((record) => record.context?.domain === 'catalog')).toHaveLength(1);
+    expect(catalogNow().error).toBeTruthy();
+    expect(catalogNow().isRequestingMore).toBe(false);
+    catalog.override = null;
+    await releaseHeld();
+    catalog.items[0] = item('new');
+    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    await app.settle();
+    expect(names()).toEqual(['new', 'b']);
+    expect(catalogNow().error).toBeNull();
+  });
+
   it('stays quiet while refreshing after the first load, and only a final result empties the page', async () => {
     vi.useFakeTimers();
     catalog.items = [item('pod-a')];
@@ -472,6 +621,52 @@ describe('useBrowseCatalog loading and scope switches', () => {
     await ringCatalog();
     expect(names()).toEqual([]);
     expect(catalogNow().loading).toBe(false);
+  });
+
+  it('finishes a partial manual result after the mounted page switches to paused refresh', async () => {
+    vi.useFakeTimers();
+    catalog.items = [item('old')];
+    await show();
+    await run(() => setAutoRefresh(false));
+    catalog.override = () => ({ items: [], total: 10, isFinal: false, loading: true });
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(names()).toEqual(['old']);
+    const jobs = () =>
+      app.snapshots.requests().filter((request) => request === 'POST /api/v2/refresh/catalog');
+    const submitted = jobs().length;
+    expect(submitted).toBeGreaterThan(0);
+    catalog.items = [item('fresh')];
+    catalog.override = null;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CATALOG_WARMUP_RETRY_MS);
+    });
+    await app.settle();
+    expect(names()).toEqual(['fresh']);
+    expect(jobs()).toHaveLength(submitted);
+    expect(app.streams.active().some((key) => key.includes('catalog'))).toBe(false);
+  });
+
+  it('counts a next-page landing only once across partial and complete catalog results', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['one', 'two', 'three', 'four'].map((name) => item(name));
+    await show({ pageLimit: 2 });
+    catalog.override = (query) =>
+      query.has('continue') ? { items: [item('three')], total: 4, loading: true } : undefined;
+    await run(() => catalogNow().handleLoadMore());
+    expect(names()).toEqual(['three']);
+    expect(catalogNow().pageIndex).toBe(2);
+    catalog.override = null;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CATALOG_WARMUP_RETRY_MS);
+    });
+    await app.settle();
+    expect(names()).toEqual(['three', 'four']);
+    expect(catalogNow().pageIndex).toBe(2);
+    // Detail reads must finish the same foreground navigation while paused.
+    expect(catalogNow().foregroundPage).toBe(true);
   });
 
   it('keeps Cluster Browse loading while the catalog is still building', async () => {
@@ -507,7 +702,7 @@ describe('useBrowseCatalog loading and scope switches', () => {
       catalog.items = [item('pod-a'), item('pod-b')];
       catalog.override = null;
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+        await vi.advanceTimersByTimeAsync(CATALOG_WARMUP_RETRY_MS);
       });
       await app.settle();
       expect(names()).toEqual(['pod-a', 'pod-b']);
@@ -515,11 +710,21 @@ describe('useBrowseCatalog loading and scope switches', () => {
 
       const settled = reads().length;
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(3 * QUERY_WARMUP_RETRY_MS);
+        await vi.advanceTimersByTimeAsync(3 * CATALOG_WARMUP_RETRY_MS);
       });
       expect(reads()).toHaveLength(settled);
     }
   );
+
+  it('does not offer the previous cluster’s cursor while the destination hydrates', async () => {
+    catalog.items = [item('a'), item('b'), item('c'), item('stg', { clusterId: stg.clusterId })];
+    await show();
+    expect(catalogNow().pagination.hasMore).toBe(true);
+    await show({ clusterId: stg.clusterId, enabled: false });
+    expect(catalogNow().pagination.hasMore).toBe(false);
+    await show({ clusterId: stg.clusterId });
+    expect(names()).toEqual(['stg']);
+  });
 
   it.each([
     {
@@ -596,9 +801,7 @@ describe('useBrowseCatalog doorbells', () => {
     catalog.items = [item('pod-a')];
     await show();
     const baseScope = requireValue(reads()[0], 'expected the page read');
-    expect(app.streams.active()).toContain(
-      `catalog ${buildClusterRefreshScope('catalog', dev.clusterId)}`
-    );
+    expect(app.streams.active()).toContain(`catalog ${baseScope}`);
 
     const baseReads = () => reads().filter((scope) => scope === baseScope).length;
     const atMount = baseReads();
@@ -696,6 +899,65 @@ describe('useBrowseCatalog doorbells', () => {
 });
 
 describe('useBrowseCatalog paging', () => {
+  it('keeps All Namespaces on its current page as the namespace options grow', async () => {
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show({ pinnedNamespaces: [] });
+    await run(() => catalogNow().handleLoadMore());
+    expect(names()).toEqual(['c']);
+    catalog.items.push(item('d', { namespace: 'other' }));
+    await ringCatalog();
+    expect(catalogNow().filterOptions.namespaces).toEqual(['default', 'other']);
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(names()).toEqual(['c', 'd']);
+  });
+
+  it('keeps page one live at the start of the list after navigating back from page two', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().handleLoadMore());
+    await run(() => catalogNow().handleLoadPrevious());
+    // A keyset cursor still starts at a, even after an earlier object arrives.
+    catalog.override = (query) =>
+      query.get('continue') === '0' ? { items: [item('a'), item('b')], total: 4 } : undefined;
+    catalog.items.unshift(item('0'));
+    await ringCatalog();
+    expect(names()).toEqual(['0', 'a']);
+    expect(catalogNow().pageIndex).toBe(1);
+  });
+
+  it.each(['next', 'previous', 'jump'])(
+    'keeps the visible page live after a failed %s',
+    async (direction) => {
+      vi.useFakeTimers();
+      catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+      await show();
+      await run(() => catalogNow().handleLoadMore());
+      catalog.override = (query) =>
+        query.get('limit') !== '1' && query.get('continue') !== '2'
+          ? makeErrorStatus('InternalError')
+          : undefined;
+      await run(() => {
+        const current = catalogNow();
+        if (direction === 'jump') {
+          current.pagination.onJumpToPage(3);
+        } else if (direction === 'next') {
+          current.handleLoadMore();
+        } else {
+          current.handleLoadPrevious();
+        }
+      });
+      expect(catalogNow().error).toBeTruthy();
+      app.errors.take(() => true);
+      catalog.override = null;
+      catalog.items[2] = item('updated');
+      await ringCatalog();
+      expect(catalogNow().pageIndex).toBe(2);
+      expect(names()).toEqual(['updated', 'd']);
+      expect(catalogNow().error).toBeNull();
+    }
+  );
+
   it('replaces the row window with each next and previous cursor page', async () => {
     catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
     await show();
@@ -721,7 +983,7 @@ describe('useBrowseCatalog paging', () => {
     await show();
 
     await run(() => catalogNow().pagination.onJumpToPage(3));
-    expect(pageReads().slice(-1)[0]?.get('startRank')).toBe('4');
+    expect(pageReads().map((q) => q.get('startRank'))).toContain('4');
     expect(catalogNow().pageIndex).toBe(3);
     expect(shown()).toBe('e,f');
 
@@ -746,6 +1008,221 @@ describe('useBrowseCatalog paging', () => {
     expect(pageReads().slice(-1)[0]?.get('continue')).toBeNull();
   });
 
+  it('keeps the old rows but retires the invalid cursor on a failed restart until access is denied', async () => {
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show();
+    catalog.override = (query) => {
+      if (query.has('continue')) {
+        return { items: [], cursorInvalid: true, total: 2 };
+      }
+      return makeErrorStatus('InternalError');
+    };
+    await run(() => catalogNow().handleLoadMore());
+    app.errors.take(() => true);
+    expect(shown()).toBe('a,b');
+    expect(catalogNow()).toMatchObject({
+      error: { status: { reason: 'InternalError' } },
+      pageStale: true,
+      isRequestingMore: false,
+      continueToken: null,
+    });
+
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await ringCatalog();
+    app.errors.take(() => true);
+    expect(shown()).toBe('');
+    expect(catalogNow().totalCount).toBe(0);
+  });
+
+  it('restores the original page if a changed total makes Next require a seek that fails', async () => {
+    catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+    await show();
+    catalog.items.unshift(item('0'));
+    catalog.override = (query) => {
+      if (query.has('startRank')) {
+        return makeErrorStatus('InternalError');
+      }
+      return query.get('continue') === '2'
+        ? {
+            items: [item('c'), item('d')],
+            total: 6,
+            totalIsExact: true,
+            previous: 'before-c',
+            continue: 'after-d',
+          }
+        : undefined;
+    };
+    await run(() => catalogNow().handleLoadMore());
+    expect(catalogNow().error).toBeTruthy();
+    app.errors.take(() => true);
+    expect(catalogNow().pageIndex).toBe(1);
+    expect(names()).toEqual(['0', 'a']);
+    expect(catalogNow().pagination.isRequestingMore).toBe(false);
+  });
+
+  it('repairs a stale Previous cursor before showing a full middle page while paused', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().pagination.onJumpToPage(3));
+    await run(() => setAutoRefresh(false));
+    catalog.items.unshift(item('0'));
+    // The backward cursor minted on page three still ends before e.
+    let stale = true;
+    catalog.override = (query) => {
+      if (query.get('startRank') === '2') {
+        stale = false;
+      }
+      return stale && query.get('continue') === '2'
+        ? {
+            items: [item('c'), item('d')],
+            total: 7,
+            totalIsExact: true,
+            previous: 'before-c',
+            continue: 'after-d',
+          }
+        : undefined;
+    };
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(names()).toEqual(['b', 'c']);
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(names()).toEqual(['0', 'a']);
+    expect(app.streams.active().some((key) => key.includes('catalog'))).toBe(false);
+  });
+
+  it('realigns a denied Browse page after a replacement keeps its total unchanged', async () => {
+    const replaceLastWithFirst = serveMovingMiddlePage();
+    await show();
+    await run(() => catalogNow().handleLoadMore());
+    expect(names()).toEqual(['c', 'd']);
+
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await ringCatalog();
+    app.errors.take((record) => record.context?.domain === 'catalog');
+    expect(catalogNow().error).toMatchObject({ status: { reason: 'Forbidden' } });
+    expect(shown()).toBe('');
+    expect(catalogNow().totalCount).toBe(0);
+    expect(catalogNow().previousToken).toBeNull();
+    expect(catalogNow().continueToken).toBeNull();
+
+    replaceLastWithFirst();
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(names()).toEqual(['b', 'c']);
+    expect(pageReads().filter((query) => query.get('startRank') === '2')).toHaveLength(1);
+  });
+
+  // Before a counted repair the old keyset cursor still serves c,d even
+  // after a leading insert and a trailing deletion move b onto page two.
+  function serveMovingMiddlePage() {
+    catalog.items = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => item(name));
+    let shifted = false;
+    let stale = true;
+    const answer = (query: URLSearchParams) => {
+      if (query.get('startRank') === '2') {
+        stale = false;
+      }
+      const orderRevision = shifted ? 'shifted' : 'initial';
+      if (shifted && stale && query.get('continue') === '2') {
+        return {
+          items: [item('c'), item('d')],
+          total: 6,
+          previous: 'before-c',
+          continue: 'after-d',
+          orderRevision,
+        };
+      }
+      return {
+        ...pageOf(buildClusterRefreshScope('catalog', dev.clusterId), query),
+        orderRevision,
+      };
+    };
+    catalog.override = answer;
+    return () => {
+      shifted = true;
+      catalog.items.pop();
+      catalog.items.unshift(item('0'));
+      catalog.override = answer;
+    };
+  }
+
+  it('realigns a backward cursor after an equal-count replacement while Browse is paused', async () => {
+    vi.useFakeTimers();
+    const replaceLastWithFirst = serveMovingMiddlePage();
+    await show();
+    await run(() => catalogNow().pagination.onJumpToPage(3));
+    await run(() => setAutoRefresh(false));
+    replaceLastWithFirst();
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(names()).toEqual(['b', 'c']);
+    expect(pageReads().filter((query) => query.get('startRank') === '2')).toHaveLength(1);
+  });
+
+  it('realigns the last page when a leading insert would skip a row on the way back', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().pagination.onJumpToPage(3));
+    expect(names()).toEqual(['e']);
+    catalog.items.unshift(item('0'));
+    // The old cursor still starts after d. A new counted read aligns after c.
+    let stale = true;
+    catalog.override = (query) => {
+      if (query.get('startRank') === '4') {
+        stale = false;
+      }
+      return stale && query.get('continue') === '4'
+        ? { items: [item('e')], total: 6, totalIsExact: true, previous: 'before-e' }
+        : undefined;
+    };
+    await ringCatalog();
+    expect(names()).toEqual(['d', 'e']);
+    expect(catalogNow().pageIndex).toBe(3);
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(names()).toEqual(['b', 'c']);
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(names()).toEqual(['0', 'a']);
+  });
+
+  it('restores the first page when the last row still matches but the page no longer exists', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().pagination.onJumpToPage(3));
+    expect(names()).toEqual(['e']);
+
+    catalog.items.shift();
+    // A keyset seek after d still serves e, even though only two pages remain.
+    catalog.override = (query) =>
+      query.get('continue') === '4'
+        ? { items: [item('e')], total: 4, totalIsExact: true, previous: 'back' }
+        : undefined;
+    catalog.hold = (query) => query.get('limit') === '2' && !query.has('continue');
+    await ringCatalog();
+    expect(shown()).toBe('e');
+    expect(catalogNow()).toMatchObject({
+      pageIndex: 3,
+      totalCount: 5,
+      pageStale: true,
+      isRequestingMore: true,
+      loading: false,
+    });
+    await releaseHeld();
+    expect(catalogNow()).toMatchObject({
+      totalCount: 4,
+      pageStale: false,
+      isRequestingMore: false,
+    });
+    expect(names()).toEqual(['b', 'c']);
+    expect(catalogNow().pageIndex).toBe(1);
+    expect(pageAddresses().slice(-1)).toEqual([null]);
+  });
+
   // The refresh orchestrator settles a failed read into the scope's state
   // and reports it (orchestrator.ts executeFetch); Browse shows the failure.
   it('keeps the current page and shows the failure when the next page fails to load, which is reported', async () => {
@@ -767,6 +1244,13 @@ describe('useBrowseCatalog paging', () => {
           String(record.context?.scope).endsWith('&continue=2')
       )
     ).toHaveLength(1);
+  });
+
+  it('rejects an export while discovery has only a partial catalog page', async () => {
+    catalog.items = [item('visible')];
+    await show();
+    catalog.override = () => ({ items: [item('partial')], loading: true, isFinal: false });
+    await expect(catalogNow().fetchAllRows()).rejects.toThrow(/page 1/);
   });
 
   it('exports every page at the backend’s maximum page size, and rejects a partial export', async () => {

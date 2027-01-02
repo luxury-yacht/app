@@ -1,7 +1,7 @@
 package backend
 
 func (m *ClusterRuntimeManager) initializeClusterLifecycle() {
-	lifecycle := newClusterLifecycle(func(clusterID string, state, previousState ClusterLifecycleState) {
+	lifecycle := newSessionLifecycle(m.sessions, func(clusterID string, state, previousState ClusterLifecycleState) {
 		kubeconfig := ""
 		if selection, known := m.clusterSelectionForID(clusterID); known {
 			kubeconfig = selection.String()
@@ -15,6 +15,5 @@ func (m *ClusterRuntimeManager) initializeClusterLifecycle() {
 			PreviousState: string(previousState),
 		})
 	})
-	lifecycle.setSnapshotChangeObserver(m.projection.markClusterWorkspaceChanged)
 	m.clusterLifecycle = lifecycle
 }

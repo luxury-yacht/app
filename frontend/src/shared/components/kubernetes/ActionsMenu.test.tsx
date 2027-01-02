@@ -31,6 +31,7 @@ import {
   type TestCluster,
   type TestObject,
 } from '@/test-utils/appState/harness';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { objectDetailOf } from '@/test-utils/objectDetail';
 import { requireValue } from '@/test-utils/requireValue';
 
@@ -119,6 +120,14 @@ const dialogButton = (label: string) =>
     `expected the dialog’s ${label} button`
   );
 
+const dismissRunningConfirmation = () =>
+  click(
+    requireValue(
+      document.querySelector<HTMLButtonElement>('.confirmation-modal .modal-close'),
+      'close confirmation'
+    )
+  );
+
 const confirmationTarget = () => {
   const block = requireValue(
     document.querySelector('.confirmation-modal-target'),
@@ -131,6 +140,13 @@ const confirmationTarget = () => {
       (line) => line.textContent
     ),
   };
+};
+
+const addStagingCluster = () => {
+  const stg = app.cluster({ name: 'stg', context: 'beta' });
+  app.namespaces(stg, ['default']);
+  app.startScreen(stg);
+  return stg;
 };
 
 const actionCalls = () => app.backend.calls('RunObjectAction').map(([request]) => request);
@@ -176,6 +192,63 @@ describe('an object panel’s Actions menu', () => {
 
     expect(actionCalls()).toEqual([{ action: 'restart', target: target(deployment) }]);
     expect(detailReads(object)).toBeGreaterThan(reads);
+  });
+
+  it('keeps a running restart disabled after switching away from the panel and back', async () => {
+    const stg = addStagingCluster();
+    const finish = app.backend.hold('RunObjectAction');
+    await openPanel(deployment, deploymentDetail());
+    await openActions();
+    await click(menuItem('Restart'));
+    await click(dialogButton('Restart'));
+    await dismissRunningConfirmation();
+    await view.selectCluster(stg);
+    await view.selectCluster(dev);
+    await openActions();
+    await click(menuItem('Restart'));
+    const confirm = requireValue(
+      document.querySelector<HTMLButtonElement>('.confirmation-modal-footer button:last-child'),
+      'restart'
+    );
+    expect(confirm.disabled).toBe(true);
+    await click(confirm);
+    expect(actionCalls()).toHaveLength(1);
+    await act(async () => finish());
+    await app.settle();
+    expect(document.querySelector('.confirmation-modal')).toBeNull();
+  });
+
+  it('identifies the original cluster when a restart times out after switching away', async () => {
+    const stg = addStagingCluster();
+    app.backend.answer('RunObjectAction', () => {
+      throw bindingRejection(
+        makeErrorStatus('DeadlineExceeded', 'No answer', {
+          userAction: true,
+          retryable: false,
+          expected: true,
+        })
+      );
+    });
+    const finish = app.backend.hold('RunObjectAction');
+    await openPanel(deployment, deploymentDetail());
+    await openActions();
+    await click(menuItem('Restart'));
+    await click(dialogButton('Restart'));
+    await dismissRunningConfirmation();
+    await view.selectCluster(stg);
+    await act(async () => finish());
+    await app.settle();
+
+    const [failure] = app.errors.take((record) => record.context?.action === 'restart');
+    const notification = requireValue(
+      document.querySelector('.error-notification--active'),
+      'failure'
+    );
+    expect(notification.querySelector('.error-notification-message')?.textContent).toContain(
+      dev.clusterName
+    );
+    expect(notification.querySelector('.error-notification-retry')).toBeNull();
+    expect(failure.context).toMatchObject(target(deployment));
   });
 
   // A panel stays open by name while its object is replaced, and an event names a static
@@ -286,24 +359,31 @@ describe('an object panel’s Actions menu', () => {
     expect(menuLabels().includes('Delete')).toBe(allowed);
   });
 
+  const replicaInput = () =>
+    requireValue(
+      document.querySelector<HTMLInputElement>('[role="dialog"] input'),
+      'replica count'
+    );
+  const editReplicaCount = async (value: string) => {
+    const replicas = replicaInput();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+        replicas,
+        value
+      );
+      replicas.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    return replicas;
+  };
+
   it('scales the workload to the replicas the user enters, then re-reads it', async () => {
     const object = await openPanel(deployment, deploymentDetail());
     const reads = detailReads(object);
     await openActions();
     await click(menuItem('Scale'));
-    const replicas = requireValue(
-      document.querySelector<HTMLInputElement>('[role="dialog"] input'),
-      'expected the replicas input'
-    );
-    expect(replicas.value).toBe('3');
-
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
-        replicas,
-        '7'
-      );
-      replicas.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    expect(document.querySelector('.scale-modal')?.textContent).toContain(dev.clusterName);
+    expect(replicaInput().value).toBe('3');
+    await editReplicaCount('7');
     await click(dialogButton('Scale'));
 
     expect(actionCalls()).toEqual([{ action: 'scale', target: target(deployment), replicas: 7 }]);
@@ -320,6 +400,84 @@ describe('an object panel’s Actions menu', () => {
     await click(dialogButton('Scale to 0'));
 
     expect(actionCalls()).toEqual([{ action: 'scale', target: target(deployment), replicas: 0 }]);
+  });
+
+  it('blocks a conflicting replica count until the pending scale to zero settles', async () => {
+    const finish = app.backend.hold('RunObjectAction');
+    await openPanel(deployment, deploymentDetail());
+    await openActions();
+    await click(menuItem('Scale'));
+    await click(dialogButton('Scale to 0'));
+    await click(dialogButton('Scale to 0'));
+    await dismissRunningConfirmation();
+
+    await openActions();
+    await click(menuItem('Scale'));
+    const input = await editReplicaCount('5');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(actionCalls().map((request) => request.replicas)).toEqual([0]);
+    expect(dialogButton('Scaling…').disabled).toBe(true);
+    await act(async () => finish());
+    await app.settle();
+    await click(dialogButton('Scale'));
+    expect(actionCalls().map((request) => request.replicas)).toEqual([0, 5]);
+  });
+
+  it('cannot bypass a pending scale to zero by typing zero, even after changing clusters', async () => {
+    const stg = addStagingCluster();
+    const other = app.servePanel(stg, deployment, deploymentDetail());
+    const finish = app.backend.hold('RunObjectAction');
+    await openPanel(deployment, deploymentDetail());
+    await openActions();
+    await click(menuItem('Scale'));
+    await click(dialogButton('Scale to 0'));
+    await click(dialogButton('Scale to 0'));
+    await dismissRunningConfirmation();
+
+    await view.selectCluster(stg);
+    await act(async () => view.owners().objectPanel.openWithObject(other.ref));
+    await app.settle();
+    await openActions();
+    await click(menuItem('Scale'));
+    const input = await editReplicaCount('0');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(actionCalls()).toHaveLength(1);
+    expect(confirmationTarget().lines).toContain(`Cluster ${stg.clusterName}`);
+    expect(dialogButton('Scale to 0').disabled).toBe(false);
+    await click(dialogButton('Cancel'));
+
+    await view.selectCluster(dev);
+    await openActions();
+    await click(menuItem('Scale'));
+    await editReplicaCount('0');
+    await click(dialogButton('Scale'));
+    expect(actionCalls()).toHaveLength(1);
+    expect(dialogButton('Scaling…').disabled).toBe(true);
+    await act(async () => finish());
+    await app.settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('keeps the requested replica count editable for retry when scaling fails', async () => {
+    await openPanel(deployment, deploymentDetail());
+    await openActions();
+    await click(menuItem('Scale'));
+    const replicas = await editReplicaCount('5');
+    app.backend.answer('RunObjectAction', () => {
+      throw new Error('request refused');
+    });
+    await click(dialogButton('Scale'));
+    expect(app.errors.take((record) => record.context?.action === 'scale')).toHaveLength(1);
+    expect(replicas.value).toBe('5');
+    expect(replicas.disabled).toBe(false);
+    app.backend.answer('RunObjectAction', () => ({}));
+    await click(dialogButton('Scale'));
+    expect(actionCalls().map((request) => request.replicas)).toEqual([5, 5]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('offers only Scale to 0, confirmed first, for an HPA-managed workload that is running', async () => {
@@ -347,6 +505,19 @@ describe('an object panel’s Actions menu', () => {
     await click(menuItem('Resume from 0'));
 
     expect(actionCalls()).toEqual([{ action: 'scale', target: target(deployment), replicas: 1 }]);
+  });
+
+  it('does not resume an HPA-managed workload twice while the first scale is pending', async () => {
+    app.backend.answer('IsWorkloadHPAManaged', () => true);
+    const finish = app.backend.hold('RunObjectAction');
+    await openPanel(deployment, deploymentDetail({ ready: '0/0', desiredReplicas: 0 }));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await openActions();
+      await click(menuItem('Resume from 0'));
+    }
+    expect(actionCalls().map((request) => request.replicas)).toEqual([1]);
+    await act(async () => finish());
+    await app.settle();
   });
 
   it('offers no scale action while the workload’s HPA ownership is unknown', async () => {
@@ -414,7 +585,7 @@ describe('an object panel’s Actions menu', () => {
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
   });
 
-  it('cordons a node after confirmation', async () => {
+  const openNodePanel = async () => {
     const node: ObjectIdentity = {
       group: '',
       version: 'v1',
@@ -439,6 +610,11 @@ describe('an object panel’s Actions menu', () => {
       ...objectDetailOf('node', { name: 'node-1', unschedulable: false }),
       uid: 'uid-node-1',
     });
+    return node;
+  };
+
+  it('cordons a node after confirmation', async () => {
+    const node = await openNodePanel();
     await openActions();
 
     await click(menuItem('Cordon'));
@@ -452,6 +628,51 @@ describe('an object panel’s Actions menu', () => {
 
     expect(actionCalls()).toEqual([
       { action: 'cordon', target: { ...target(node), uid: 'uid-node-1' } },
+    ]);
+  });
+
+  it('vetoes a folder removal for a cordon in a hidden cluster until the request settles', async () => {
+    const stg = addStagingCluster();
+    app.backend.answer('AcknowledgeClusterPanelClose', () => undefined);
+    const finishCordon = app.backend.hold('RunObjectAction');
+    await openNodePanel();
+    await openActions();
+    await click(menuItem('Cordon'));
+    await click(dialogButton('Cordon'));
+    await dismissRunningConfirmation();
+    await view.selectCluster(stg);
+    const requestRemoval = async (transactionId: string) => {
+      await act(async () => {
+        app.events.emit(
+          'cluster-panel-close:requested',
+          {
+            transactionId,
+            clusterId: dev.clusterId,
+            windowName: app.windowName,
+          },
+          { sender: app.windowName }
+        );
+      });
+      await app.settle();
+    };
+    await requestRemoval('during');
+    expect(app.backend.calls('AcknowledgeClusterPanelClose')).toEqual([
+      [app.windowName, 'during', false],
+    ]);
+    expect(app.errors.take((record) => record.kinds.includes('warning'))).toHaveLength(1);
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(dev.clusterId);
+    await openActions();
+    await click(menuItem('Cordon'));
+    expect(dialogButton('Cordon').disabled).toBe(true);
+    await click(dialogButton('Cordon'));
+    expect(actionCalls()).toHaveLength(1);
+    await act(async () => finishCordon());
+    await app.settle();
+    await requestRemoval('after');
+    expect(app.backend.calls('AcknowledgeClusterPanelClose')[1]).toEqual([
+      app.windowName,
+      'after',
+      true,
     ]);
   });
 

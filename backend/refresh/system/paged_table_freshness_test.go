@@ -97,3 +97,40 @@ func TestNodesPageFollowsWatchChanges(t *testing.T) {
 		return len(p.Rows) == 1 && p.Rows[0].Restarts == 7
 	})
 }
+
+// The last reader releases the result, even when a renderer with the same
+// cluster, selector and page immediately replaces it inside the cache TTL.
+func TestStorageQueryLifetimeAcrossWindows(t *testing.T) {
+	const domain = "cluster-storage"
+	const page = "?limit=2&sort=name&sortDirection=asc"
+	server := newReflectorAPIServer(t)
+	volume := func(name string) *corev1.PersistentVolume {
+		return &corev1.PersistentVolume{
+			TypeMeta:   metav1.TypeMeta{Kind: "PersistentVolume", APIVersion: "v1"},
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+		}
+	}
+	server.Create(t, volume("data"))
+	h := newReflectorHarness(t, server, "")
+	a := h.subscribe(t, domain, "")
+	b := h.subscribe(t, domain, "")
+	require.Eventually(t, func() bool { return len(h.rowNames(t, domain, page)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	read := func() uint64 {
+		result, err := h.subsystem.SnapshotService.Build(t.Context(), domain, "c1|"+page)
+		require.NoError(t, err)
+		return result.Sequence
+	}
+	shared := read()
+	a.Cancel()
+	require.Equal(t, shared, read())
+	server.Create(t, volume("archive"))
+	h.awaitRows(t, b, domain, page, []string{"archive", "data"})
+	updated := read()
+	require.Greater(t, updated, shared)
+	require.Equal(t, []string{"archive"}, h.rowNames(t, domain, "?limit=1&sort=name&sortDirection=asc"))
+	b.Cancel()
+	c := h.subscribe(t, domain, "")
+	require.Greater(t, read(), updated)
+	server.Delete(t, volume("data"))
+	h.awaitRows(t, c, domain, page, []string{"archive"})
+}

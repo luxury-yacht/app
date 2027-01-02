@@ -13,26 +13,19 @@ func (a *WorkspaceCoordinator) PanelWorkspaceDirectory() *panelwindow.WorkspaceD
 	return a.panelWorkspace
 }
 
-func (a *WorkspaceCoordinator) retainRemovedClusterViewsLocked(windowID string, selections []string) {
-	remaining := make(map[string]struct{}, len(selections))
-	for _, selection := range selections {
-		remaining[selection] = struct{}{}
-	}
-	for _, previous := range a.workspaceSelections[windowID] {
-		if _, keep := remaining[previous]; keep {
-			continue
-		}
-		parsed, err := parseKubeconfigSelection(previous)
-		if err == nil {
-			a.PanelWorkspaceDirectory().RetainWindowCluster(windowID, clusterMetaForSelection(parsed).ID)
-		}
-	}
+func (a *WorkspaceCoordinator) finishFactoryReset() {
+	a.PanelWorkspaceDirectory().ForgetAllWorkspacePages()
+	a.emitEvent(factoryResetEventName)
 }
 
 func (a *WorkspaceCoordinator) WindowClusterIDs(windowID string) []string {
 	a.workspaceSelectionsMu.RLock()
 	selections := append([]string(nil), a.workspaceSelections[windowID]...)
 	a.workspaceSelectionsMu.RUnlock()
+	return workspaceClusterIDs(selections)
+}
+
+func workspaceClusterIDs(selections []string) []string {
 	ids := make([]string, 0, len(selections))
 	for _, selection := range selections {
 		parsed, err := parseKubeconfigSelection(selection)
@@ -49,7 +42,7 @@ const sharedPanelReference = "panel-workspace:"
 
 // RetainPanelCluster keeps a cluster selected while its shared panel workspace
 // has a reference, independently of which app windows display cluster tabs. A panel
-// window also counts as showing its cluster, until ReleaseWorkspaceWindow. The shared
+// window also counts as showing its cluster, until ReleasePanelCluster. The shared
 // reference does not: the app window that shows a docked panel reports its cluster.
 func (a *WorkspaceCoordinator) RetainPanelCluster(referenceID, clusterID string) error {
 	if strings.TrimSpace(referenceID) == "" || strings.TrimSpace(clusterID) == "" {
@@ -64,7 +57,7 @@ func (a *WorkspaceCoordinator) RetainPanelCluster(referenceID, clusterID string)
 		return err
 	}
 	if !strings.HasPrefix(referenceID, sharedPanelReference) {
-		a.refresh.SetWindowVisibleCluster(referenceID, clusterID)
+		a.updateClusterWorkspaceVisibility(referenceID, ClusterWorkspaceCommand{VisibleClusterID: clusterID})
 	}
 	return nil
 }
@@ -166,6 +159,12 @@ func (a *WorkspaceCoordinator) ReleasePanelCluster(referenceID string) error {
 func (a *WorkspaceCoordinator) releaseOwnedPanelCluster(referenceID string) bool {
 	a.workspaceSelectionsMu.Lock()
 	defer a.workspaceSelectionsMu.Unlock()
+	// A native panel owns foreground demand but no app tabs. Even if the
+	// last tab already retired its reference, drop demand without waiting
+	// in the app window's selection queue for that tab's cleanup.
+	if !strings.HasPrefix(referenceID, sharedPanelReference) {
+		a.refresh.releaseWorkspaceWindowForeground(referenceID)
+	}
 	selection := a.panelSelections[referenceID]
 	if selection == "" {
 		return true

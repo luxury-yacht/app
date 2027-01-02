@@ -12,7 +12,7 @@ import {
 import { errorHandler } from '@utils/errorHandler';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { requestRefreshDomainState } from '@/core/data-access';
-import { eventBus } from '@/core/events';
+import { useClusterAccessEpoch } from '@/core/refresh/clusterAccess';
 import {
   isPermissionDenied,
   type RefreshFailure,
@@ -27,18 +27,19 @@ import type {
   ResourceQueryDynamicRef,
 } from '@/core/refresh/types';
 import { walkQueryCursorPages } from './cursorPageWalk';
-import {
-  executeQueryPageRequest,
-  failureOfState,
-  type QueryPageRequestResult,
-} from './queryPageRequest';
+import { failureOfState, type QueryPageRequestResult, watchQueryPage } from './queryPageRequest';
 import {
   buildTypedResourceQueryScope,
   filterOptionsFromTypedPayload,
   type TypedQueryPayload,
   typedResourceQueryLifecycleIdentity,
 } from './typedResourceQueryScope';
-import { queryPageStartRank, useCursorPageSession, useQuerySearch } from './useCursorPageSession';
+import {
+  queryPageStartRank,
+  requestedPageToken,
+  useCursorPageSession,
+  useQuerySearch,
+} from './useCursorPageSession';
 
 export type { TypedQueryPayload } from './typedResourceQueryScope';
 
@@ -53,7 +54,6 @@ export interface UseTypedResourceQueryParams<TPayload extends TypedQueryPayload,
   sortConfig: SortConfig | null;
   pageLimit?: number;
   predicates?: Record<string, string | null | undefined>;
-  liveDataVersion?: string | null;
   selectRows: (payload: TPayload) => TRow[];
 }
 
@@ -121,13 +121,6 @@ export interface UseTypedResourceQueryResult<TRow, TPayload = unknown> {
 
 // Each export page requests the backend's max page size to minimise round-trips.
 const EXPORT_PAGE_LIMIT = 1000;
-// A warm-up (the backend executed but its caches were not ready, so the scoped
-// state carried no payload yet) is transient. The identity-driven retry only
-// fires when `liveDataVersion` changes — which it never does for an EMPTY domain
-// (no rows ⇒ a constant data identity), so a first-view warm-up would otherwise
-// spin forever. This timer re-attempts the warm-up on its own and stops the
-// instant a payload applies (or the query errors / is disabled).
-const WARMUP_RETRY_MS = 1000;
 
 const REF_ONLY_SHARING_DOMAINS = new Set<RefreshDomain>([
   'cluster-events',
@@ -145,8 +138,11 @@ interface CanonicalQueryRow {
   ref: CanonicalResourceRef;
 }
 
+type PageNavigation =
+  { direction: 'next' | 'previous'; token: string | null } | { direction: 'jump'; page: number };
+
 interface PendingNavigation {
-  direction: 'next' | 'previous';
+  direction: PageNavigation['direction'];
   revertToken: string | null;
 }
 
@@ -179,21 +175,16 @@ const resolveAppliedRows = <TRow>(
   if (!canShare) {
     return incomingRows;
   }
-  const sharedRows = structuralShareResourceRows(
+  return structuralShareResourceRows(
     previousPage.rows as unknown as CanonicalQueryRow[],
     incomingRows as unknown as CanonicalQueryRow[],
     queryRowSharingMode(domain)
   ) as TRow[];
-  if (sharedRows !== incomingRows) {
-    incomingRows.splice(0, incomingRows.length, ...sharedRows);
-  }
-  return sharedRows;
 };
 
 interface TypedQueryRequestCallbacks<TPayload> {
   onWarmup: () => void;
   onFailure: (failure: RefreshFailure) => void;
-  onCursorInvalid: () => void;
   onPayload: (payload: TPayload) => void;
 }
 
@@ -213,10 +204,6 @@ const dispatchTypedQueryResult = <TPayload extends TypedQueryPayload>(
   const payload = result.data?.data as TPayload | null | undefined;
   if (!payload) {
     callbacks.onWarmup();
-    return;
-  }
-  if (payload.cursorInvalid) {
-    callbacks.onCursorInvalid();
     return;
   }
   callbacks.onPayload(payload);
@@ -289,7 +276,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   sortConfig,
   pageLimit = DEFAULT_TABLE_PAGE_SIZE,
   predicates,
-  liveDataVersion,
   selectRows,
 }: UseTypedResourceQueryParams<TPayload, TRow>): UseTypedResourceQueryResult<TRow, TPayload> {
   const [debouncedSearch] = useQuerySearch(filters.search ?? '', enabled);
@@ -306,8 +292,18 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<RefreshFailure | null>(null);
-  const { continueToken, previousToken, pageIndex, resetPage, publishPage } =
-    useCursorPageSession();
+  const {
+    continueToken,
+    previousToken,
+    pageIndex,
+    resetPage,
+    publishPage,
+    recoveryRank,
+    beginRecovery,
+    setNavigating,
+    isRequestingMore,
+    pageStale,
+  } = useCursorPageSession(payload !== null, Boolean(error));
   const [requestToken, setRequestToken] = useState<string | null>(null);
   // The anchor jump intent: `anchorIntent` persists across soft resets so a
   // sort/filter change re-anchors; `anchorArmed` marks the NEXT fetch as the
@@ -325,13 +321,8 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const [startRankIntent, setStartRankIntent] = useState<number | null>(null);
   const [totalCount, setTotalCount] = useState(0);
   const [totalIsExact, setTotalIsExact] = useState(true);
-  const [isRequestingMore, setIsRequestingMore] = useState(false);
   const [filterOptions, setFilterOptions] = useState<Partial<GridTableFilterOptions>>({});
   const [dynamic, setDynamic] = useState<ResourceQueryDynamicRef | null>(null);
-  // Bumped by the warm-up retry timer to re-run the fetch effect when no other
-  // identity input (filters, sort, liveDataVersion) has changed.
-  const [warmupAttempt, setWarmupAttempt] = useState(0);
-  const warmupTimerRef = useRef<number | null>(null);
   const pendingNavigationRef = useRef<PendingNavigation | null>(null);
   // Hold selectRows in a ref so applyPayload (and therefore the fetch effect)
   // stays stable even if a caller passes an unmemoized selector. Without this an
@@ -340,31 +331,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   selectRowsRef.current = selectRows;
   const sharedPageRef = useRef<{ identity: string; rows: TRow[] } | null>(null);
   const queryIdentity = useMemo(
-    () =>
-      typedResourceQueryLifecycleIdentity({
-        enabled,
-        clusterId,
-        domain,
-        baseSelector,
-        filters: effectiveFilters,
-        sortConfig,
-        pageLimit,
-        predicates,
-        liveDataVersion,
-      }),
-    [
-      baseSelector,
-      clusterId,
-      domain,
-      enabled,
-      effectiveFilters,
-      liveDataVersion,
-      pageLimit,
-      predicates,
-      sortConfig,
-    ]
-  );
-  const queryResetIdentity = useMemo(
     () =>
       typedResourceQueryLifecycleIdentity({
         enabled,
@@ -399,11 +365,11 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     [baseSelector, clusterId, domain, enabled, predicates]
   );
   const queryIdentityRef = useRef(queryIdentity);
-  const queryResetIdentityRef = useRef(queryResetIdentity);
+  const committedQueryIdentity = useRef(queryIdentity);
   queryIdentityRef.current = queryIdentity;
 
   const requestTokenForScope =
-    queryResetIdentityRef.current === queryResetIdentity ? requestToken : null;
+    committedQueryIdentity.current === queryIdentity ? requestToken : null;
 
   // Hard reset — cluster, domain, base scope, predicates, or enabled changed, so
   // the applied page now belongs to a DIFFERENT cluster/resource. Clear it DURING
@@ -426,68 +392,48 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     setTotalIsExact(true);
     setFilterOptions({});
     setDynamic(null);
-    // A different cluster/resource: the jump intent belongs to the old context.
-    setAnchorIntent(null);
-    setAnchorArmed(false);
     setAnchorResult(null);
   }, []);
   if (appliedHardResetIdentity !== queryHardResetIdentity) {
     setAppliedHardResetIdentity(queryHardResetIdentity);
+    setAnchorIntent(null);
+    setAnchorArmed(false);
     discardPage();
     setError(null);
   }
 
-  const discardAccess = useCallback(() => {
-    sharedPageRef.current = null;
+  // A denial withdraws the answer but keeps the exact request leased for
+  // Refresh Now. A changed access boundary also retires the request address.
+  const discardAnswer = useCallback(
+    (reason: 'restart' | 'denied') => {
+      sharedPageRef.current = null;
+      discardPage();
+      resetPage(reason);
+    },
+    [discardPage, resetPage]
+  );
+
+  const { hasCurrentAccess } = useClusterAccessEpoch(clusterId, () => {
+    discardAnswer('restart');
     pendingNavigationRef.current = null;
-    discardPage();
-    resetPage();
+    setAnchorIntent(null);
+    setAnchorArmed(false);
     setRequestToken(null);
     setStartRankIntent(null);
-  }, [discardPage, resetPage]);
+  });
 
-  // Invalidate in-flight reads immediately, including a read whose scope
-  // remains identical after a permission or namespace change.
-  const accessEpoch = useRef(0);
-  // Discarding a denied page resets the scope to page one. Suppress that
-  // reset read while allowing new navigation and live or permission changes.
-  const deniedQuery = useRef<string | null>(null);
+  // A changed query restarts paging but leaves the applied rows visible
+  // while its new first page loads. Re-anchor a pending jump in the new order.
   useEffect(() => {
-    const invalidate = (event: { clusterId: string }) => {
-      if (event.clusterId !== clusterId) {
-        return;
-      }
-      accessEpoch.current++;
-      deniedQuery.current = null;
-      discardAccess();
-      setWarmupAttempt((attempt) => attempt + 1);
-    };
-    const offPermissions = eventBus.on('cluster:permissions-changed', invalidate);
-    const offScope = eventBus.on('cluster:scope-changed', invalidate);
-    return () => {
-      offPermissions();
-      offScope();
-    };
-  }, [clusterId, discardAccess]);
-
-  // Soft reset — filters, sort, or page size changed within the SAME
-  // cluster/resource. (Live-data identity is deliberately NOT part of this
-  // identity: a live refetch reuses the current page token so churn never
-  // bounces the user off their page — the quiet-refetch contract.) Drop the
-  // pagination cursors, but keep the visible rows (quiet filtering — safe
-  // after paint: no row change, no flash). A held anchor intent re-arms
-  // instead: the jump survives re-sorts and re-filters by re-anchoring under
-  // the new order.
-  useEffect(() => {
-    queryResetIdentityRef.current = queryResetIdentity;
+    committedQueryIdentity.current = queryIdentity;
     setRequestToken(null);
-    resetPage(Boolean(anchorIntentRef.current));
+    resetPage(anchorIntentRef.current ? 'anchor' : 'restart');
     pendingNavigationRef.current = null;
     setStartRankIntent(null);
     if (anchorIntentRef.current) {
       setAnchorArmed(true);
     }
-  }, [queryResetIdentity, resetPage]);
+  }, [queryIdentity, resetPage]);
 
   const anchorForScope = anchorArmed ? anchorIntent : null;
   const scope = useMemo(() => {
@@ -522,9 +468,47 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const pageLimitRef = useRef(pageLimit);
   pageLimitRef.current = pageLimit;
 
+  const recoverPage = useCallback(
+    (rank: number) => {
+      beginRecovery(rank);
+      setRequestToken(null);
+      setStartRankIntent(rank || null);
+      if (rank === 0) {
+        pendingNavigationRef.current = null;
+        setAnchorArmed(Boolean(anchorIntentRef.current));
+      }
+    },
+    [beginRecovery]
+  );
+
+  const applyLanding = useCallback((page: TPayload, target: ResourceQueryAnchor | null) => {
+    pendingNavigationRef.current = null;
+    if (typeof page.pageStartRank === 'number' && !page.anchor) {
+      setStartRankIntent(null);
+      setRequestToken(page.self || null);
+    }
+    applyAnchorLanding(page.anchor, target, {
+      setAnchorResult,
+      disarmAnchor: () => setAnchorArmed(false),
+      adoptSelfCursor: () => setRequestToken(page.self || null),
+      clearAnchorIntent: () => setAnchorIntent(null),
+    });
+  }, []);
+
   const applyPayload = useCallback(
     (incomingPayload: TPayload, pageIdentity: string, target: ResourceQueryAnchor | null) => {
       const incomingRows = selectRowsRef.current(incomingPayload);
+      const direction = pendingNavigationRef.current?.direction ?? 'current';
+      const rank = recoveryRank(
+        incomingPayload,
+        direction,
+        pageLimitRef.current,
+        incomingRows.length
+      );
+      if (rank !== null) {
+        recoverPage(rank);
+        return;
+      }
       const nextRows = resolveAppliedRows(
         incomingRows,
         sharedPageRef.current,
@@ -548,26 +532,17 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
           continueToken: incomingPayload.continue ?? null,
           previousToken: incomingPayload.previous || null,
         },
+        incomingPayload,
         {
-          direction: pendingNavigationRef.current?.direction ?? 'current',
+          direction,
           pageSize: pageLimitRef.current,
           startRank: incomingPayload.pageStartRank,
         }
       );
-      pendingNavigationRef.current = null;
-      if (typeof incomingPayload.pageStartRank === 'number' && !incomingPayload.anchor) {
-        setStartRankIntent(null);
-        setRequestToken(incomingPayload.self || null);
-      }
-      applyAnchorLanding(incomingPayload.anchor, target, {
-        setAnchorResult,
-        disarmAnchor: () => setAnchorArmed(false),
-        adoptSelfCursor: () => setRequestToken(incomingPayload.self || null),
-        clearAnchorIntent: () => setAnchorIntent(null),
-      });
+      applyLanding(incomingPayload, target);
       setLoaded(true);
     },
-    [domain, publishPage]
+    [domain, publishPage, recoverPage, recoveryRank, applyLanding]
   );
 
   // A failed navigation fetch must restore the pre-navigation cursor. Leaving
@@ -575,83 +550,58 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   // token (no state change → no fetch, isRequestingMore stuck true) and every
   // later live refetch silently served the failed page under the current label.
   const revertFailedNavigation = useCallback(() => {
+    // A denial discarded the previous page. Keep the destination and
+    // direction so a failed retry can still recover at the requested position.
+    if (!sharedPageRef.current) {
+      return;
+    }
     const pending = pendingNavigationRef.current;
     pendingNavigationRef.current = null;
     if (pending) {
+      setStartRankIntent(null);
       setRequestToken(pending.revertToken);
     }
   }, []);
 
-  // Re-attempt a transient warm-up on a timer so it self-heals without needing a
-  // live-data identity change (which never comes for an empty domain). Only ever
-  // scheduled from a warm-up branch and cleared the moment the fetch effect
-  // re-runs or unmounts, so a settled (loaded) query schedules nothing.
-  const scheduleWarmupRetry = useCallback(() => {
-    if (warmupTimerRef.current !== null) {
-      return;
-    }
-    warmupTimerRef.current = window.setTimeout(() => {
-      warmupTimerRef.current = null;
-      setWarmupAttempt((attempt) => attempt + 1);
-    }, WARMUP_RETRY_MS);
-  }, []);
-
-  const firstPage = !requestTokenForScope && !anchorForScope && startRankIntent === null;
   useEffect(() => {
-    void warmupAttempt;
-    if (deniedQuery.current !== null) {
-      if (firstPage && deniedQuery.current === queryIdentity) {
-        return;
-      }
-      // Once the error clears, there is no settled page to show until the
-      // new request succeeds.
-      setLoaded(false);
-      deniedQuery.current = null;
-    }
     if (!enabled || !scope) {
       return;
     }
     let cancelled = false;
-    const identityAtRequest = queryIdentityRef.current;
-    const accessAtRequest = accessEpoch.current;
+    const identityAtRequest = queryIdentity;
 
     setLoading(true);
+    if (!sharedPageRef.current) {
+      setLoaded(false);
+    }
     setError(null);
 
     const handleFailure = (failure: RefreshFailure) => {
       if (isPermissionDenied(failure)) {
-        deniedQuery.current = identityAtRequest;
-        discardAccess();
+        setNavigating(false);
+        discardAnswer('denied');
       } else {
         revertFailedNavigation();
       }
       setError(failure);
       setLoaded(true);
     };
-    void executeQueryPageRequest(
-      { domain, scope, label, reason: 'user', preserveState: false },
+    const release = watchQueryPage(
+      { domain, scope, label, preserveState: false },
       {
         isCurrent: () =>
-          !cancelled &&
-          queryIdentityRef.current === identityAtRequest &&
-          accessEpoch.current === accessAtRequest,
+          !cancelled && queryIdentityRef.current === identityAtRequest && hasCurrentAccess(),
+        onPending: () => {
+          setLoading(true);
+          setError(null);
+          setLoaded(false);
+        },
         onResult: (result) =>
           dispatchTypedQueryResult<TPayload>(result, {
-            onWarmup: () => {
-              revertFailedNavigation();
-              scheduleWarmupRetry();
-            },
+            onWarmup: revertFailedNavigation,
             onFailure: handleFailure,
-            onCursorInvalid: () => {
-              setRequestToken(null);
-              resetPage(Boolean(anchorIntentRef.current));
-              setStartRankIntent(null);
-              pendingNavigationRef.current = null;
-              if (anchorIntentRef.current) {
-                setAnchorArmed(true);
-              }
-            },
             onPayload: (responsePayload) => {
+              setError(null);
               applyPayload(responsePayload, scope, anchorForScope);
             },
           }),
@@ -659,7 +609,11 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
         onSettled: () => {
           if (!cancelled) {
             setLoading(false);
-            setIsRequestingMore(false);
+            // A stale keyset answer can require a second read to finish
+            // the same navigation. Keep its old page available for rollback.
+            if (!pendingNavigationRef.current) {
+              setNavigating(false);
+            }
           }
         },
       }
@@ -667,51 +621,53 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
 
     return () => {
       cancelled = true;
-      if (warmupTimerRef.current !== null) {
-        window.clearTimeout(warmupTimerRef.current);
-        warmupTimerRef.current = null;
-      }
+      release();
     };
   }, [
     anchorForScope,
     applyPayload,
-    discardAccess,
+    discardAnswer,
     domain,
     enabled,
     label,
     revertFailedNavigation,
-    resetPage,
-    scheduleWarmupRetry,
     scope,
     queryIdentity,
-    firstPage,
-    warmupAttempt,
+    hasCurrentAccess,
+    setNavigating,
   ]);
 
-  const loadMore = useCallback(() => {
-    if (!continueToken || isRequestingMore) {
-      return;
-    }
-    setIsRequestingMore(true);
-    // Manual pagination deliberately leaves the jump context behind.
-    setAnchorIntent(null);
-    setAnchorResult(null);
-    setStartRankIntent(null);
-    pendingNavigationRef.current = { direction: 'next', revertToken: requestToken };
-    setRequestToken(continueToken);
-  }, [continueToken, isRequestingMore, requestToken]);
+  const navigate = useCallback(
+    (target: PageNavigation) => {
+      // Only exact totals support numbered jumps. Cursor navigation needs
+      // the corresponding backend token even when returning to page one.
+      const jump = target.direction === 'jump';
+      if (isRequestingMore || (jump ? !totalIsExact : !target.token)) {
+        return;
+      }
+      setNavigating(true);
+      setAnchorIntent(null);
+      setAnchorArmed(false);
+      setAnchorResult(null);
+      pendingNavigationRef.current = { direction: target.direction, revertToken: requestToken };
+      setStartRankIntent(jump ? queryPageStartRank(target.page, pageLimitRef.current) : null);
+      setRequestToken(jump ? null : requestedPageToken(target.direction, pageIndex, target.token));
+    },
+    [isRequestingMore, totalIsExact, pageIndex, requestToken, setNavigating]
+  );
 
-  const loadPrevious = useCallback(() => {
-    if (!previousToken || isRequestingMore) {
-      return;
-    }
-    setIsRequestingMore(true);
-    setAnchorIntent(null);
-    setAnchorResult(null);
-    setStartRankIntent(null);
-    pendingNavigationRef.current = { direction: 'previous', revertToken: requestToken };
-    setRequestToken(previousToken);
-  }, [isRequestingMore, previousToken, requestToken]);
+  const loadMore = useCallback(
+    () => navigate({ direction: 'next', token: continueToken }),
+    [navigate, continueToken]
+  );
+  const loadPrevious = useCallback(
+    () => navigate({ direction: 'previous', token: previousToken }),
+    [navigate, previousToken]
+  );
+  const jumpToPage = useCallback(
+    (page: number) => navigate({ direction: 'jump', page }),
+    [navigate]
+  );
 
   const anchorTo = useCallback(
     (anchor: ResourceQueryAnchor) => {
@@ -720,28 +676,10 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       setAnchorResult(null);
       setStartRankIntent(null);
       setRequestToken(null);
-      resetPage(true);
+      resetPage('anchor');
       pendingNavigationRef.current = null;
     },
     [resetPage]
-  );
-
-  const jumpToPage = useCallback(
-    (page: number) => {
-      // Numbered jumps are exact-total territory (approximate totals keep
-      // first/prev/next only, per large-data.md).
-      if (!totalIsExact || isRequestingMore) {
-        return;
-      }
-      setStartRankIntent(queryPageStartRank(page, pageLimitRef.current));
-      setAnchorIntent(null);
-      setAnchorArmed(false);
-      setAnchorResult(null);
-      setRequestToken(null);
-      resetPage(true);
-      pendingNavigationRef.current = null;
-    },
-    [isRequestingMore, totalIsExact, resetPage]
   );
 
   const fetchAllRows = useCallback(
@@ -810,7 +748,10 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   return {
     rows,
     pageStale:
-      scope === null || scope !== appliedScope || (filters.search ?? '') !== debouncedSearch,
+      pageStale ||
+      scope === null ||
+      scope !== appliedScope ||
+      (filters.search ?? '') !== debouncedSearch,
     payload,
     loading,
     loaded,

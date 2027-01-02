@@ -49,7 +49,7 @@ func TestPodBuilderDoesNotPublishAnUnsyncedStoreAsAuthoritativelyEmpty(t *testin
 func TestPodPageShowsAChangeThatLandedDuringAnEarlierBuild(t *testing.T) {
 	meta := ClusterMeta{ClusterID: "cluster-a"}
 	maintained := newTypedMaintainedStore(meta, podQuerypageSchema(), podTableQueryAdapter())
-	source := ingest.NewProjectingStore(NewPodIngestProjector(meta, PodOwnerSources{}))
+	source := ingest.NewProjectingStore(NewPodIngestProjector(meta))
 	source.SetRetainTable(true)
 	source.AddSink(unpublishedSink(maintained, ""))
 	pod := func(node string) *corev1.Pod {

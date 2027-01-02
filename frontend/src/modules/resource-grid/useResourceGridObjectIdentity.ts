@@ -10,7 +10,7 @@ import {
   buildRequiredObjectReference,
   type ClusterObjectReference,
 } from '@shared/utils/objectIdentity';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { KubernetesObjectReference } from '@/types/view-state';
 
 export interface ResourceGridObjectIdentityInput {
@@ -64,12 +64,8 @@ export function useResourceGridObjectIdentity<T>({
   const navigate = useCallback((row: T) => navigateToView(ref(row)), [navigateToView, ref]);
   const rowIdentity = useCallback((row: T, _index: number) => key(row), [key]);
 
-  return {
-    key,
-    ref,
-    open,
-    openMap,
-    navigate,
-    rowIdentity,
-  };
+  return useMemo(
+    () => ({ key, ref, open, openMap, navigate, rowIdentity }),
+    [key, ref, open, openMap, navigate, rowIdentity]
+  );
 }

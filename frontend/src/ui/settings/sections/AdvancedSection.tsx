@@ -9,10 +9,7 @@ import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
 import ToggleSwitch from '@shared/components/ToggleSwitch';
 import Tooltip from '@shared/components/Tooltip';
 import { clearAllGridTableState } from '@shared/components/tables/persistence/gridTablePersistenceReset';
-import { clearAccentColor } from '@utils/accentColor';
 import { errorHandler } from '@utils/errorHandler';
-import { clearLinkColor } from '@utils/linkColor';
-import { clearTintedPalette } from '@utils/paletteTint';
 import { useEffect, useId, useState } from 'react';
 import { ClearAppState } from '@/core/backend-api';
 import {
@@ -27,6 +24,7 @@ import {
   setPermissionSSRRFetchConcurrency,
 } from '@/core/settings/appPreferences';
 import { usePreference } from '@/core/settings/usePreference';
+import { reportSettingsError } from './reportSettingsError';
 import { PreferenceNumberRow, type PreferenceNumberSetting, SettingRow } from './SettingsControls';
 
 /** How the two settings interact, shown from the Live clusters heading's help icon. */
@@ -109,28 +107,9 @@ function AdvancedSection() {
   const handleClearAllState = async () => {
     setIsClearStateConfirmOpen(false);
     try {
-      // Clear palette tint, accent color, and link color before reload so UI reverts immediately.
-      clearTintedPalette();
-      clearAccentColor();
-      clearLinkColor();
-
       await ClearAppState();
-
-      await clearAllGridTableState();
-      try {
-        localStorage.clear();
-      } catch {
-        /* ignore */
-      }
-      try {
-        sessionStorage.clear();
-      } catch {
-        /* ignore */
-      }
-
-      window.location.reload();
     } catch (error) {
-      errorHandler.handle(error, { action: 'clearAllState' });
+      reportSettingsError(error, 'clearAllState');
     }
   };
 

@@ -2,9 +2,15 @@ package domainpermissions
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
+
+	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 )
 
@@ -35,6 +41,32 @@ func (a AllowedResources) AllowsInNamespace(group, resource, namespace string) b
 	return a[key] && (!a[key+"@"] || namespace != "" && a[key+"@"+namespace])
 }
 
+// AllowsWatchInNamespace is the additional grant for a domain with an
+// optional reflector. Its independent keys also partition cached results.
+func (a AllowedResources) AllowsWatchInNamespace(group, resource, namespace string) bool {
+	key := permissions.RequirementKey(permissions.WatchRequirement(group, resource))
+	if a[key+"@"] {
+		key += "@" + namespace
+	}
+	return a.AllowsInNamespace(group, resource, namespace) && a[key]
+}
+
+// ScopedNamespaces includes failed reviews and denials. A cluster-wide
+// source has no namespace partitions.
+func (a AllowedResources) ScopedNamespaces(group, resource string) []string {
+	prefix := permissions.ResourceKey(group, resource) + "@"
+	if !a[prefix] {
+		return nil
+	}
+	var names []string
+	for key := range a {
+		if name, ok := strings.CutPrefix(key, prefix); ok && name != "" {
+			names = append(names, strings.TrimSuffix(name, "?"))
+		}
+	}
+	return names
+}
+
 // UnconfirmedInNamespace distinguishes a failed review from a denial at
 // the same scope as the grant. Missing and out-of-scope partitions stay denied.
 func (a AllowedResources) UnconfirmedInNamespace(group, resource, namespace string) bool {
@@ -43,6 +75,17 @@ func (a AllowedResources) UnconfirmedInNamespace(group, resource, namespace stri
 		key += "@" + namespace
 	}
 	return a[key+"?"]
+}
+
+// HasUnconfirmed reports whether a partial result needs another review even
+// when its readable sources never change.
+func (a AllowedResources) HasUnconfirmed() bool {
+	for key, pending := range a {
+		if pending && strings.HasSuffix(key, "?") {
+			return true
+		}
+	}
+	return false
 }
 
 // WithAllowedResources stores the per-resource runtime permission decision for
@@ -175,8 +218,19 @@ func (a RuntimeAccess) RegistrationPlan(domainName string) (RegistrationAccessPl
 
 // Check evaluates whether the current identity has runtime access to a domain.
 func (a RuntimeAccess) Check(ctx context.Context, domainName string, checker *permissions.Checker) (AccessDecision, error) {
-	policy, ok := a.policies[domainName]
-	if !ok || checker == nil || len(policy.Runtime) == 0 {
+	return evaluatePolicy(ctx, a.policies[domainName], checker)
+}
+
+// CheckDirectList admits a readable primary source without requiring a
+// reflector. Kubernetes authorizes each namespace when the builder lists it.
+func (a RuntimeAccess) CheckDirectList(ctx context.Context, domainName string, checker *permissions.Checker) (AccessDecision, error) {
+	policy := a.policies[domainName]
+	policy.Partitions = permissions.PartitionList
+	return evaluatePolicy(ctx, policy, checker)
+}
+
+func evaluatePolicy(ctx context.Context, policy Policy, checker *permissions.Checker) (AccessDecision, error) {
+	if checker == nil || len(policy.Runtime) == 0 {
 		return AccessDecision{Allowed: true}, nil
 	}
 	allowedResources, allowed, err := runtimePolicyAllows(ctx, checker, policy)
@@ -193,24 +247,78 @@ func (a RuntimeAccess) Check(ctx context.Context, domainName string, checker *pe
 	}, nil
 }
 
+type resourceReview struct {
+	grants  AllowedResources
+	allowed bool
+	err     error
+}
+
+// Optional joins get one review budget from the start of admission, shared
+// across all their namespaces and verbs. Primary checks keep the caller's
+// deadline. An unanswered review cannot cancel a readable sibling.
+func reviewSources(ctx context.Context, checker *permissions.Checker, policy Policy) (AllowedResources, []resourceReview) {
+	optionalCtx := ctx
+	if len(policy.Optional) > 0 {
+		var cancel context.CancelFunc
+		optionalCtx, cancel = context.WithTimeout(ctx, config.PermissionCheckTimeout)
+		defer cancel()
+	}
+	var group errgroup.Group
+	group.SetLimit(permissions.ReviewConcurrency)
+	requirements := slices.Concat(policy.Runtime, policy.Optional)
+	results := make([]resourceReview, len(requirements))
+	for i, req := range requirements {
+		reviewCtx := ctx
+		if i >= len(policy.Runtime) {
+			reviewCtx = optionalCtx
+		}
+		group.Go(func() error {
+			grants := make(AllowedResources)
+			allowed, err := grants.check(reviewCtx, checker, req, policy.Partitions)
+			grants[permissions.ResourceKey(req.Group, req.Resource)] = allowed
+			if policy.OptionalWatch && allowed {
+				grants.checkWatch(reviewCtx, checker, req)
+			}
+			results[i] = resourceReview{grants, allowed, err}
+			return nil
+		})
+	}
+	group.Wait()
+	// Every decision partitions the cache, but only primary sources gate admission.
+	grants := make(AllowedResources, len(results))
+	for _, result := range results {
+		maps.Copy(grants, result.grants)
+	}
+	return grants, results[:len(policy.Runtime)]
+}
+
+// Keep the LIST permission when WATCH is denied or unavailable. A failed
+// WATCH review must never admit a retained row.
+func (a AllowedResources) checkWatch(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement) {
+	key := permissions.RequirementKey(permissions.WatchRequirement(req.Group, req.Resource))
+	parts, _ := checker.ScopedRead(ctx, req.Group, req.Resource, permissions.PartitionWatch)
+	if parts != nil {
+		a.recordPartitions(key, parts)
+		return
+	}
+	watch, err := checker.ConfirmInNamespace(ctx, req.Group, req.Resource, "watch", "")
+	a[key] = err == nil && watch.Allowed
+}
+
 func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, policy Policy) (AllowedResources, bool, error) {
-	allowedResources := make(AllowedResources, len(policy.Runtime))
+	allowedResources, primary := reviewSources(ctx, checker, policy)
 	var reviewErr error
 	anyAllowed, allAllowed := false, true
-	for _, req := range policy.Runtime {
-		allowed, err := allowedResources.check(ctx, checker, req, policy.TrackPartitions)
-		key := permissions.ResourceKey(req.Group, req.Resource)
-		if err != nil && (policy.Mode != ModeAny || ctx.Err() != nil) {
-			return nil, false, err
+	for _, result := range primary {
+		if result.err != nil && (policy.Mode == ModeAll || ctx.Err() != nil) {
+			return nil, false, result.err
 		}
-		if err != nil {
-			reviewErr = err
+		if result.err != nil {
+			reviewErr = result.err
 		}
-		allowedResources[key] = allowed
-		anyAllowed = anyAllowed || allowed
-		allAllowed = allAllowed && allowed
+		anyAllowed = anyAllowed || result.allowed
+		allAllowed = allAllowed && result.allowed
 	}
-	recordOptionalResources(ctx, checker, policy.Optional, allowedResources)
 	switch policy.Mode {
 	case ModeOptional:
 		return allowedResources, true, nil
@@ -224,20 +332,25 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 	}
 }
 
-func (a AllowedResources) check(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement, trackPartitions bool) (bool, error) {
+func (a AllowedResources) check(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement, partitions permissions.PartitionAccess) (bool, error) {
 	var decision permissions.Decision
 	var err error
-	if trackPartitions {
-		parts, reviewErr := checker.ScopedListWatch(ctx, req.Group, req.Resource)
+	if partitions != permissions.Unpartitioned {
+		parts, reviewErr := checker.ScopedRead(ctx, req.Group, req.Resource, partitions)
 		if parts != nil {
-			return a.recordPartitions(permissions.ResourceKey(req.Group, req.Resource), parts), reviewErr
+			// A confirmed partition can serve its own rows even if a
+			// sibling's review failed. Keep the unconfirmed marker for it.
+			if a.recordPartitions(permissions.ResourceKey(req.Group, req.Resource), parts) {
+				return true, ctx.Err()
+			}
+			return false, reviewErr
 		}
 		// A cluster-wide store also needs a current grant before serving cached rows.
-		decision, err = checker.ConfirmInNamespace(ctx, req.Group, req.Resource, req.Verb, "")
+		decision, err = checker.ConfirmRead(ctx, req.Group, req.Resource, "", partitions)
 	} else {
 		decision, err = checker.Can(ctx, req.Group, req.Resource, req.Verb)
 	}
-	if err != nil {
+	if !errorstatus.ClusterAnswered(err) {
 		a[permissions.ResourceKey(req.Group, req.Resource)+"?"] = true
 		return false, err
 	}
@@ -257,16 +370,6 @@ func (a AllowedResources) recordPartitions(key string, parts map[string]permissi
 		anyAllowed = anyAllowed || part.Allowed
 	}
 	return anyAllowed
-}
-
-// recordOptionalResources adds each optional resource's decision without
-// letting it deny the domain: a check the cluster could not evaluate counts as
-// not allowed, so the domain still loads and reports that source as missing.
-func recordOptionalResources(ctx context.Context, checker *permissions.Checker, optional []permissions.ResourceRequirement, allowedResources AllowedResources) {
-	for _, req := range optional {
-		decision, err := checker.Can(ctx, req.Group, req.Resource, req.Verb)
-		allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = err == nil && decision.Allowed
-	}
 }
 
 func deniedReason(policy Policy) string {

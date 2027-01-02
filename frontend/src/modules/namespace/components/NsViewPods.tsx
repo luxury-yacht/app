@@ -36,7 +36,11 @@ import {
   buildRequiredObjectReference,
   type ClusterObjectReference,
 } from '@shared/utils/objectIdentity';
-import { podNamespacePermissionTargets, podOwnerReference } from '@shared/utils/podTableModel';
+import {
+  podNamespacePermissionTargets,
+  podOwnerReference,
+  podParentQuery,
+} from '@shared/utils/podTableModel';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   type PermissionSpecList,
@@ -108,6 +112,10 @@ export const PodsTable: React.FC<PodsTableProps> = React.memo(
     const selectionQueryFacets = useMemo(
       () => podSelectionQueryFacets(selectedObject, queryClusterId),
       [queryClusterId, selectedObject]
+    );
+    const { predicates, missingParent } = useMemo(
+      () => podParentQuery(Boolean(selectionQueryFacets?.owners), selectedObject?.uid),
+      [selectionQueryFacets, selectedObject?.uid]
     );
 
     const getPodIdentity = useCallback(
@@ -335,12 +343,13 @@ export const PodsTable: React.FC<PodsTableProps> = React.memo(
     } = useQueryBackedNamespaceResourceGridTable<PodSnapshotPayload, PodSnapshotEntry>({
       queryTableMode: 'Query Backed Dynamic',
       supportsCustomMetadataColumns: true,
-      clusterId: queryClusterId,
+      clusterId: missingParent ? null : queryClusterId,
       domain: 'pods',
       excludedQueryFacetKeys: attachedTo
         ? POD_ATTACHED_EXCLUDED_QUERY_FACET_KEYS
         : POD_VIEW_EXCLUDED_QUERY_FACET_KEYS,
       selectionQueryFacets,
+      predicates,
       filterOptionOverrides,
       transientTableState: Boolean(attachedTo),
       showFavoriteToggle: !attachedTo,
@@ -404,6 +413,9 @@ export const PodsTable: React.FC<PodsTableProps> = React.memo(
     });
 
     const emptyMessage = useMemo(() => {
+      if (missingParent) {
+        return 'Workload identity unavailable';
+      }
       if (selectionQueryFacets && selectedObject) {
         return resolveEmptyStateMessage(
           undefined,
@@ -414,7 +426,7 @@ export const PodsTable: React.FC<PodsTableProps> = React.memo(
         undefined,
         `No pods found ${isAllNamespaces ? 'in any namespaces' : 'in this namespace'}`
       );
-    }, [isAllNamespaces, selectedObject, selectionQueryFacets]);
+    }, [isAllNamespaces, missingParent, selectedObject, selectionQueryFacets]);
 
     return (
       <>

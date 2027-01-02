@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -27,7 +29,7 @@ func (w *namedWorkspaceTestWindows) CaptureNamedWorkspace(context.Context, strin
 	return w.state, w.captureErr
 }
 
-func (w *namedWorkspaceTestWindows) SubmitNamedWorkspaceCapture(_, _ string, view panelwindow.NamedWorkspaceAppView, failure string) error {
+func (w *namedWorkspaceTestWindows) SubmitNamedWorkspaceCapture(_, _ string, view panelwindow.NamedWorkspaceAppView, failure string, cursor panelwindow.WorkspaceCursor) error {
 	w.reply, w.failure = view, failure
 	return nil
 }
@@ -71,7 +73,7 @@ func namedWorkspaceNames(t *testing.T, lister interface {
 
 func TestDesktopNamedWorkspaceSaveKeepsPreviousSnapshotOnCaptureFailure(t *testing.T) {
 	setTestConfigEnv(t)
-	store := NewUIStateStore()
+	store := newTestUIStateStore()
 	windows := &namedWorkspaceTestWindows{state: NamedWorkspace{SchemaVersion: 1, AppWindows: []NamedWorkspaceAppWindow{{
 		Geometry: panelwindow.NamedWorkspaceGeometry{WindowBounds: panelwindow.WindowBounds{Width: 1200, Height: 800}},
 	}}}}
@@ -90,8 +92,8 @@ func TestDesktopNamedWorkspaceSaveKeepsPreviousSnapshotOnCaptureFailure(t *testi
 	require.Equal(t, windows.state.AppWindows, saved.AppWindows)
 
 	view := panelwindow.NamedWorkspaceAppView{SelectedClusterID: clusterIDOf("/tmp/config:prod")}
-	require.Error(t, service.SubmitNamedWorkspaceCapture(ctx, "another-window", "request", view, ""))
-	require.NoError(t, service.SubmitNamedWorkspaceCapture(ctx, "workspace-1", "request", view, "tables unavailable"))
+	require.Error(t, service.SubmitNamedWorkspaceCapture(ctx, "another-window", "request", view, "", panelwindow.WorkspaceCursor{}))
+	require.NoError(t, service.SubmitNamedWorkspaceCapture(ctx, "workspace-1", "request", view, "tables unavailable", panelwindow.WorkspaceCursor{}))
 	require.Equal(t, clusterIDOf("/tmp/config:prod"), windows.reply.SelectedClusterID)
 	require.Equal(t, "tables unavailable", windows.failure)
 
@@ -110,7 +112,7 @@ func TestNamedWorkspaceBindingReportsRoutineRefusalsAsExpected(t *testing.T) {
 	windows := &namedWorkspaceTestWindows{state: NamedWorkspace{SchemaVersion: 1, AppWindows: []NamedWorkspaceAppWindow{{
 		Geometry: panelwindow.NamedWorkspaceGeometry{WindowBounds: panelwindow.WindowBounds{Width: 1200, Height: 800}},
 	}}}}
-	service := NewDesktopService(DesktopServiceDependencies{NamedWorkspaces: NewNamedWorkspaceService(windows, NewUIStateStore())})
+	service := NewDesktopService(DesktopServiceDependencies{NamedWorkspaces: NewNamedWorkspaceService(windows, newTestUIStateStore())})
 	ctx := context.WithValue(context.Background(), application.WindowKey, panelCommandCaller(window))
 	check := func(err error, reason errorstatus.Reason, expected bool) {
 		t.Helper()
@@ -135,7 +137,7 @@ func TestNamedWorkspaceBindingReportsRoutineRefusalsAsExpected(t *testing.T) {
 
 func TestNamedWorkspaceKeepsEachWindowsLayoutAcrossRestart(t *testing.T) {
 	setTestConfigEnv(t)
-	store := NewUIStateStore()
+	store := newTestUIStateStore()
 	const clusterID = "/config/ops:prod"
 	const stageID = "/config/ops:stage"
 	workspace := NamedWorkspace{
@@ -177,7 +179,7 @@ func TestNamedWorkspaceKeepsEachWindowsLayoutAcrossRestart(t *testing.T) {
 	require.NoError(t, store.SaveNamedWorkspace("Production triage", workspace, false, ""))
 	require.NoError(t, store.SetClusterTabOrder([]string{stageID, clusterID}))
 
-	restarted := NewUIStateStore()
+	restarted := newTestUIStateStore()
 	saved := savedNamedWorkspace(t, restarted, "Production triage")
 	// The store stamps the snapshot; everything the capture reported is kept.
 	workspace.Revision = saved.Revision
@@ -216,8 +218,8 @@ func TestNamedWorkspaceKeepsGlobalAndDockedViews(t *testing.T) {
 		},
 	}
 	workspace := NamedWorkspace{SchemaVersion: 1, AppWindows: []NamedWorkspaceAppWindow{window}}
-	require.NoError(t, NewUIStateStore().SaveNamedWorkspace("Fleet", workspace, false, ""))
-	saved := savedNamedWorkspace(t, NewUIStateStore(), "Fleet")
+	require.NoError(t, newTestUIStateStore().SaveNamedWorkspace("Fleet", workspace, false, ""))
+	saved := savedNamedWorkspace(t, newTestUIStateStore(), "Fleet")
 	require.Equal(t, window, saved.AppWindows[0])
 
 	// A capture caught between docking and floating can report both placements.
@@ -225,13 +227,13 @@ func TestNamedWorkspaceKeepsGlobalAndDockedViews(t *testing.T) {
 		Geometry: panelwindow.NamedWorkspaceGeometry{WindowBounds: panelwindow.WindowBounds{Width: 700, Height: 440}},
 		Group:    window.DockedGroups[0].Group,
 	}}
-	require.Error(t, NewUIStateStore().SaveNamedWorkspace("Fleet", workspace, true, saved.Revision))
-	require.Equal(t, saved, savedNamedWorkspace(t, NewUIStateStore(), "Fleet"))
+	require.Error(t, newTestUIStateStore().SaveNamedWorkspace("Fleet", workspace, true, saved.Revision))
+	require.Equal(t, saved, savedNamedWorkspace(t, newTestUIStateStore(), "Fleet"))
 }
 
 func TestNamedWorkspaceRejectsIncompleteOrMismatchedCapture(t *testing.T) {
 	setTestConfigEnv(t)
-	store := NewUIStateStore()
+	store := newTestUIStateStore()
 	const name = "Production triage"
 	const clusterID = "/config/ops:prod"
 	for _, test := range []struct {
@@ -270,7 +272,7 @@ func TestNamedWorkspaceRejectsIncompleteOrMismatchedCapture(t *testing.T) {
 
 func TestNamedWorkspaceRequiresExplicitReplacement(t *testing.T) {
 	setTestConfigEnv(t)
-	store := NewUIStateStore()
+	store := newTestUIStateStore()
 	const name = "Production triage"
 	workspace := NamedWorkspace{SchemaVersion: 1, AppWindows: []NamedWorkspaceAppWindow{{
 		Geometry: panelwindow.NamedWorkspaceGeometry{WindowBounds: panelwindow.WindowBounds{Width: 1200, Height: 800}},
@@ -298,7 +300,7 @@ func (w *namedWorkspaceTestWindows) AcknowledgeNamedWorkspaceRestore(window, _ s
 
 func TestNamedWorkspaceSeedsOnlyTheDiscoveredSelectionsForItsWindow(t *testing.T) {
 	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
+	app := newDesktopWorkspaceTestFixture(t)
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{
 		{Name: "config", Path: "/tmp/config", Context: "prod"},
 		{Name: "config", Path: "/tmp/config", Context: "stage"},
@@ -324,7 +326,7 @@ func TestNamedWorkspaceSeedsOnlyTheDiscoveredSelectionsForItsWindow(t *testing.T
 // show a tab for a runtime that the pending commit then removes.
 func TestNamedWorkspaceSeedCannotOvertakeLastOwnerRemoval(t *testing.T) {
 	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
+	app := newDesktopWorkspaceTestFixture(t)
 	w := app.Workspace
 	selection, clusterID := "/tmp/config:closing", clusterIDOf("/tmp/config:closing")
 	w.selectedKubeconfigs = []string{selection}
@@ -334,7 +336,7 @@ func TestNamedWorkspaceSeedCannotOvertakeLastOwnerRemoval(t *testing.T) {
 	closing := make(chan error, 1)
 	go func() {
 		closing <- w.runOrderedSelectionMutation("close-cluster-view", func(mutation *selectionMutation) error {
-			intent, err := w.removeClusterView(mutation, "workspace-1", clusterID)
+			intent, err := w.removeClusterView(t.Context(), mutation, w.testViewClose("workspace-1", clusterID))
 			if err != nil {
 				return err
 			}
@@ -378,7 +380,7 @@ func TestNamedWorkspaceSeedCannotOvertakeLastOwnerRemoval(t *testing.T) {
 // Renaming moves one saved layout to its new name and never overwrites another.
 func TestNamedWorkspaceRenameMovesTheSnapshotWithoutOverwritingAnother(t *testing.T) {
 	setTestConfigEnv(t)
-	store := NewUIStateStore()
+	store := newTestUIStateStore()
 	sized := func(width int) NamedWorkspace {
 		return NamedWorkspace{SchemaVersion: 1, AppWindows: []NamedWorkspaceAppWindow{{
 			Geometry: panelwindow.NamedWorkspaceGeometry{WindowBounds: panelwindow.WindowBounds{Width: width, Height: 800}},
@@ -397,7 +399,7 @@ func TestNamedWorkspaceRenameMovesTheSnapshotWithoutOverwritingAnother(t *testin
 	require.NoError(t, service.RenameNamedWorkspace(ctx, "workspace-1", "Triage", "Triage", revision))
 	require.NoError(t, service.RenameNamedWorkspace(ctx, "workspace-1", "Triage", " Incident ", revision))
 
-	restarted := NewUIStateStore()
+	restarted := newTestUIStateStore()
 	require.Equal(t, []string{"Incident", "Release"}, namedWorkspaceNames(t, restarted))
 	require.Equal(t, 1200, savedNamedWorkspace(t, restarted, "Incident").AppWindows[0].Geometry.Width)
 	require.Equal(t, 900, savedNamedWorkspace(t, restarted, "Release").AppWindows[0].Geometry.Width)
@@ -406,7 +408,7 @@ func TestNamedWorkspaceRenameMovesTheSnapshotWithoutOverwritingAnother(t *testin
 // Deleting removes one saved workspace from disk and leaves the others openable.
 func TestNamedWorkspaceDeleteRemovesOnlyTheNamedSnapshot(t *testing.T) {
 	setTestConfigEnv(t)
-	store := NewUIStateStore()
+	store := newTestUIStateStore()
 	workspace := NamedWorkspace{SchemaVersion: 1, AppWindows: []NamedWorkspaceAppWindow{{
 		Geometry: panelwindow.NamedWorkspaceGeometry{WindowBounds: panelwindow.WindowBounds{Width: 1200, Height: 800}},
 	}}}
@@ -420,7 +422,7 @@ func TestNamedWorkspaceDeleteRemovesOnlyTheNamedSnapshot(t *testing.T) {
 	require.Error(t, service.DeleteNamedWorkspace(ctx, "workspace-1", "Missing", ""))
 	require.NoError(t, service.DeleteNamedWorkspace(ctx, "workspace-1", "Triage", revision))
 
-	require.Equal(t, []string{"Release"}, namedWorkspaceNames(t, NewUIStateStore()))
+	require.Equal(t, []string{"Release"}, namedWorkspaceNames(t, newTestUIStateStore()))
 	_, err := store.GetNamedWorkspace("Triage", revision)
 	require.Error(t, err)
 	savedNamedWorkspace(t, store, "Release")
@@ -430,7 +432,7 @@ func TestNamedWorkspaceDeleteRemovesOnlyTheNamedSnapshot(t *testing.T) {
 // that listed the first one must not replace, rename, delete or open the second.
 func TestNamedWorkspaceChangesApplyOnlyToTheListedSnapshot(t *testing.T) {
 	setTestConfigEnv(t)
-	store := NewUIStateStore()
+	store := newTestUIStateStore()
 	sized := func(width int) NamedWorkspace {
 		return NamedWorkspace{SchemaVersion: 1, AppWindows: []NamedWorkspaceAppWindow{{
 			Geometry: panelwindow.NamedWorkspaceGeometry{WindowBounds: panelwindow.WindowBounds{Width: width, Height: 800}},
@@ -470,5 +472,5 @@ func TestNamedWorkspaceChangesApplyOnlyToTheListedSnapshot(t *testing.T) {
 	require.NoError(t, service.OpenNamedWorkspace(ctx, window, "Incident", replaced))
 	require.Equal(t, 700, windows.opened.AppWindows[0].Geometry.Width)
 	require.NoError(t, service.DeleteNamedWorkspace(ctx, window, "Incident", replaced))
-	require.Empty(t, namedWorkspaceNames(t, NewUIStateStore()))
+	require.Empty(t, namedWorkspaceNames(t, newTestUIStateStore()))
 }

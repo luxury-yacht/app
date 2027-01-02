@@ -24,8 +24,6 @@ import { useScopedRefreshDomainLifecycle } from './useScopedRefreshDomainLifecyc
 
 const app = installAppStateHarness();
 
-// object-yaml is a polled snapshot domain (every 5 s): a lease alone reads
-// nothing until its first poll, so an immediate read is the enable fetch.
 const DOMAIN: RefreshDomain = 'object-yaml';
 const POLL_INTERVAL_MS = 5_000;
 
@@ -87,7 +85,7 @@ describe('useScopedRefreshDomainLifecycle', () => {
   it('polls the scope while mounted and enabled, and stops when the consumer unmounts', async () => {
     await show({ scope: apiScope, enabled: true });
     await advance(POLL_INTERVAL_MS);
-    expect(reads()).toEqual([apiScope]);
+    expect(reads()).toEqual([apiScope, apiScope]);
 
     view.clear();
     app.snapshots.clearReads();
@@ -104,7 +102,7 @@ describe('useScopedRefreshDomainLifecycle', () => {
     await show({ scope: apiScope, enabled: true });
     await advance(POLL_INTERVAL_MS);
 
-    expect(reads()).toEqual([apiScope]);
+    expect(reads()).toEqual([apiScope, apiScope]);
   });
 
   it('moves polling to the new scope when the scope changes', async () => {
@@ -112,7 +110,7 @@ describe('useScopedRefreshDomainLifecycle', () => {
     await show({ scope: webScope, enabled: true });
     await advance(POLL_INTERVAL_MS * 2);
 
-    expect(new Set(reads())).toEqual(new Set([webScope]));
+    expect(reads()).toEqual([apiScope, webScope, webScope, webScope]);
   });
 
   it.each([

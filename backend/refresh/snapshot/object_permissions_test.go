@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/rbacaccess"
 	"github.com/luxury-yacht/app/backend/refresh"
@@ -98,7 +99,7 @@ func roleAPIClient(t *testing.T, api roleAPI) kubernetes.Interface {
 
 type permissionsFixture struct {
 	permissions *ServiceAccountPermissions
-	rows        map[schema.GroupVersionResource][]interface{}
+	rows        map[schema.GroupVersionResource][]*objectmapnode.Node
 	parts       map[schema.GroupVersionResource][]ingest.PartitionReadiness
 	decision    domainpermissions.AccessDecision
 	accessErr   error
@@ -108,12 +109,12 @@ func newPermissionsFixture(t *testing.T, api roleAPI) *permissionsFixture {
 	t.Helper()
 	f := &permissionsFixture{
 		decision: domainpermissions.AccessDecision{Allowed: true},
-		rows:     map[schema.GroupVersionResource][]interface{}{},
+		rows:     map[schema.GroupVersionResource][]*objectmapnode.Node{},
 		parts:    map[schema.GroupVersionResource][]ingest.PartitionReadiness{},
 	}
 	f.permissions = &ServiceAccountPermissions{
 		clusterID: permissionsTestCluster,
-		rows:      func(gvr schema.GroupVersionResource) []interface{} { return f.rows[gvr] },
+		rows:      func(gvr schema.GroupVersionResource) []*objectmapnode.Node { return f.rows[gvr] },
 		partitions: func(gvr schema.GroupVersionResource) []ingest.PartitionReadiness {
 			if parts, ok := f.parts[gvr]; ok {
 				return parts

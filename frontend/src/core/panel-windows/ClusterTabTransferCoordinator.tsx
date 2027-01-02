@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { panelwindow } from '@/core/backend-api/models';
-import { useSidebarState } from '@/core/contexts/SidebarStateContext';
-import { useViewState } from '@/core/contexts/ViewStateContext';
 import { getWindowIdentity } from '@/core/desktop-runtime';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { getClusterTabOrder, setClusterTabOrder } from '@/core/persistence/clusterTabOrder';
 import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
-import { useNamespace } from '@/modules/namespace/contexts/NamespaceContext';
-import { restoreClusterTableState } from '@/shared/components/tables/persistence/gridTablePersistence';
+import {
+  checkpointClusterTableState,
+  currentTableRevision,
+  restoreClusterTableState,
+} from '@/shared/components/tables/persistence/gridTablePersistence';
+import { discardWindowGridTableState } from '@/shared/components/tables/persistence/gridTablePersistenceReset';
 import { useDockablePanelContext } from '@/ui/dockable';
 import { reportOperationalError } from '@/utils/errorHandler';
+import { captureClusterViewState } from './captureClusterViewState';
 import { type ClusterViewState, decodeClusterViewState } from './clusterViewState';
 import {
   acceptClusterTabTransfer,
@@ -20,17 +24,18 @@ import {
   onClusterTabTransferRequested,
 } from './index';
 import { usePanelLifecycleGuardRegistry } from './panelLifecycleGuards';
-import { samePanelTab } from './tabTransfer';
-import { useCaptureClusterViewState } from './useCaptureClusterViewState';
+import { workspaceGroupsMounted } from './tabTransfer';
+import { useActivateCluster } from './useActivateCluster';
 import { useFocusPanelBlocker } from './useFocusPanelBlocker';
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
+import { flushWorkspace } from './workspaceCheckpoint';
 
 type PendingTarget = {
   event: panelwindow.ClusterTabTransferEvent;
   state: ClusterViewState;
-  mounted: boolean;
-  acknowledging: boolean;
+  phase: 'pending' | 'restoring' | 'mounted' | 'acknowledging';
+  layouts: AbortController;
 };
 const panelIds = (groups: panelwindow.WorkspaceGroup[]) =>
   groups.flatMap((group) => (group.tabs ?? []).map((tab) => tab.panelId));
@@ -44,18 +49,15 @@ export function ClusterTabTransferCoordinator() {
     selectedClusterId,
     selectedKubeconfigs,
     getClusterMeta,
-    setActiveKubeconfig,
     loadKubeconfigs,
   } = useKubeconfig();
-  const { restoreClusterNavigationState } = useViewState();
-  const captureCluster = useCaptureClusterViewState();
-  const { setSidebarSelectionForCluster } = useSidebarState();
-  const { setSelectedNamespace } = useNamespace();
   const { tabGroups } = useDockablePanelContext();
   const removeWorkspacePanels = useRemoveWorkspacePanels();
   const focusPanelBlocker = useFocusPanelBlocker();
+  const activateTargetCluster = useActivateCluster();
   const pending = useRef(new Map<string, PendingTarget>());
-  const cancelled = useRef(new Set<string>());
+  // A timeout can settle either endpoint while publication or capture is in flight.
+  const finished = useRef(new Set<string>());
   const [revision, setRevision] = useState(0);
   const report = useCallback(
     (error: unknown, action: string) =>
@@ -64,6 +66,9 @@ export function ClusterTabTransferCoordinator() {
   );
   const fail = useCallback(
     async (id: string, error?: unknown) => {
+      if (finished.current.has(id)) {
+        return;
+      }
       if (error) {
         report(error, 'transfer-cluster-view');
       }
@@ -79,7 +84,7 @@ export function ClusterTabTransferCoordinator() {
   useEffect(
     () =>
       onClusterTabTransferRequested(({ request }) => {
-        if (request.sourceWindowName !== windowName) {
+        if (request.sourceWindowName !== windowName || finished.current.has(request.transferId)) {
           return;
         }
         const groups = sync.groupsForCluster(request.clusterId);
@@ -97,22 +102,27 @@ export function ClusterTabTransferCoordinator() {
           // Close intents queue with publications; land them before the
           // directory decides which docked panels travel with the view.
           await sync.flush();
-          const viewState = await captureCluster(request.clusterId);
+          const tableRevision = currentTableRevision();
+          const viewState = await captureClusterViewState(request.clusterId);
+          if (finished.current.has(request.transferId)) {
+            return;
+          }
           await acceptClusterTabTransfer(windowName, request.transferId, {
             schemaVersion: 1,
+            tableRevision,
             viewState: JSON.stringify(viewState),
           });
         };
         void accept().catch((error) => fail(request.transferId, error));
       }),
-    [windowName, sync, guards, selectedClusterIds, captureCluster, fail, focusPanelBlocker]
+    [windowName, sync, guards, selectedClusterIds, fail, focusPanelBlocker]
   );
 
   useEffect(
     () =>
       onClusterTabTransferInsert((event) => {
         const { request, snapshot } = event;
-        if (request.targetWindowName !== windowName || cancelled.current.has(request.transferId)) {
+        if (request.targetWindowName !== windowName || finished.current.has(request.transferId)) {
           return;
         }
         if (guards.isFrozen(request.transferId)) {
@@ -123,18 +133,16 @@ export function ClusterTabTransferCoordinator() {
         guards.freeze(request.transferId, panelIds(event.groups ?? []));
         const prepare = async () => {
           const state = decodeClusterViewState(snapshot.viewState, request.clusterId);
-          if (!event.targetAlreadyOpen) {
-            await restoreClusterTableState(request.clusterId, state.tables);
-          }
           await loadKubeconfigs(true);
-          if (cancelled.current.has(request.transferId)) {
+          if (finished.current.has(request.transferId)) {
             return;
           }
+          discardWindowGridTableState(snapshot.tableRevision ?? 0);
           pending.current.set(request.transferId, {
             event,
             state,
-            mounted: false,
-            acknowledging: false,
+            phase: event.targetAlreadyOpen ? 'mounted' : 'pending',
+            layouts: new AbortController(),
           });
           setRevision((value) => value + 1);
         };
@@ -144,13 +152,22 @@ export function ClusterTabTransferCoordinator() {
   );
 
   const restoreTargetView = useCallback(
-    (target: PendingTarget) => {
+    async (target: PendingTarget) => {
       const { request } = target.event;
-      restoreClusterNavigationState(request.clusterId, target.state.navigation);
-      setSidebarSelectionForCluster(request.clusterId, target.state.sidebar);
-      if (target.state.namespace !== undefined) {
-        setSelectedNamespace(target.state.namespace, request.clusterId);
+      // The window writer can checkpoint only a confirmed member's layouts.
+      // Restore them before activating the tab and mounting its tables.
+      target.phase = 'restoring';
+      const tableRevision = target.event.snapshot.tableRevision ?? 0;
+      await restoreClusterTableState(
+        request.clusterId,
+        target.state.tables,
+        tableRevision,
+        target.layouts.signal
+      );
+      if (pending.current.get(request.transferId) !== target) {
+        return;
       }
+      workspaceViews.restoreTab(target.state);
       const selection = selectedKubeconfigs.find(
         (value) => getClusterMeta(value).id === request.clusterId
       );
@@ -159,66 +176,61 @@ export function ClusterTabTransferCoordinator() {
         order.splice(Math.min(request.targetIndex, order.length), 0, selection);
         setClusterTabOrder(order);
       }
-    },
-    [
-      restoreClusterNavigationState,
-      setSidebarSelectionForCluster,
-      setSelectedNamespace,
-      selectedKubeconfigs,
-      getClusterMeta,
-    ]
-  );
-
-  const mountTarget = useCallback(
-    (target: PendingTarget) => {
-      if (!target.event.targetAlreadyOpen) {
-        restoreTargetView(target);
-      }
-      target.mounted = true;
+      target.phase = 'mounted';
       setRevision((value) => value + 1);
     },
-    [restoreTargetView]
+    [selectedKubeconfigs, getClusterMeta]
   );
 
-  const activateTargetCluster = useCallback(
-    (clusterId: string) => {
-      const selection = selectedKubeconfigs.find((value) => getClusterMeta(value).id === clusterId);
-      if (selection) {
-        setActiveKubeconfig(selection);
+  const acknowledgeTarget = useCallback(
+    async (target: PendingTarget) => {
+      const { request, groups } = target.event;
+      if (!workspaceGroupsMounted(groups ?? [], sync.groupsForCluster(request.clusterId))) {
+        return;
+      }
+      target.phase = 'acknowledging';
+      await sync.flush();
+      if (target.event.targetAlreadyOpen) {
+        await checkpointClusterTableState(request.clusterId, target.layouts.signal);
+        await flushWorkspace();
+      }
+      if (pending.current.get(request.transferId) === target) {
+        await acknowledgeClusterTabTransfer(windowName, request.transferId);
       }
     },
-    [selectedKubeconfigs, getClusterMeta, setActiveKubeconfig]
+    [sync, windowName]
   );
 
   const advanceTarget = useCallback(
     (target: PendingTarget) => {
-      const { request, groups } = target.event;
-      if (!selectedClusterIds.includes(request.clusterId) || target.acknowledging) {
+      const { request } = target.event;
+      if (!selectedClusterIds.includes(request.clusterId)) {
         return;
       }
-      if (selectedClusterId !== request.clusterId) {
+      if (target.phase === 'pending') {
+        void restoreTargetView(target).catch((error) => fail(request.transferId, error));
+        return;
+      }
+      if (target.phase !== 'mounted') {
+        return;
+      }
+      // Returning from Global is a foreground visit even for the selected tab.
+      if (
+        workspaceViews.getSnapshot().workspace === 'global' ||
+        selectedClusterId !== request.clusterId
+      ) {
+        workspaceViews.activateCluster();
         activateTargetCluster(request.clusterId);
-        return;
       }
-      if (!target.mounted) {
-        mountTarget(target);
-        return;
+      if (selectedClusterId === request.clusterId) {
+        void acknowledgeTarget(target).catch((error) => fail(request.transferId, error));
       }
-      if (!clusterGroupsMounted(groups ?? [], sync.groupsForCluster(request.clusterId))) {
-        return;
-      }
-      target.acknowledging = true;
-      void sync
-        .flush()
-        .then(() => acknowledgeClusterTabTransfer(windowName, request.transferId))
-        .catch((error) => fail(request.transferId, error));
     },
     [
       selectedClusterIds,
       selectedClusterId,
-      mountTarget,
-      sync,
-      windowName,
+      restoreTargetView,
+      acknowledgeTarget,
       fail,
       activateTargetCluster,
     ]
@@ -240,9 +252,13 @@ export function ClusterTabTransferCoordinator() {
       if (request.sourceWindowName !== windowName && request.targetWindowName !== windowName) {
         return;
       }
-      const wasTarget = pending.current.delete(request.transferId);
-      cancelled.current.add(request.transferId);
-      if ((committed && request.sourceWindowName === windowName) || (!committed && wasTarget)) {
+      const target = pending.current.get(request.transferId);
+      pending.current.delete(request.transferId);
+      finished.current.add(request.transferId);
+      if (!committed) {
+        target?.layouts.abort();
+      }
+      if ((committed && request.sourceWindowName === windowName) || (!committed && target)) {
         removeWorkspacePanels(request.clusterId, panelIds(groups ?? []));
       }
       void loadKubeconfigs(true)
@@ -255,22 +271,4 @@ export function ClusterTabTransferCoordinator() {
   useEffect(() => onClusterTabTransferCommitted((event) => settle(event, true)), [settle]);
   useEffect(() => onClusterTabTransferFailed((event) => settle(event, false)), [settle]);
   return null;
-}
-
-function clusterGroupsMounted(
-  expected: panelwindow.WorkspaceGroup[],
-  current: panelwindow.WorkspaceGroup[]
-): boolean {
-  return expected.every((group) => {
-    const mounted = current.find((candidate) => candidate.groupId === group.groupId);
-    return (
-      !!mounted &&
-      (group.tabs ?? []).every((tab) =>
-        samePanelTab(
-          mounted.tabs?.find((candidate) => candidate.panelId === tab.panelId) ?? null,
-          tab
-        )
-      )
-    );
-  });
 }

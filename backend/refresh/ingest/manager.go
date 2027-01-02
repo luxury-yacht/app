@@ -32,10 +32,11 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/parallel"
 	"github.com/luxury-yacht/app/backend/kind/kindregistry"
+	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/kind/streamspec"
 	"github.com/luxury-yacht/app/backend/refresh"
-
 	apiextensionsclientset "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apiextensionsscheme "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/scheme"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,7 +50,6 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
-
 	gatewayversioned "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 	gatewayscheme "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned/scheme"
 )
@@ -92,7 +92,7 @@ type CatalogProjector func(obj metav1.Object) interface{}
 // node. It is supplied per kind (built from the kind's descriptor collector + edges)
 // so the object-map half of the bundle is built at intake. The clusterID is closed
 // over from the manager's meta so the projector matches the object-map's signature.
-type ObjectMapProjector func(obj metav1.Object) interface{}
+type ObjectMapProjector func(obj metav1.Object) objectmapnode.Node
 
 // entry is one ingested kind: the reflector that drives intake and the store
 // that holds its projected rows.
@@ -121,9 +121,9 @@ type entry struct {
 	// store's projection; nil leaves the Catalog half nil.
 	catalogProject CatalogProjector
 
-	// objectMapProject, when set, builds the bundle's ObjectMap half for this kind.
+	// objectMapProject, when set, builds the bundle's relationship node for this kind.
 	// It is registered before Start via RegisterObjectMapProjector and read by the
-	// store's projection; nil leaves the ObjectMap half nil.
+	// store's projection; nil leaves the relationship node nil.
 	objectMapProject ObjectMapProjector
 
 	// degraded latches true when this kind's store has not synced within the manager's
@@ -216,6 +216,7 @@ type IngestManager struct {
 	nextDynamicListener uint64
 	dynamicCatalogSink  Sink
 	definitions         *dynamicDefinitions
+	views               []viewLifecycle
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -361,18 +362,10 @@ func (m *IngestManager) installReflector(e *entry, gvr schema.GroupVersionResour
 	m.entries[gvr] = e
 }
 
-// RegisterReflector builds a reflector + projecting store for a kind that is NOT a
-// directly-streamed descriptor (it has no streamspec.Descriptor in the registry), so
-// NewIngestManager's StreamDescriptors loop never adds it. The pod kind uses this: its
-// row projection needs the ReplicaSet and Job owner indexes and produces a four-half Bundle (PodSummary
-// Table + PodAggregate + catalog Summary + object-map node) the generic StreamRow
-// projection cannot express. project is the kind's full bundle projector. retainTable keeps
-// the Bundle's Table half in the STORED row (pods read the stored Table half for standalone
-// synthesis + live notify); every other reflector passes false so the redundant Table half
-// is dropped once fanned to the maintained store. It must be called before Start so the
-// reflector is included when reflectors launch. It is a no-op (returns false) when the
-// cluster cannot serve the kind (see sourceFor) or an entry for gvr already exists (the
-// generic loop already added it — preventing a double reflector).
+// RegisterReflector installs the projector for a kind without a generic
+// streaming descriptor. Register before Start. retainTable keeps the table
+// row available for indexed joins after publication to its maintained store.
+// A duplicate or unavailable kind cannot be registered.
 func (m *IngestManager) RegisterReflector(gvr schema.GroupVersionResource, gvk schema.GroupVersionKind, project ProjectFunc, retainTable bool) bool {
 	restClient, example, ok := m.sourceFor(gvk)
 	if !ok {
@@ -480,17 +473,14 @@ func projectionFor(meta streamrows.ClusterMeta, e *entry) ProjectFunc {
 			return nil, err
 		}
 		bundle := Bundle{Table: streamRow(meta, m)}
-		if e.desc.AggregateRow != nil {
-			bundle.Aggregate = e.desc.AggregateRow(m)
-		}
-		if e.desc.PracticesRow != nil {
-			bundle.Practices = e.desc.PracticesRow(m)
+		if e.desc.ProjectFacts != nil {
+			bundle.Facts = e.desc.ProjectFacts(m)
 		}
 		if e.catalogProject != nil {
 			bundle.Catalog = e.catalogProject(m)
 		}
 		if e.objectMapProject != nil {
-			bundle.ObjectMap = e.objectMapProject(m)
+			bundle.Relationships = new(e.objectMapProject(m))
 		}
 		return bundle, nil
 	}
@@ -779,13 +769,9 @@ func (m *IngestManager) entriesSnapshot() map[schema.GroupVersionResource]*entry
 	return maps.Clone(m.entries)
 }
 
-// registerGobTypes gob-registers the concrete Bundle-half types every entry projects, by
-// projecting each entry's example object through its store projection and registering each
-// non-nil half. The ingest package cannot import those types (they live in consumer packages
-// that import ingest), so it registers them from the runtime projection value instead. It is
-// idempotent (re-registering a type is a no-op) and fully recover()-guarded: a kind whose
-// zero-object projection panics or whose type conflicts is simply left unregistered, so its
-// SpillBundles fails and it falls back to a full sync — never a crash.
+// Register the table and catalog types from a sample projection. A projection
+// failure leaves the kind to resync from a LIST. Observation types register
+// when declared because a sample object may have no facts.
 func (m *IngestManager) registerGobTypes() {
 	for _, e := range m.entriesSnapshot() {
 		registerEntryGobTypes(e)
@@ -807,9 +793,6 @@ func registerEntryGobTypes(e *entry) {
 	}
 	gobRegisterIfNonNil(b.Table)
 	gobRegisterIfNonNil(b.Catalog)
-	gobRegisterIfNonNil(b.ObjectMap)
-	gobRegisterIfNonNil(b.Aggregate)
-	gobRegisterIfNonNil(b.Practices)
 }
 
 func gobRegisterIfNonNil(v interface{}) {
@@ -879,6 +862,9 @@ func (m *IngestManager) RestoreStores(ctx context.Context, dir string) error {
 		for _, sink := range r.retainers {
 			sink.RetainPartitions(slices.Clone(restored))
 		}
+	}
+	for _, view := range m.views {
+		view.reconcile()
 	}
 	return ctx.Err()
 }
@@ -956,6 +942,9 @@ func (m *IngestManager) Stop() {
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	for _, view := range m.views {
+		view.stop()
 	}
 	if definitions != nil {
 		// Drain queued lifecycle work; the stopped manager admits nothing.
@@ -1071,7 +1060,7 @@ func (m *IngestManager) RegisterCatalogProjector(gvr schema.GroupVersionResource
 }
 
 // RegisterObjectMapProjector sets the object-map projector for gvr so the store
-// builds the bundle's ObjectMap half from each intake. It is a no-op when the
+// builds the bundle's relationship node from each intake. It is a no-op when the
 // manager has no entry for gvr. It must be called before Start so every object —
 // including the initial relist — carries the object-map half. Reports whether an
 // entry was found.
@@ -1161,33 +1150,32 @@ func (m *IngestManager) CatalogRows(gvr schema.GroupVersionResource) []interface
 	return store.CatalogRows()
 }
 
-// ObjectMapRows returns the ObjectMap half of every projected row for gvr (the
+// RelationshipRows returns the relationship node of every projected row for gvr (the
 // object-map graph nodes), or nil when the manager has no entry for gvr or no
 // object-map projector was registered.
-func (m *IngestManager) ObjectMapRows(gvr schema.GroupVersionResource) []interface{} {
+func (m *IngestManager) RelationshipRows(gvr schema.GroupVersionResource) []*objectmapnode.Node {
 	store := m.StoreFor(gvr)
 	if store == nil {
 		return nil
 	}
-	return store.ObjectMapRows()
+	return store.RelationshipRows()
 }
 
-// AggregateRows returns the Aggregate half of every projected row for gvr (a kind's
-// bespoke aggregation rows — the pod kind's PodAggregate), or nil when the manager has
-// no entry for gvr or no aggregate half was projected.
-func (m *IngestManager) AggregateRows(gvr schema.GroupVersionResource) []interface{} {
+// FactRows returns the kind's retained observations. A missing store or
+// a kind without a facts projector contributes no observations.
+func (m *IngestManager) FactRows(gvr schema.GroupVersionResource) []observation.Value {
 	store := m.StoreFor(gvr)
 	if store == nil {
 		return nil
 	}
-	return store.AggregateRows()
+	return store.FactRows()
 }
 
 // Rows returns the full projected value of every object in gvr's store — the per-object
 // Bundle (or table-only projection) — in ONE consistent locked read, or nil when the
 // manager has no entry for gvr. A consumer that needs more than one bundle half for the
-// SAME object (the workloads domain reading a pod's Table and Aggregate halves together)
-// reads here rather than pairing separate TableRows/AggregateRows calls, which could
+// SAME object (the workloads domain reading a pod's Table and facts together)
+// reads here rather than pairing separate TableRows/FactRows calls, which could
 // desync across a concurrent reflector mutation.
 func (m *IngestManager) Rows(gvr schema.GroupVersionResource) []interface{} {
 	store := m.StoreFor(gvr)
@@ -1221,26 +1209,6 @@ func (m *IngestManager) RowsByIndex(gvr schema.GroupVersionResource, indexName s
 	return store.RowsByIndex(indexName, values)
 }
 
-// RewriteBundlesByIndex applies rewrite to gvr's stored bundles reachable through
-// indexName/values — the out-of-band projection correction path (the pod owner
-// heal; see ProjectingStore.RewriteBundlesByIndex) — and returns the new bundles,
-// or nil when the manager has no entry for gvr. The store call runs outside the
-// manager lock (StoreFor resolves the entry under the leaf mutex): the rewrite's
-// sink delivery may legally call back into the manager, exactly like a reflector
-// mutation — see AddSink for the leaf-lock rule.
-func (m *IngestManager) RewriteBundlesByIndex(
-	gvr schema.GroupVersionResource,
-	indexName string,
-	values []string,
-	rewrite func(Bundle) (Bundle, bool),
-) []Bundle {
-	store := m.StoreFor(gvr)
-	if store == nil {
-		return nil
-	}
-	return store.RewriteBundlesByIndex(indexName, values, rewrite)
-}
-
 // StoreRevision returns the number of changes made to gvr's store, or 0 when the
 // manager has no entry for gvr. Snapshot domains fold it into their version in
 // place of the per-object resourceVersion the projected rows no longer carry.
@@ -1250,6 +1218,20 @@ func (m *IngestManager) StoreRevision(gvr schema.GroupVersionResource) uint64 {
 		return 0
 	}
 	return store.Revision()
+}
+
+// ReadPublication copies related sink state between completed source mutations.
+// The callback may read local indexes only. Like a sink, it must never enter a
+// source store. An unregistered source has no writers and contributes no clock.
+func (m *IngestManager) ReadPublication(gvr schema.GroupVersionResource, copySinks func()) uint64 {
+	var revision uint64
+	if store := m.StoreFor(gvr); store != nil {
+		store.mu.RLock()
+		defer store.mu.RUnlock()
+		revision = store.revision
+	}
+	copySinks()
+	return revision
 }
 
 // Tracks reports whether the manager has an entry (a registered reflector + store) for gvr.

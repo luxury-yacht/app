@@ -184,7 +184,7 @@ const buildNamespacePresentation: ConnectivityPresentationStage = (
     return {
       status: 'healthy',
       summary: 'Connected — restricted access',
-      detail: `${clusterLabel} is connected, but you do not have permission to list namespaces. Namespace views are unavailable.`,
+      detail: `${clusterLabel} is connected. Automatic namespace discovery requires permission to list and watch namespaces.`,
     };
   }
 

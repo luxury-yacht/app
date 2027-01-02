@@ -54,7 +54,6 @@ type LiveDomain = 'nodes' | 'pods';
 const app = installAppStateHarness({ streams: 'manual' });
 let dev: TestCluster;
 let view: MountedApp;
-let grid: QueryBackedNamespaceGridResult<Row, Payload> | undefined;
 
 const columns: GridColumnDefinition<Row>[] = [
   { key: 'name', header: 'Name', sortable: true, render: (row) => row.ref.name },
@@ -62,7 +61,6 @@ const columns: GridColumnDefinition<Row>[] = [
 const rowKey = (row: Row) => `${row.ref.clusterId}|${row.ref.namespace}/${row.ref.name}`;
 
 function Table({ result }: Readonly<{ result: QueryBackedNamespaceGridResult<Row, Payload> }>) {
-  grid = result;
   return (
     <ResourceInventoryTable
       source={result.source}
@@ -163,7 +161,6 @@ const advance = async (ms: number) => {
 };
 
 beforeEach(async () => {
-  grid = undefined;
   dev = app.cluster({ name: 'dev', context: 'alpha' });
   app.namespaces(dev, ['team-a']);
   app.snapshots.answer(({ domain, scope }) => tablePayload(domain, scope));
@@ -189,51 +186,36 @@ describe('useQueryBackedResourceGridTable live scope', () => {
       liveScope: () => liveScopeOf('pods', ALL_NAMESPACES_SELECTOR),
     },
   ])(
-    'subscribes to its live scope and re-reads its page on each doorbell clock ($name)',
+    'watches the exact page through object and metric changes ($name)',
     async ({ table, domain, liveScope }) => {
       vi.useFakeTimers();
       await view.show(table());
-      expect(app.streams.active()).toContain(streamKey(domain, liveScope()));
+      expect(app.streams.active()).toContain(streamKey(domain, pageReads(domain)[0]));
       await run(() => app.streams.acknowledge(domain, liveScope()));
       const page = pageReads(domain).slice(-1)[0];
 
       for (const clock of ['object', 'metric']) {
         const before = pageReads(domain).length;
         await run(() => app.streams.ring(domain, liveScope(), clock, `${clock}-2`));
-        // The stream manager coalesces a doorbell for 150 ms (resourceStreamManager.ts).
         await advance(200);
         expect(pageReads(domain).slice(before)).toEqual([page]);
       }
-      // The table reads only its page; the live scope is subscribed, never read.
+      // The table never materializes the unfiltered base scope.
       expect(app.snapshots.reads(domain).every((read) => isPageRead(domain, read.scope))).toBe(
         true
       );
     }
   );
 
-  it('re-reads its page once the live subscription is acknowledged', async () => {
-    await view.show(<NodesTable />);
-    const before = pageReads('nodes');
-    expect(before).not.toEqual([]);
-
-    await run(() => app.streams.acknowledge('nodes', liveScopeOf('nodes')));
-
-    expect(pageReads('nodes').slice(before.length)).toEqual(before.slice(-1));
-  });
-
-  it('lets the scheduled poll re-read its page only while the stream is unacknowledged', async () => {
+  it('does not issue a second read on acknowledgement or run a parallel poll', async () => {
     vi.useFakeTimers();
     await view.show(<NodesTable />);
-
-    // nodes polls every 5 s (backend/refresh/domain/refresh-domain-contract.json).
-    let before = pageReads('nodes').length;
+    const before = pageReads('nodes');
+    expect(before).toHaveLength(1);
     await advance(5_000);
-    expect(pageReads('nodes').length).toBe(before + 1);
-
-    await run(() => app.streams.acknowledge('nodes', liveScopeOf('nodes')));
-    before = pageReads('nodes').length;
+    await run(() => app.streams.acknowledge('nodes', before[0]));
     await advance(5_000);
-    expect(pageReads('nodes')).toHaveLength(before);
+    expect(pageReads('nodes')).toEqual(before);
   });
 
   it('does not re-read its page when another reader’s snapshot of the live scope lands', async () => {
@@ -241,21 +223,22 @@ describe('useQueryBackedResourceGridTable live scope', () => {
     await run(() => app.streams.acknowledge('nodes', liveScopeOf('nodes')));
     const before = pageReads('nodes').length;
 
-    // Another surface reads the same base scope; its payload carries new source versions.
-    await run(() => {
-      void requestRefreshDomainState({
-        domain: 'nodes',
-        scope: liveScopeOf('nodes'),
-        reason: 'user',
-        preserveState: true,
-      });
+    const base = liveScopeOf('nodes');
+    const beforeRead = getScopedDomainState('nodes', base);
+    const answer = await requestRefreshDomainState({
+      domain: 'nodes',
+      scope: base,
+      reason: 'user',
+      preserveState: true,
     });
+    await app.settle();
 
-    expect(getScopedDomainState('nodes', liveScopeOf('nodes')).data).toBeTruthy();
+    expect(answer.data?.data).toBeTruthy();
+    expect(getScopedDomainState('nodes', base)).toBe(beforeRead);
     expect(pageReads('nodes')).toHaveLength(before);
   });
 
-  it('waits while another reader loads the live scope, then shows only its own page', async () => {
+  it('loads its own page independently of a slow reader on the base scope', async () => {
     const liveScope = liveScopeOf('pods', { kind: 'namespace', namespace: 'team-a' });
     let releaseLive!: () => void;
     const liveGate = new Promise<void>((resolve) => {
@@ -280,8 +263,8 @@ describe('useQueryBackedResourceGridTable live scope', () => {
     });
 
     await view.show(<PodsTable namespace="team-a" />);
-    expect(pageReads('pods')).toEqual([]);
-    expect(grid?.source.loading).toBe(true);
+    expect(pageReads('pods')).toHaveLength(1);
+    expect(renderedRows()).toEqual([expect.stringContaining('query-pod')]);
 
     await act(async () => {
       releaseLive();

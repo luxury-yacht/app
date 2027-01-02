@@ -1,12 +1,24 @@
 engine biome(1.0)
 language js(typescript, jsx)
 
-// Keep permission reads behind dataAccess so feature code does not call the runtime API directly.
-// The plugin scope exempts the dataAccess reader that performs the underlying permission query.
-`$receiver.QueryPermissions($...)` as $call where {
+// The reader alone calls the RPC without the permission broker's pause and scope checks.
+or {
+  identifier() as $method,
+  member_expression(property=$method),
+  subscript_expression(index=$method),
+  or {
+    `const $method = $source`,
+    `let $method = $source`
+  } where { $method <: r"(?s)^\{.*" },
+  `import { $method } from $module`,
+  `export { $method } from $module`
+} as $reference where {
+  $method <: contains $name where {
+    $name <: r"^['\"]?(?:readQueryPermissions)['\"]?$"
+  },
   register_diagnostic(
-    span = $call,
-    message = "Route permission reads through dataAccess instead of calling runtime methods directly.",
+    span = $reference,
+    message = "Use useCapabilities or the permission store. Only the capability broker calls readQueryPermissions.",
     severity = "error"
   )
 }

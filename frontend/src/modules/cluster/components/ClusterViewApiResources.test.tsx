@@ -11,6 +11,7 @@
 
 import { act } from 'react';
 import { describe, expect, it } from 'vitest';
+import { eventBus } from '@/core/events';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { ClusterAPIResourceEntry, ClusterAPIResourcesSnapshot } from '@/core/refresh/types';
 import { useNavigateToView } from '@/shared/hooks/useNavigateToView';
@@ -396,21 +397,26 @@ describe('ClusterViewApiResources', () => {
           'catalog',
           'v1'
         );
-        // Signals apply after the stream's 150 ms coalescing window
-        // (resourceStreamManager.ts UPDATE_COALESCE_MS).
-        await new Promise((resolve) => setTimeout(resolve, 200));
       });
       await app.settle();
     };
 
-    it('says the identity lacks permission when discovery is denied', async () => {
+    it('keeps a discovery denial across catalog updates and retries when access changes', async () => {
       failDiscovery('Forbidden', 'API discovery failed: discovery is forbidden');
       await start();
 
       expect(view.container.textContent).toContain('Insufficient permissions');
       expect(view.container.querySelectorAll('.gridtable-row')).toHaveLength(0);
 
+      const deniedReads = app.snapshots.reads('cluster-api-resources').length;
       await discoverySucceeds();
+      expect(app.snapshots.reads('cluster-api-resources')).toHaveLength(deniedReads);
+      expect(view.container.textContent).toContain('Insufficient permissions');
+
+      await act(async () => {
+        eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId });
+      });
+      await app.settle();
       expect(rowOf('deployments')).toBeDefined();
       expect(view.container.textContent).not.toContain('Insufficient permissions');
     });

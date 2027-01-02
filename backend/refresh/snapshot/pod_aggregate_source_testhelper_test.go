@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
@@ -24,6 +25,7 @@ import (
 // test drive the cluster-overview workload counts (len of catalog rows, gated on synced).
 type fakePodAggregateSource struct {
 	aggregates      []streamrows.PodAggregate
+	podBundles      []ingest.Bundle
 	quotaAggregates []streamrows.ResourceQuotaAggregate
 	quotaTracked    bool
 	quotaSynced     bool
@@ -48,20 +50,20 @@ type fakePodAggregateSource struct {
 	permissionSkipped map[schema.GroupVersionResource]bool
 }
 
-func (s fakePodAggregateSource) AggregateRows(gvr schema.GroupVersionResource) []interface{} {
+func (s fakePodAggregateSource) FactRows(gvr schema.GroupVersionResource) []observation.Value {
 	if gvr == ResourceQuotaGVR {
-		out := make([]interface{}, 0, len(s.quotaAggregates))
+		out := make([]observation.Value, 0, len(s.quotaAggregates))
 		for _, aggregate := range s.quotaAggregates {
-			out = append(out, aggregate)
+			out = append(out, streamrows.QuotaObservation.Store(aggregate))
 		}
 		return out
 	}
 	if gvr != PodGVR {
 		return nil
 	}
-	out := make([]interface{}, 0, len(s.aggregates))
+	out := make([]observation.Value, 0, len(s.aggregates))
 	for _, agg := range s.aggregates {
-		out = append(out, agg)
+		out = append(out, streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: agg}))
 	}
 	return out
 }
@@ -83,6 +85,8 @@ func (s fakePodAggregateSource) StoreRevision(gvr schema.GroupVersionResource) u
 func (s fakePodAggregateSource) Rows(gvr schema.GroupVersionResource) []interface{} {
 	var bundles []ingest.Bundle
 	switch gvr {
+	case PodGVR:
+		bundles = s.podBundles
 	case NodeGVR:
 		bundles = s.nodeBundles
 	case EventGVR:
@@ -111,11 +115,11 @@ func (s fakePodAggregateSource) CatalogRows(gvr schema.GroupVersionResource) []i
 	return s.workloadCatalog[gvr]
 }
 
-func (s fakePodAggregateSource) ObjectMapRows(gvr schema.GroupVersionResource) []interface{} {
+func (s fakePodAggregateSource) RelationshipRows(gvr schema.GroupVersionResource) []*objectmapnode.Node {
 	rows := s.workloadObjects[gvr]
-	out := make([]interface{}, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, row)
+	out := make([]*objectmapnode.Node, 0, len(rows))
+	for i := range rows {
+		out = append(out, &rows[i])
 	}
 	return out
 }
@@ -181,7 +185,7 @@ func (s fakePodAggregateSource) withPermissionSkipped(gvr schema.GroupVersionRes
 // AddSink lets this source stand in for the ingest manager wherever a
 // namespacePodIngestSource (which embeds the tracker's Sink-registration interface)
 // is required. The namespace builder's legacy workload-presence detection reads
-// CatalogRows/AggregateRows only; the Sink registration runs through the tracker,
+// CatalogRows/FactRows only; the Sink registration runs through the tracker,
 // which these tests build directly, so no sink is ever fed here.
 func (s fakePodAggregateSource) AddSink(_ schema.GroupVersionResource, _ ingest.Sink) bool {
 	return false
@@ -257,19 +261,26 @@ func (s fakePodAggregateSource) withNodes(meta ClusterMeta, nodeRV string, nodes
 	return s
 }
 
+type PodOwnerSources struct {
+	ReplicaSetOwner podres.ControllerOwnerLookup
+}
+
 // newFakePodAggregateSource projects the supplied typed pods to PodAggregate rows the
 // same way the pod ingest projector does, so a domain test feeds the feed-backed
 // builder exactly the rows ingest would supply for those pods. rsLister resolves the
 // metrics-bucketing WorkloadKind (pass nil for domains that never read it).
 func newFakePodAggregateSource(rsLister appslisters.ReplicaSetLister, pods ...*corev1.Pod) fakePodAggregateSource {
-	aggregates := make([]streamrows.PodAggregate, 0, len(pods))
+	var source fakePodAggregateSource
 	for _, pod := range pods {
 		if pod == nil {
 			continue
 		}
-		aggregates = append(aggregates, projectPodAggregate(pod, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)}))
+		projection := podres.ProjectStream(ClusterMeta{}, pod, testsupport.ReplicaSetOwnerLookup(rsLister), nil)
+		agg := projectPodAggregateFromProjection(pod, projection, nil)
+		source.aggregates = append(source.aggregates, agg)
+		source.podBundles = append(source.podBundles, ingest.Bundle{Table: projection.Summary, Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: agg})})
 	}
-	return fakePodAggregateSource{aggregates: aggregates}
+	return source
 }
 
 // fakePodWorkloadsIngestSource is a test podWorkloadsIngestSource: it returns the pod
@@ -324,16 +335,17 @@ func (s fakePodWorkloadsIngestSource) StoreRevision(gvr schema.GroupVersionResou
 // typed pod RV, so the workloads version watermark matches the prior typed-pod path.
 // rsLister resolves the owner for the PodSummary Table half (RS->Deployment collapse).
 func newFakePodWorkloadsIngestSource(meta ClusterMeta, rsLister appslisters.ReplicaSetLister, pods ...*corev1.Pod) fakePodWorkloadsIngestSource {
-	streamMeta := meta // ClusterMeta is a type alias of streamrows.ClusterMeta
+	owners := testsupport.ReplicaSetOwnerLookup(rsLister)
 	bundles := make([]ingest.Bundle, 0, len(pods))
 	var maxRV uint64
 	for _, pod := range pods {
 		if pod == nil {
 			continue
 		}
+		projection := podres.ProjectStream(meta, pod, owners, nil)
 		bundles = append(bundles, ingest.Bundle{
-			Table:     podres.BuildStreamSummary(streamMeta, pod, testsupport.ReplicaSetOwnerLookup(rsLister), nil),
-			Aggregate: projectPodAggregate(pod, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)}),
+			Table: projection.Summary,
+			Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: projectPodAggregateFromProjection(pod, projection, nil)}),
 		})
 		if rv, err := strconv.ParseUint(pod.ResourceVersion, 10, 64); err == nil && rv > maxRV {
 			maxRV = rv

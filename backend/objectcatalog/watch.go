@@ -185,7 +185,7 @@ func (h *crdDiscoveryHook) UpsertBundle(bundle ingest.Bundle) {
 }
 
 func definitionFromBundle(bundle ingest.Bundle) (apiextensions.Definition, bool) {
-	definition, ok := bundle.Aggregate.(apiextensions.Definition)
+	definition, ok := apiextensions.DefinitionObservation.Read(bundle.Facts)
 	if summary, ok := bundle.Catalog.(Summary); ok {
 		definition.Metadata = summary.Metadata
 	}
@@ -193,7 +193,7 @@ func definitionFromBundle(bundle ingest.Bundle) (apiextensions.Definition, bool)
 }
 
 func (h *crdDiscoveryHook) DeleteBundle(bundle ingest.Bundle) {
-	definition, ok := bundle.Aggregate.(apiextensions.Definition)
+	definition, ok := apiextensions.DefinitionObservation.Read(bundle.Facts)
 	if !ok {
 		return
 	}

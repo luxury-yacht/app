@@ -195,6 +195,7 @@ export function useGridTableInteractionWiring<T>({
     enableContextMenu,
     columns,
     tableData,
+    keyExtractor,
     sortConfig,
     getCustomContextMenuItems,
     onSort,

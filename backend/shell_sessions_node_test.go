@@ -44,7 +44,7 @@ func newNodeShellFixture(t *testing.T, debugger corev1.ContainerState) *nodeShel
 	t.Helper()
 	coordinatorFixture := newOperationsCoordinatorFixture(t)
 	app := coordinatorFixture.runtime
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	client := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeShellNodeName}})
 	allowSelfSubjectAccessReviews(client)
@@ -53,7 +53,7 @@ func newNodeShellFixture(t *testing.T, debugger corev1.ContainerState) *nodeShel
 		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "debugger", State: debugger}}
 		return false, nil, nil
 	})
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -61,7 +61,7 @@ func newNodeShellFixture(t *testing.T, debugger corev1.ContainerState) *nodeShel
 			client:            execURLClientset{Clientset: client},
 			restConfig:        &rest.Config{},
 		},
-	}
+	})
 
 	fixture := &nodeShellFixture{operations: coordinatorFixture.coordinator, client: client}
 	fixture.operations.websocketExec = func(_ *rest.Config, _ string, rawURL string) (remotecommand.Executor, error) {

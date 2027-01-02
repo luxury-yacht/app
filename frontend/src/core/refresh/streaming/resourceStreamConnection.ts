@@ -1,17 +1,22 @@
 import { type JSONSocket, JSONStream } from '@wailsio/runtime';
-import type { ResourceStreamClientMessage as ResourceStreamWireClientMessage } from '../types';
+import type { ResourceStreamClientMessage as WireMessage } from '../types';
 import type { DoorbellDomain } from './resourceStreamDomains';
 import { streamReconnectDelay } from './streamTiming';
 
 const RESOURCE_STREAM_NAME = 'refresh-resources';
 const RECONNECT_JITTER_FACTOR = 0.2;
+const OPEN_TIMEOUT_MS = 10_000;
+// Wails can retry a failed poll without firing onerror or onclose. A healthy
+// mux sends a heartbeat every 15s, including while the first feed is syncing.
+const SILENCE_TIMEOUT_MS = 45_000;
 
-export type ResourceStreamClientMessage = Omit<
-  ResourceStreamWireClientMessage,
-  'type' | 'domain' | 'scope'
+export type ResourceStreamClientMessage = Pick<
+  WireMessage,
+  'correlationId' | 'changesOnly' | 'fresh'
 > & {
-  type: Extract<ResourceStreamWireClientMessage['type'], 'REQUEST' | 'CANCEL'>;
-  clusterId?: string;
+  type: Extract<WireMessage['type'], 'WATCH' | 'CANCEL'>;
+  queryId: string;
+  clusterId: string;
   domain: DoorbellDomain;
   scope: string;
 };
@@ -22,110 +27,110 @@ export type ResourceStreamConnectionDelegate = {
   handleConnectionError(message: string): void;
 };
 
+// A replacement socket always starts empty. The owner rebuilds its current
+// subscriptions when the socket opens, including releases during backoff.
 export class ResourceStreamConnection {
-  private readonly delegate: ResourceStreamConnectionDelegate;
   private socket: JSONSocket | null = null;
   private attempt = 0;
   private closed = false;
-  private paused = false;
-  private reconnectTimer: number | null = null;
-  private pendingMessages: ResourceStreamClientMessage[] = [];
+  private reconnectTimer?: number;
+  private deadline?: number;
+
+  private readonly delegate: ResourceStreamConnectionDelegate;
 
   constructor(delegate: ResourceStreamConnectionDelegate) {
     this.delegate = delegate;
   }
 
   connect(): void {
-    if (this.closed || this.paused || typeof window === 'undefined') {
+    if (this.closed || this.socket || typeof window === 'undefined') {
       return;
     }
+    clearTimeout(this.reconnectTimer);
     try {
       const socket = JSONStream(RESOURCE_STREAM_NAME);
       this.socket = socket;
-      socket.onopen = () => this.handleOpen();
-      socket.onmessage = (event) => this.delegate.handleMessage(event.data);
-      socket.onerror = () => this.handleError('Resource stream connection error');
-      socket.onclose = () => this.handleError('Resource stream connection closed');
+      this.deadline = window.setTimeout(
+        () => this.failed('Resource stream open timeout'),
+        OPEN_TIMEOUT_MS
+      );
+      socket.onopen = () => {
+        if (socket === this.socket) {
+          this.noteActivity();
+          this.attempt = 0;
+          this.delegate.handleConnectionOpen();
+        }
+      };
+      socket.onmessage = (event) => {
+        if (socket === this.socket) {
+          this.noteActivity();
+          this.delegate.handleMessage(event.data);
+        }
+      };
+      socket.onerror = () => {
+        if (socket === this.socket) {
+          this.failed('Resource stream connection error');
+        }
+      };
+      socket.onclose = () => {
+        if (socket === this.socket) {
+          this.socket = null;
+          this.failed('Resource stream connection closed');
+        }
+      };
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to open resource stream';
-      this.handleError(message);
-      this.scheduleReconnect();
+      this.failed(error instanceof Error ? error.message : 'Failed to open resource stream');
     }
-  }
-
-  pause(): void {
-    this.paused = true;
-    this.clearReconnect();
-    if (this.socket) {
-      this.socket.close();
-      this.socket = null;
-    }
-  }
-
-  resume(): void {
-    if (!this.paused) {
-      return;
-    }
-    this.paused = false;
-    this.closed = false;
-    this.connect();
   }
 
   close(): void {
     this.closed = true;
-    this.clearReconnect();
-    if (this.socket) {
-      this.socket.close();
-      this.socket = null;
-    }
+    clearTimeout(this.reconnectTimer);
+    this.detach();
   }
 
   send(message: ResourceStreamClientMessage): void {
-    if (this.socket && this.socket.readyState === this.socket.OPEN) {
+    if (!this.socket || this.socket.readyState !== this.socket.OPEN) {
+      this.failed('Resource stream is not open');
+      return;
+    }
+    try {
       this.socket.send(message);
-      return;
+    } catch {
+      this.failed('Resource stream write failed');
     }
-    this.pendingMessages.push(message);
   }
 
-  private handleOpen(): void {
-    this.attempt = 0;
-    this.delegate.handleConnectionOpen();
-    const pending = [...this.pendingMessages];
-    this.pendingMessages = [];
-    pending.forEach((message) => {
-      this.send(message);
-    });
+  private noteActivity(): void {
+    clearTimeout(this.deadline);
+    this.deadline = window.setTimeout(
+      () => this.failed('Resource stream heartbeat timeout'),
+      SILENCE_TIMEOUT_MS
+    );
   }
 
-  private handleError(message: string): void {
-    if (this.closed || this.paused) {
+  private detach(): void {
+    clearTimeout(this.deadline);
+    const socket = this.socket;
+    // close can synchronously invoke callbacks. Revoke ownership first.
+    this.socket = null;
+    socket?.close();
+  }
+
+  private failed(message: string): void {
+    if (this.closed) {
       return;
     }
+    this.detach();
     this.delegate.handleConnectionError(message);
-    this.scheduleReconnect();
-  }
-
-  private scheduleReconnect(): void {
-    if (this.closed || this.paused) {
+    if (this.closed || this.socket) {
       return;
     }
-    this.clearReconnect();
     const delay = streamReconnectDelay(this.attempt, {
       jitterFactor: RECONNECT_JITTER_FACTOR,
       round: true,
     });
     this.attempt += 1;
-    this.reconnectTimer = window.setTimeout(() => {
-      this.reconnectTimer = null;
-      this.connect();
-    }, delay);
-  }
-
-  private clearReconnect(): void {
-    if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.reconnectTimer = window.setTimeout(() => this.connect(), delay);
   }
 }

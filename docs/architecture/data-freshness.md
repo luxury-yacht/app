@@ -17,12 +17,14 @@ Kubernetes API work. Mechanics and transport:
 3. **Keep background work passive.** Only leases create demand. An open inactive
    cluster keeps its snapshots and its `namespaces` lease; nothing else reads it just
    because its tab is open.
-4. **Push represents change.** A healthy stream rings only when a declared source
-   changes. The snapshot or query path owns the rows.
-5. **Polling is recovery.** Every leased scope polls, except container logs, which have no
-   snapshot, and skips the read while its stream is healthy. `cluster-overview` and `object-details` always read, because
-   their producers can stay silent (`pollingContinuesWhileStreaming`). Polls stop
-   while auto-refresh is off or the window is hidden.
+4. **A change signal represents a committed change.** Only a declared source can
+   advance a clock. The snapshot and query paths own the rows.
+5. **The cluster schedules periodic reads.** Each generation shares a clock
+   across observations of a selector. It rebuilds active queries as needed.
+   Reconnection reopens the exact watches. Acknowledgement and application of
+   a payload never trigger an additional read. Hidden or paused views do no
+   passive page reads. Container logs have no snapshot.
+
 6. **Manual means the user asked.** Only buttons and commands use manual jobs, show
    manual errors, and drive the refreshing indicator.
 
@@ -32,49 +34,97 @@ Kubernetes API work. Mechanics and transport:
 | --- | --- | --- |
 | `startup` | First passive acquisition of a scope | No |
 | `foreground` | A retained scope became visible | Yes |
-| `background` | Poll or fallback upkeep | No |
-| `stream-signal` | A declared source clock changed | No; stays pending until reads are allowed |
+| `background` | Passive upkeep | No |
+| `stream-signal` | Engine delivery or a quiet page transition | No |
 | `user` | Explicit user action | Yes |
 
-- Foreground is not manual. Activation reads come from the lease, never from
-  navigation. `NamespaceContext` is the exception: every open cluster keeps its
-  `namespaces` lease, so a cluster switch asks for the foreground read itself.
-- A doorbell refetch must use `stream-signal`. The gate that skips reads while the
-  stream is healthy silently swallows a `background` one.
+- Activation reads come from the lease. `NamespaceContext` keeps a passive
+  startup lease for each open, ready cluster. It also holds the visible
+  cluster's lease. Restoring a window's initial cluster is passive. Readiness
+  during a hidden interval cannot start a passive finite read. When visibility
+  and automatic refresh return, the active leases reconcile once.
+  Opening or moving a cluster into a new window marks its first page as a
+  foreground visit. Opening in an empty window, switching tabs, returning
+  from Global and following a namespace favorite also read namespaces,
+  namespace metrics and extension discovery once the cluster is ready,
+  even while paused. The layout holds one discovery lease shared by the
+  sidebar and command palette.
+- The backend receives committed change notifications and publishes replacement
+  results. The renderer requests a different page only when its address changes.
+
 - `refreshCluster` reads one cluster's leased scopes and accepts only `user`.
 
 ## Retention and leases
 
 - Retained data is keyed by one `clusterId` and scope. Lifecycle and readiness may
   gate work but never remove that key or hide its rows. Closing the cluster, a view or
-  kubeconfig reset, and a typed permission denial do clear it. A namespace-scope or
-  permission change also clears `namespaces`.
+  kubeconfig reset, and a typed permission denial do clear it. A namespace-scope
+  or permission change evicts the affected cluster's active and retained
+  snapshots, validators, projected rows, cursors and filter metadata together.
+  This also applies while automatic refresh is paused. After cursor owners
+  release invalid pages, surviving snapshot leases get one foreground read.
+  Pausing during an active first load also lets the page finish with a finite
+  read. A manual refresh interrupted by a pause or hidden window also finishes
+  with a finite read if the same lease still owns it. Releasing a watch cannot
+  count as receiving fresh data. If automatic refresh resumes during a
+  manual read, finish that read before reopening its watch.
+  A readiness interruption preserves an unanswered foreground or manual read
+  only for its current lease. A previously submitted manual job needs a
+  fresh result on recovery, without another submission.
+- An interrupted foreground read can resume once the cluster both accepts
+  credentials and serves requests. A released lease leaves no deferred
+  request for the next visit. The runtime drops inactive page addresses
+  after cleanup, retaining settled denials until access changes.
+- Startup and network failures share the finite snapshot GET retry budget.
+  An exhausted read settles inline even during startup toast suppression.
+  Retrying a GET never resubmits a manual job.
+- Live Logs keeps lines across ordinary pauses and reconnects. A change in
+  cluster access discards both retained lines and resume points. A forbidden
+  stream also drops its lines. A per-container denial removes that target's
+  history and resume point on both ends, leaving its peers intact. A CronJob
+  stops following a Pod when it loses its Job controller. A failed lookup
+  alone cannot establish that loss. Previous logs are a
+  separate finite read and recheck access before publishing a replacement.
 - Disabling or switching a scope keeps its last data (`preserveState: true`).
 - A view across clusters holds one lease per cluster and touches only the leases
   that change.
-- A lease declares `query` or `snapshot` demand over one shared stream. Query
-  demand never fetches the domain's snapshot payload. While the stream is down, or
-  on manual refresh, the mounted consumer rereads its own page.
-- Query demand subscribes before its first read, and the acknowledgement causes one
-  more. That closes the race between them. A change signalled during a read is read
-  once it settles.
+- A `snapshot` lease watches a complete scope, including query parameters.
+  There is no additional base-scope subscription for a table. The server
+  observes the selector before its first read. Changes during a read cause
+  one follow-up. Concurrent viewers share work and receive the current result.
+- A `query` lease holds a finite read. Concurrent readers of the same page
+  share the pending GET. It never reads from or publishes to the viewer's
+  snapshot. An access change cancels the cluster's pending reads.
+
 - An open background workspace is not demand for producers that only feed visible
   data.
 - **Cost report:** the Cost views and the Overview card share one store and its
   reuse window. Overview reads it only once the cluster serves. Retries run only
-  while a view shows it. The active cluster's report keeps a `nodes` query lease, so
-  a later visit knows what changed, and recalculates at most once a minute. While its
-  inputs are unchanged, a loaded report costs at most one node LIST per 15 minutes, even
-  without a price provider. A failed or unavailable report is read on each visit.
+  while a view shows it. The active cluster's report observes changes to the
+  `nodes` object clock while the cluster serves and passive work is enabled.
+  Observation starts before the first node read so a change during pricing
+  schedules a recalculation. A known outage allows the read to proceed.
+  Only priced or empty reports keep the observer after the read.
+  Resuming accounts for changes missed during a pause or disconnection, even
+  if observation began offline. A permission change clears the report at once.
+  A hidden window waits for visibility to replace it. Automatic recalculation
+  for input changes runs at most once a minute. A manual retry survives pauses
+  and input changes.
+  With unchanged inputs, a loaded report costs at most one node LIST per
+  15 minutes, even without a price provider. A failed or unavailable report
+  is read on each visit.
 
 ## Signals and source clocks
 
 The domain contract declares which clocks can change a payload: `object`, `metric`,
 `event`, `catalog`, and `attention`.
 
-- Key a refetch only on declared `signalVersions`, never on `sourceVersion`, which
-  the response rewrites. Versions are opaque equality tokens, not an order.
-- A source advances only the payload it owns. Stream messages never carry rows.
+- Versions are opaque equality tokens. A replacement carries a separate
+  sequence within one query identity. Never treat the source version of a
+  delivered payload as a request for another read.
+- Only the source that owns a payload advances its clock. Invalidation
+  signals are internal to the engine except for changes-only observers.
+
 - **Invalidate, then deliver.** `Ring` clears the domain's cache first, even with no
   subscriber. Otherwise the read it triggers can return the old page, and no later
   signal comes.
@@ -93,8 +143,9 @@ The domain contract declares which clocks can change a payload: `object`, `metri
   final status.
 - Producers schedule timers through `Bell.AfterFunc`. `Manager.Stop` is a barrier:
   nothing rings or invalidates after it returns.
-- A reconnect may keep retained data without fetching only when the server replays
-  from the client's token. A RESET means continuity is unproven and causes one read.
+- A reconnect replaces query identities and reads the current page again.
+  Previously painted data can remain until the new answer arrives.
+
 - A healthy transport does not prove that every collection supplies changes. Prove
   it with the real state owners.
 
@@ -114,15 +165,36 @@ Payload and presentation: [resource-metrics.md](resource-metrics.md).
 - Retained data stays visible through a refresh or a passing failure, with the
   error attached. Never replace it with an empty payload.
 - Retries are per scope and back off, so one scope's failures never delay another.
-  A read its owner cancels records nothing.
+  A read its owner cancels records nothing. A scheduled retry survives another
+  window succeeding or cancelling. The last reader releases it.
 - Activation stops the cluster's streams and reads before the backend replaces
   producers. Afterwards leased reads replay with their original intent; only
-  `background` reads are dropped. The backend then returns its current state even without a transition,
+  `background` reads are dropped. An export keeps its place in the page walk.
+  The interrupted page and requests made during activation wait for readiness.
+  Cluster removal, auth failure or changed access cancels those requests.
+  The backend then returns its current state even without a transition,
   so a missed event cannot leave the tab stuck.
 - A typed permission denial is settled until a manual refresh, a namespace-scope or
-  permission change, or an auth recovery for that cluster.
+  permission change, or an auth recovery for that cluster. Browse and typed
+  tables clear the denied answer and paging controls while keeping the
+  requested address leased. Refresh Now can retry the same page and restore
+  its position. A transient failure on retry follows normal recovery while
+  revoked rows stay absent. A change to cluster access invalidates the address too.
 - A failure notifies once per scope until it clears. Reselecting the scope does not
   notify again.
+- After 45 seconds without any frame on an open resource stream, the renderer
+  closes that connection and starts normal outage recovery. There is no
+  timer on an acknowledged page waiting for its first result.
+- During a resource stream outage, a new page, an interrupted first read and
+  Refresh Now use finite reads immediately. An already displayed page waits
+  one domain interval for reconnection. A prolonged outage repeats the finite
+  read one interval after each completion while the page remains leased and
+  active. A partial catalog retries after one second. A finite failure keeps
+  retained rows visible with the error. Permission denials stay settled.
+- A page too large for a stream frame uses a finite read on each sequenced
+  notification. A failed read retries after one domain interval and a
+  partial catalog after one second. A settled page waits for the next
+  notification. The same permission and lease rules apply.
 
 ## Change checklist
 
@@ -147,6 +219,6 @@ Record which seams tests cover and which need the native app.
 ### Seam checks
 
 Test at the producer/consumer seam, not per side. Commonly missed: an inactive scope
-creating demand; a successful replay adding a read; a stream replacement touching
+creating demand; an acknowledgement adding a read; a stream replacement touching
 other clusters; activation queueing passive work; every open cluster unavailable at
 once; and Cold preparation under sustained memory pressure.

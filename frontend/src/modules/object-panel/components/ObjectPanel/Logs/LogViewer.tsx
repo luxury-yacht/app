@@ -612,6 +612,8 @@ const LogViewerInner: React.FC<LogViewerProps> = ({
       JSON.stringify([
         resolvedClusterId,
         containerLogsScope,
+        logSnapshot.data?.accessRevision,
+        previous.accessRevision,
         backendLogSelection.selectedFilters,
         backendLogSelection.matchNone,
         showPreviousContainerLogs,
@@ -620,6 +622,8 @@ const LogViewerInner: React.FC<LogViewerProps> = ({
       backendLogSelection.matchNone,
       backendLogSelection.selectedFilters,
       containerLogsScope,
+      logSnapshot.data?.accessRevision,
+      previous.accessRevision,
       resolvedClusterId,
       showPreviousContainerLogs,
     ]

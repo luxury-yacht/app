@@ -7,7 +7,6 @@ import type {
   ClusterNodeSnapshotEntry,
   ClusterNodeSnapshotPayload,
   ClusterOverviewSnapshotPayload,
-  NamespaceAutoscalingSnapshotPayload,
   NamespaceConfigSnapshotPayload,
   NamespaceWorkloadSnapshotPayload,
   NamespaceWorkloadSummary,
@@ -112,13 +111,6 @@ export const makeNamespaceConfigSnapshotPayload = (
   overrides: Partial<NamespaceConfigSnapshotPayload> = {}
 ): NamespaceConfigSnapshotPayload => ({
   ...emptyRowsPayload('namespace-config'),
-  ...overrides,
-});
-
-export const makeNamespaceAutoscalingSnapshotPayload = (
-  overrides: Partial<NamespaceAutoscalingSnapshotPayload> = {}
-): NamespaceAutoscalingSnapshotPayload => ({
-  ...emptyRowsPayload('namespace-autoscaling'),
   ...overrides,
 });
 

@@ -25,15 +25,15 @@ func TestPanelBookkeepingDuringPendingSiblingConnection(t *testing.T) {
 			setTestConfigEnv(t)
 			app := newWorkspaceCoordinatorTestFixture(t)
 			w := app.Workspace
-			app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+			app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 			w.selectedKubeconfigs = []string{"/tmp/config:healthy"}
 			app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{
 				{Name: "config", Path: "/tmp/config", Context: "healthy"},
 				{Name: "config", Path: "/tmp/config", Context: "slow"},
 			}
-			app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+			app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 				clusterIDOf("/tmp/config:healthy"): {meta: ClusterMeta{ID: clusterIDOf("/tmp/config:healthy")}, kubeconfigPath: "/tmp/config", kubeconfigContext: "healthy", client: createHealthyClient()},
-			}
+			})
 			w.GetClusterWorkspaceStateForWindow("workspace-1")
 			reference := "panel-workspace:" + clusterIDOf("/tmp/config:healthy")
 			if action == "retain-existing" || action == "release-owned" || action == "retain-foreign" {
@@ -43,7 +43,7 @@ func TestPanelBookkeepingDuringPendingSiblingConnection(t *testing.T) {
 			w.clusterRuntime = pending
 			result := make(chan error, 1)
 			running, quit := context.WithCancel(context.Background())
-			setTestAppRuntimeReady(t, app.Lifecycle, running)
+			setTestAppRuntimeReady(t, app.signals, running)
 			t.Cleanup(func() {
 				quit()
 				require.True(t, w.waitForSelectionMutationIdle(time.Second))
@@ -105,7 +105,7 @@ func TestPanelRetentionCannotOvertakeLastOwnerRemoval(t *testing.T) {
 	closing := make(chan error, 1)
 	go func() {
 		closing <- w.runOrderedSelectionMutation("close-cluster-view", func(mutation *selectionMutation) error {
-			intent, err := w.removeClusterView(mutation, "workspace-1", clusterID)
+			intent, err := w.removeClusterView(t.Context(), mutation, w.testViewClose("workspace-1", clusterID))
 			if err != nil {
 				return err
 			}

@@ -5,10 +5,45 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAttentionPageCannotAdmitDeniedFindingArrivingDuringBuild(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	index := newTestAttentionIndex(meta, time.Now)
+	t.Cleanup(index.stopForTest)
+	addPod := func(namespace string) {
+		index.UpsertSource("pods", attentionSourceRecord{
+			Ref: attentionTestRef("Pod", namespace, "restarting"), Source: attentionSourcePod,
+			Status: "Running", StatusPresentation: "ready", Restarts: 1,
+			AgeTimestamp: time.Now().Add(-time.Hour).UnixMilli(),
+		})
+	}
+	addPod("dev")
+	builder := &ClusterAttentionBuilder{
+		index:   index,
+		sources: []typedTableResourceSource{{Kind: "Pod", Resource: "pods"}},
+		// A reflector can publish a finding while the builder checks catalog health.
+		catalogService: func() *objectcatalog.Service {
+			addPod("prod")
+			return nil
+		},
+	}
+	ctx := domainpermissions.WithAllowedResources(WithClusterMeta(t.Context(), meta), clusterAttentionDomainName,
+		domainpermissions.AllowedResources{"core/pods": true, "core/pods@": true, "core/pods@dev": true, "core/pods@prod": false})
+	result, err := builder.Build(ctx, refresh.JoinClusterScope(meta.ClusterID, "?limit=10"))
+	require.NoError(t, err)
+	require.Len(t, index.Snapshot(), 2)
+	page := result.Payload.(ClusterAttentionSnapshot)
+	require.Len(t, page.Rows, 1)
+	require.Equal(t, "dev", page.Rows[0].Ref.Namespace)
+	require.Equal(t, []string{"dev"}, page.Namespaces)
+	require.Equal(t, 1, page.Total)
+	require.Equal(t, 1, page.UnfilteredTotal)
+}
 
 func TestClusterAttentionRuntimeRevocationFiltersRetainedRowsAndCounts(t *testing.T) {
 	for _, query := range []string{"", "?limit=10", "?limit=10&search=allowed"} {
@@ -29,7 +64,7 @@ func TestClusterAttentionRuntimeRevocationFiltersRetainedRowsAndCounts(t *testin
 				index.maintained.store.Upsert(row)
 			}
 
-			// Cold restoration must rebuild the authorization facet too.
+			// Cold restoration must apply the current grants to retained rows.
 			path := t.TempDir() + "/attention.spill"
 			require.NoError(t, index.SpillTo(path))
 			restored := newTestAttentionIndex(meta, time.Now)
@@ -99,6 +134,39 @@ func TestClusterAttentionReadinessFiltersUnavailableSourcesAndRecovers(t *testin
 			require.Empty(t, result.Payload.(ClusterAttentionSnapshot).Rows)
 		})
 	}
+}
+
+func TestAttentionRechecksServiceAndEndpointSliceGrantsPerNamespace(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	index := newTestAttentionIndex(meta, time.Now)
+	t.Cleanup(index.stopForTest)
+	for _, namespace := range []string{"dev", "prod"} {
+		index.maintained.store.Upsert(AttentionFinding{
+			Ref: attentionTestRef("Service", namespace, "web"), Namespace: namespace, Severity: AttentionSeverityWarning,
+			Causes: []AttentionCause{{Type: string(attentionSignalServiceNoReadyEndpoints), Severity: AttentionSeverityWarning}},
+		})
+	}
+	builder := &ClusterAttentionBuilder{index: index, sources: clusterAttentionSources(ClusterAttentionPermissions{
+		IncludeServices: true, IncludeEndpointSlices: true,
+	})}
+	read := func(services, endpoints bool) ClusterAttentionSnapshot {
+		grants := domainpermissions.AllowedResources{
+			"core/services": true, "core/services@": true, "core/services@dev": true, "core/services@prod": services,
+			"discovery.k8s.io/endpointslices": true, "discovery.k8s.io/endpointslices@": true,
+			"discovery.k8s.io/endpointslices@dev": true, "discovery.k8s.io/endpointslices@prod": endpoints,
+		}
+		ctx := domainpermissions.WithAllowedResources(WithClusterMeta(t.Context(), meta), clusterAttentionDomainName, grants)
+		page, err := builder.Build(ctx, refresh.JoinClusterScope(meta.ClusterID, "?limit=10"))
+		require.NoError(t, err)
+		return page.Payload.(ClusterAttentionSnapshot)
+	}
+	for _, page := range []ClusterAttentionSnapshot{read(true, false), read(false, true)} {
+		require.Len(t, page.Rows, 1)
+		require.Equal(t, "dev", page.Rows[0].Ref.Namespace)
+		require.Equal(t, 1, page.Total)
+		require.Equal(t, 1, page.SeverityCounts.Warning)
+	}
+	require.Len(t, read(true, true).Rows, 2)
 }
 
 func TestAttentionRemovesOnlyFindingsWhoseSupportingReadWasRevoked(t *testing.T) {

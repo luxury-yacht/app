@@ -9,7 +9,12 @@ func WithCacheBypass(ctx context.Context) context.Context {
 	if ctx == nil {
 		return context.WithValue(context.Background(), cacheBypassKey{}, true)
 	}
-	return context.WithValue(ctx, cacheBypassKey{}, true)
+	return WithCachePolicy(ctx, true)
+}
+
+// WithCachePolicy scopes an explicit freshness request to a single build.
+func WithCachePolicy(ctx context.Context, bypass bool) context.Context {
+	return context.WithValue(ctx, cacheBypassKey{}, bypass)
 }
 
 // HasCacheBypass checks whether a snapshot request should bypass caching.

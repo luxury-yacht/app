@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	appconfig "github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/resources/common"
@@ -20,6 +21,8 @@ import (
 
 // clusterClients stores Kubernetes clients scoped to a specific cluster selection.
 type clusterClients struct {
+	metricsMu           sync.RWMutex
+	resolverOnce        sync.Once
 	meta                ClusterMeta
 	kubeconfigPath      string
 	kubeconfigContext   string
@@ -31,11 +34,11 @@ type clusterClients struct {
 	dynamicClient       dynamic.Interface
 	metricsClient       *metricsclient.Clientset
 	restConfig          *rest.Config
-	rateLimiter         *mutableKubernetesRateLimiter
 	// authManager provides per-cluster auth state tracking and recovery.
 	// Each cluster has its own auth manager so that auth failures in one
 	// cluster don't affect other clusters.
-	authManager *authstate.Manager
+	authManager   *authstate.Manager
+	authTransport *authstate.ClientTransport
 	// authFailedOnInit is true if the pre-flight credential check failed
 	// during client initialization. Used to skip subsystem creation.
 	authFailedOnInit bool
@@ -50,6 +53,44 @@ type clusterClients struct {
 	// available. It avoids rebuilding the built-in identity seed on every
 	// cold-start lookup.
 	fallbackResourceResolver common.ResourceResolver
+}
+
+// Clients and operations can retain a config while preferences change. Only
+// the limiter is live. Give new consumers a snapshot of its current settings.
+func (c *clusterClients) requestConfig() *rest.Config {
+	cfg := c.restConfig
+	if cfg == nil {
+		return nil
+	}
+	limiter, ok := cfg.RateLimiter.(*mutableKubernetesRateLimiter)
+	if !ok {
+		return cfg
+	}
+	qps, burst := limiter.Limits()
+	if cfg.QPS == float32(qps) && cfg.Burst == burst {
+		return cfg
+	}
+	snapshot := *cfg
+	snapshot.QPS, snapshot.Burst = float32(qps), burst
+	return &snapshot
+}
+
+// A late metrics callback belongs solely to its original client generation.
+func (c *clusterClients) metrics() *metricsclient.Clientset {
+	if c == nil {
+		return nil
+	}
+	c.metricsMu.RLock()
+	defer c.metricsMu.RUnlock()
+	return c.metricsClient
+}
+
+func (c *clusterClients) setMetrics(client metricsclient.Interface) {
+	if concrete, ok := client.(*metricsclient.Clientset); ok {
+		c.metricsMu.Lock()
+		c.metricsClient = concrete
+		c.metricsMu.Unlock()
+	}
 }
 
 type builtClusterClientDependencies struct {

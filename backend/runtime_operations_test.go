@@ -14,7 +14,7 @@ func TestCleanupClusterRuntimeOperationsStopsSessionsAndCancelsActiveDrains(t *t
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	clusterID := fmt.Sprintf("cleanup-%s", t.Name())
 	otherClusterID := clusterID + "-other"
 
@@ -69,53 +69,12 @@ func TestCleanupClusterRuntimeOperationsStopsSessionsAndCancelsActiveDrains(t *t
 	require.Equal(t, nodemaintenance.DrainStatusSucceeded, stillCompleted.Status)
 }
 
-func TestShutdownCleansRuntimeOperationsForActiveClusters(t *testing.T) {
-	fixture := newOperationsCoordinatorFixture(t)
-	app := fixture.runtime
-	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	clusterID := fmt.Sprintf("shutdown-%s", t.Name())
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
-		clusterID: {meta: ClusterMeta{ID: clusterID, Name: "Cluster"}},
-	}
-	operations.shellSessions = map[string]*shellSession{
-		"shell-a": {id: "shell-a", clusterID: clusterID},
-	}
-	operations.portForwardSessions = map[string]*portForwardSessionInternal{
-		"pf-a": {
-			PortForwardSession: PortForwardSession{ID: "pf-a", ClusterID: clusterID, Status: "active"},
-			stopChan:           make(chan struct{}),
-		},
-	}
-	operations.registerRuntimeOperation(runtimeOperationFromShellSession(operations.shellSessions["shell-a"]), func(reason string) error {
-		return operations.shellSessionLifecycle().closeForRuntime("shell-a", reason)
-	})
-	operations.registerRuntimeOperation(runtimeOperationFromPortForward(operations.portForwardSessions["pf-a"]), func(reason string) error {
-		return operations.portForwardLifecycle().stopForRuntime("pf-a", reason)
-	})
-	store := fixture.runtime.NodeMaintenanceStore
-	activeDrain, err := store.StartDrainForClusterIfIdle("node-a-"+t.Name(), types.DrainNodeOptions{}, clusterID, "Cluster")
-	require.NoError(t, err)
-	operations.registerRuntimeOperation(runtimeOperationFromDrainJob(activeDrain), func(reason string) error {
-		store.CancelDrainForClusterLifecycle(activeDrain.ID, clusterID, reason)
-		return nil
-	})
-
-	require.NoError(t, app.Lifecycle.ServiceShutdown())
-
-	require.Equal(t, 0, operations.GetClusterShellSessionCount(clusterID))
-	require.Equal(t, 0, operations.GetClusterPortForwardCount(clusterID))
-	cancelledDrain, ok := store.JobForCluster(activeDrain.ID, clusterID)
-	require.True(t, ok)
-	require.Equal(t, nodemaintenance.DrainStatusCancelled, cancelledDrain.Status)
-}
-
 func TestCloseClusterCleansRuntimeOperationsAndUpdatesSelection(t *testing.T) {
 	setTestConfigEnv(t)
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	selection := kubeconfigSelection{Path: "/path/config", Context: "ctx"}
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{
@@ -125,13 +84,13 @@ func TestCloseClusterCleansRuntimeOperationsAndUpdatesSelection(t *testing.T) {
 	}}
 	clusterID := clusterMetaForSelection(selection).ID
 	app.Workspace.selectedKubeconfigs = []string{selection.String()}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterID: {
 			meta:              ClusterMeta{ID: clusterID, Name: "ctx"},
 			kubeconfigPath:    selection.Path,
 			kubeconfigContext: selection.Context,
 		},
-	}
+	})
 	operations.shellSessions = map[string]*shellSession{
 		"shell-a": {id: "shell-a", clusterID: clusterID},
 	}

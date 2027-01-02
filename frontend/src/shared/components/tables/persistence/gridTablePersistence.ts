@@ -32,7 +32,6 @@ import {
 } from '@shared/components/tables/gridTableFilterState';
 import { requestAppState } from '@/core/app-state-access';
 import {
-  ClearGridTablePersistence,
   DeleteGridTablePersistence,
   DeleteGridTablePersistenceEntries,
   GetGridTablePersistence,
@@ -154,8 +153,23 @@ export const computeClusterHash = async (clusterIdentity: string): Promise<strin
 type GridTablePersistenceMap = Record<string, GridTablePersistedState>;
 
 let persistenceCache: GridTablePersistenceMap = {};
-// Entries a restore replaced in this window only, until their table saves them.
+let tableRevision = 0;
+export const currentTableRevision = () => tableRevision;
+// Only explicitly opening a named workspace adopts its layouts as new defaults.
+// Reloaded and transferred windows keep their local layouts until a user edit.
 const restoredKeys = new Set<string>();
+const layoutListeners = new Set<(key: string) => void>();
+export function subscribeTableLayouts(listener: (key: string) => void) {
+  layoutListeners.add(listener);
+  return () => {
+    layoutListeners.delete(listener);
+  };
+}
+function changedLayout(key: string) {
+  for (const listener of layoutListeners) {
+    listener(key);
+  }
+}
 const pendingTableSaves = new Map<string, () => void>();
 
 export function registerPendingGridTableSave(key: string, save: () => void): () => void {
@@ -165,6 +179,17 @@ export function registerPendingGridTableSave(key: string, save: () => void): () 
       pendingTableSaves.delete(key);
     }
   };
+}
+
+// A window capture must drain debounced changes before taking the cursor
+// that identifies all the layouts in the snapshot.
+export function flushPendingGridTableSaves(prefix = '') {
+  for (const [key, save] of pendingTableSaves) {
+    if (key.startsWith(prefix)) {
+      pendingTableSaves.delete(key);
+      save();
+    }
+  }
 }
 
 let hydrated = false;
@@ -267,8 +292,13 @@ export const hydrateGridTablePersistence = async (options?: { force?: boolean })
       hydrated = true;
       return;
     }
-    persistenceCache = await fetchGridTablePersistence();
-    restoredKeys.clear();
+    // A peer can reset all views while this first read is still in flight.
+    const initialCache = persistenceCache;
+    const entries = await fetchGridTablePersistence();
+    if (initialCache === persistenceCache) {
+      persistenceCache = entries;
+      restoredKeys.clear();
+    }
     hydrated = true;
   })();
 
@@ -307,11 +337,12 @@ export const savePersistedState = (
 
   persistenceCache[key] = state;
   restoredKeys.delete(key);
+  changedLayout(key);
 
   if (!desktopRuntimeAvailable()) {
     return;
   }
-  void SetGridTablePersistence(key, state).catch((error: unknown) => {
+  void SetGridTablePersistence(key, state, tableRevision).catch((error: unknown) => {
     reportOperationalError(error, { source: 'GridTablePersistence', action: 'persistState' });
   });
 };
@@ -323,11 +354,12 @@ export const clearPersistedState = (key: string | null): void => {
 
   delete persistenceCache[key];
   restoredKeys.delete(key);
+  changedLayout(key);
 
   if (!desktopRuntimeAvailable()) {
     return;
   }
-  void DeleteGridTablePersistence(key).catch((error: unknown) => {
+  void DeleteGridTablePersistence(key, tableRevision).catch((error: unknown) => {
     reportOperationalError(error, { source: 'GridTablePersistence', action: 'deleteState' });
   });
 };
@@ -339,36 +371,30 @@ export const deletePersistedStates = (keys: string[]): void => {
   keys.forEach((key) => {
     delete persistenceCache[key];
     restoredKeys.delete(key);
+    changedLayout(key);
   });
 
   if (!desktopRuntimeAvailable()) {
     return;
   }
-  void DeleteGridTablePersistenceEntries(keys).catch((error: unknown) => {
+  void DeleteGridTablePersistenceEntries(keys, tableRevision).catch((error: unknown) => {
     reportOperationalError(error, { source: 'GridTablePersistence', action: 'deleteStates' });
   });
 };
 
-export const clearAllPersistedStates = async (): Promise<number> => {
+export const clearTableLayoutCache = (revision: number): number => {
   const removed = Object.keys(persistenceCache).length;
+  tableRevision = revision;
   persistenceCache = {};
+  pendingTableSaves.clear();
   restoredKeys.clear();
 
-  if (!desktopRuntimeAvailable()) {
-    return removed;
-  }
-
-  try {
-    const cleared = await ClearGridTablePersistence();
-    return typeof cleared === 'number' ? cleared : removed;
-  } catch (error) {
-    reportOperationalError(error, { source: 'GridTablePersistence', action: 'clearState' });
-    return removed;
-  }
+  return removed;
 };
 
 // Test helper to clear cached values between runs.
 export const resetGridTablePersistenceCacheForTesting = (): void => {
+  tableRevision = 0;
   persistenceCache = {};
   restoredKeys.clear();
   hydrated = false;
@@ -653,28 +679,39 @@ export const saveSharedNamespaceFilter = (
   }
 };
 
+export const tableOwnerPrefix = async (owner: string) =>
+  `${STORAGE_PREFIX}:v${STORAGE_KEY_VERSION}:${await computeClusterHash(owner)}:`;
+export const tableLayoutsForPrefix = (prefix: string) =>
+  Object.fromEntries(Object.entries(persistenceCache).filter(([key]) => key.startsWith(prefix)));
+
 export const captureClusterTableState = async (
   clusterId: string
 ): Promise<GridTablePersistenceMap> => {
   await hydrateGridTablePersistence();
-  const prefix = `${STORAGE_PREFIX}:v${STORAGE_KEY_VERSION}:${await computeClusterHash(clusterId)}:`;
-  for (const [key, save] of pendingTableSaves) {
-    if (key.startsWith(prefix)) {
-      save();
-    }
-  }
-  return structuredClone(
-    Object.fromEntries(Object.entries(persistenceCache).filter(([key]) => key.startsWith(prefix)))
-  );
+  const prefix = await tableOwnerPrefix(clusterId);
+  flushPendingGridTableSaves(prefix);
+  return structuredClone(tableLayoutsForPrefix(prefix));
 };
+
+// An existing transfer target keeps its own layout. Publish even an empty
+// prefix to the window checkpoint without adopting it as a shared default.
+export async function checkpointClusterTableState(clusterId: string, signal: AbortSignal) {
+  await hydrateGridTablePersistence();
+  const prefix = await tableOwnerPrefix(clusterId);
+  if (!signal.aborted) {
+    changedLayout(prefix);
+  }
+}
 
 // A moved view restores only its renderer's cache. Persistence remains owned by
 // the ordinary table save path, and other open app views keep their own filters.
 export const restoreClusterTableState = async (
   clusterId: string,
-  entries: Record<string, unknown>
+  entries: Record<string, unknown>,
+  revision = tableRevision,
+  signal?: AbortSignal
 ): Promise<void> => {
-  const prefix = `${STORAGE_PREFIX}:v${STORAGE_KEY_VERSION}:${await computeClusterHash(clusterId)}:`;
+  const prefix = await tableOwnerPrefix(clusterId);
   if (Object.keys(entries).some((key) => !key.startsWith(prefix))) {
     throw new Error('Table state belongs to another cluster');
   }
@@ -682,39 +719,92 @@ export const restoreClusterTableState = async (
   if (Object.keys(normalized).length !== Object.keys(entries).length) {
     throw new Error('Invalid transferred table state');
   }
-  await installClusterTableState(prefix, normalized);
+  await installClusterTableState(prefix, normalized, 'window', revision, signal);
 };
 
-const installClusterTableState = async (prefix: string, normalized: GridTablePersistenceMap) => {
+type LayoutSource = 'named' | 'window';
+
+function retainPreviousLayouts(prefix: string, revision: number, signal: AbortSignal) {
+  const previous = tableLayoutsForPrefix(prefix);
+  const unsaved = [...restoredKeys].filter((key) => key.startsWith(prefix));
+  signal.addEventListener(
+    'abort',
+    () => {
+      if (revision !== tableRevision) {
+        return;
+      }
+      // The backend already dropped the provisional tab. Restore only this
+      // window's cache for the next open, without publishing another edit.
+      replaceClusterTableState(prefix, previous, 'window');
+      for (const key of unsaved) {
+        restoredKeys.add(key);
+      }
+    },
+    { once: true }
+  );
+}
+
+const installClusterTableState = async (
+  prefix: string,
+  normalized: GridTablePersistenceMap,
+  source: LayoutSource,
+  revision: number,
+  signal?: AbortSignal
+) => {
   await hydrateGridTablePersistence();
-  const remaining: GridTablePersistenceMap = {};
-  for (const [key, state] of Object.entries(persistenceCache)) {
+  // Reset or cancellation can overtake key hashing and first hydration.
+  if (revision !== tableRevision || signal?.aborted) {
+    return;
+  }
+  if (signal) {
+    retainPreviousLayouts(prefix, revision, signal);
+  }
+  replaceClusterTableState(prefix, normalized, source);
+  changedLayout(prefix);
+};
+
+function replaceClusterTableState(
+  prefix: string,
+  normalized: GridTablePersistenceMap,
+  source: LayoutSource
+) {
+  const replaced = new Set(Object.keys(normalized));
+  for (const key of Object.keys(persistenceCache)) {
     if (key.startsWith(prefix)) {
-      restoredKeys.add(key);
-    } else {
-      remaining[key] = state;
+      replaced.add(key);
+      delete persistenceCache[key];
     }
   }
-  for (const key of Object.keys(normalized)) {
-    restoredKeys.add(key);
+  for (const key of replaced) {
+    if (source === 'named') {
+      restoredKeys.add(key);
+    } else {
+      restoredKeys.delete(key);
+    }
   }
-  persistenceCache = { ...remaining, ...structuredClone(normalized) };
-};
+  Object.assign(persistenceCache, structuredClone(normalized));
+}
 
 export const restoreSavedClusterTableState = async (
   clusterId: string,
-  entries: Record<string, unknown>
+  entries: Record<string, unknown>,
+  source: LayoutSource = 'named',
+  revision = tableRevision
 ): Promise<void> => {
-  const prefix = `${STORAGE_PREFIX}:v${STORAGE_KEY_VERSION}:${await computeClusterHash(clusterId)}:`;
+  const prefix = await tableOwnerPrefix(clusterId);
   const scoped = Object.fromEntries(
     Object.entries(entries).filter(([key]) => key.startsWith(prefix))
   );
-  await installClusterTableState(prefix, normalizePersistenceMap(scoped));
+  await installClusterTableState(prefix, normalizePersistenceMap(scoped), source, revision);
 };
 
 export const restoreWorkspaceTableState = async (
   owners: readonly string[],
-  entries: Record<string, unknown>
+  entries: Record<string, unknown>,
+  source: LayoutSource,
+  revision: number
 ): Promise<void> => {
-  await Promise.all(owners.map((id) => restoreSavedClusterTableState(id, entries)));
+  await Promise.all(
+    owners.map((id) => restoreSavedClusterTableState(id, entries, source, revision))
+  );
 };

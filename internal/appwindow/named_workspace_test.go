@@ -226,8 +226,8 @@ func TestCaptureNamedWorkspaceWaitsForEveryAppWindow(t *testing.T) {
 	registry.emitWindowEvent = func(name, _ string, payload any) bool {
 		requested = append(requested, name)
 		request := payload.(panelwindow.NamedWorkspaceCaptureRequest)
-		require.Error(t, registry.SubmitNamedWorkspaceCapture(name, "stale-id", panelwindow.NamedWorkspaceAppView{}, ""))
-		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, panelwindow.NamedWorkspaceAppView{}, ""))
+		require.Error(t, registry.SubmitNamedWorkspaceCapture(name, "stale-id", panelwindow.NamedWorkspaceAppView{}, "", registry.workspace.WorkspaceCursor(name)))
+		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, panelwindow.NamedWorkspaceAppView{}, "", registry.workspace.WorkspaceCursor(name)))
 		return true
 	}
 	_, err := registry.CaptureNamedWorkspace(context.Background(), first)
@@ -251,7 +251,7 @@ func TestCaptureNamedWorkspaceRejectsAWindowClosingDuringCapture(t *testing.T) {
 	}
 	registry.emitWindowEvent = func(name, _ string, payload any) bool {
 		request := payload.(panelwindow.NamedWorkspaceCaptureRequest)
-		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, panelwindow.NamedWorkspaceAppView{}, ""))
+		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, panelwindow.NamedWorkspaceAppView{}, "", registry.workspace.WorkspaceCursor(name)))
 		if name == second {
 			registry.lifecycle.BeginClose(second)
 		}
@@ -280,7 +280,7 @@ func TestCaptureNamedWorkspaceRejectsChangedLayoutAsConflict(t *testing.T) {
 				if name == source {
 					view.ClusterTabs = []panelwindow.NamedWorkspaceClusterTab{{ClusterID: group.ClusterID}}
 				}
-				require.NoError(t, r.SubmitNamedWorkspaceCapture(name, request.ID, view, ""))
+				require.NoError(t, r.SubmitNamedWorkspaceCapture(name, request.ID, view, "", r.workspace.WorkspaceCursor(name)))
 				if name == panel {
 					switch change {
 					case "cluster tabs":
@@ -328,7 +328,7 @@ func TestCaptureNamedWorkspaceKeepsDockedAndFloatingPanels(t *testing.T) {
 		} else {
 			require.Equal(t, panel, name)
 		}
-		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, state, ""))
+		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, state, "", registry.workspace.WorkspaceCursor(name)))
 		return true
 	}
 	workspace, err := registry.CaptureNamedWorkspace(context.Background(), app)
@@ -385,7 +385,7 @@ func TestCaptureNamedWorkspaceReportsAWindowsFailure(t *testing.T) {
 	failure := "table state could not be read"
 	registry.emitWindowEvent = func(window, _ string, payload any) bool {
 		request := payload.(panelwindow.NamedWorkspaceCaptureRequest)
-		require.NoError(t, registry.SubmitNamedWorkspaceCapture(window, request.ID, panelwindow.NamedWorkspaceAppView{}, failure))
+		require.NoError(t, registry.SubmitNamedWorkspaceCapture(window, request.ID, panelwindow.NamedWorkspaceAppView{}, failure, registry.workspace.WorkspaceCursor(window)))
 		return true
 	}
 	_, err := registry.CaptureNamedWorkspace(context.Background(), name)
@@ -632,6 +632,39 @@ func oneAppWindowWorkspace(clusters ...string) panelwindow.NamedWorkspace {
 		Geometry:              panelwindow.NamedWorkspaceGeometry{WindowBounds: panelwindow.WindowBounds{Width: 1100, Height: 800}},
 		NamedWorkspaceAppView: view,
 	}}}
+}
+
+func TestRestoredGlobalWorkspaceOnlyForegroundsTheSelectedClusterForAnOpenDock(t *testing.T) {
+	panel := validPanelGroupSnapshot()
+	for _, test := range []struct {
+		name, selected, visible string
+	}{
+		{"hidden tab", "peer", ""},
+		{"visible dock", panel.ClusterID, panel.ClusterID},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend := &recordingLifecycleBackend{
+				availableWorkspaceClusters: []string{panel.ClusterID, "peer"},
+				windowClusters:             map[string][]string{},
+				seededForeground:           map[string]string{},
+			}
+			r, source := switchRegistry(t, backend, new([]panelwindow.NamedWorkspaceWarningsEvent))
+			workspace := oneAppWindowWorkspace(panel.ClusterID, "peer")
+			window := &workspace.AppWindows[0]
+			window.SelectedClusterID = test.selected
+			window.GlobalView = &panelwindow.NamedWorkspaceGlobalView{View: "fleet"}
+			window.DockedGroups = []panelwindow.NamedWorkspaceDockedGroup{{
+				Group: panelwindow.WorkspaceGroup{ClusterID: panel.ClusterID, GroupID: "right", Tabs: panel.Tabs, ActivePanelID: panel.ActivePanelID},
+				Width: 400, Height: 450,
+			}}
+			require.NoError(t, r.OpenNamedWorkspace(context.Background(), source, workspace))
+			name := r.lifecycle.Names()[0]
+			view := r.workspace.WorkspaceWindow(name).Views
+			require.Equal(t, "global", view.Workspace)
+			require.Equal(t, test.selected, view.ActiveClusterID)
+			require.Equal(t, test.visible, backend.seededForeground[name])
+		})
+	}
 }
 
 // Save and switch ask every window, so a window whose renderer cannot answer
@@ -961,7 +994,7 @@ func TestFailedSwitchRestoresTheSourcesDockedPanels(t *testing.T) {
 	deliver := r.emitWindowEvent
 	r.emitWindowEvent = func(name, event string, payload any) bool {
 		if request, capture := payload.(panelwindow.NamedWorkspaceCaptureRequest); capture {
-			require.NoError(t, r.SubmitNamedWorkspaceCapture(name, request.ID, view, ""))
+			require.NoError(t, r.SubmitNamedWorkspaceCapture(name, request.ID, view, "", r.workspace.WorkspaceCursor(name)))
 			return true
 		}
 		return deliver(name, event, payload)
@@ -1486,7 +1519,7 @@ func TestPresentedWorkspaceAcceptsActionsWhilePreviousClustersRelease(t *testing
 	deliver := r.emitWindowEvent
 	r.emitWindowEvent = func(name, event string, payload any) bool {
 		if request, ok := payload.(panelwindow.NamedWorkspaceCaptureRequest); ok {
-			return r.SubmitNamedWorkspaceCapture(name, request.ID, oneAppWindowWorkspace(cluster).AppWindows[0].NamedWorkspaceAppView, "") == nil
+			return r.SubmitNamedWorkspaceCapture(name, request.ID, oneAppWindowWorkspace(cluster).AppWindows[0].NamedWorkspaceAppView, "", r.workspace.WorkspaceCursor(name)) == nil
 		}
 		return deliver(name, event, payload)
 	}
@@ -1513,7 +1546,7 @@ func TestPresentedWorkspaceAcceptsActionsWhilePreviousClustersRelease(t *testing
 		require.NoError(t, err)
 		require.NoError(t, r.FailPanelWindowTransfer(restored, floating.WindowName, panel.TransferID))
 		require.ErrorIs(t, r.OpenNamedWorkspace(context.Background(), restored, oneAppWindowWorkspace(cluster)), panelwindow.WorkspaceConflict("another workspace operation is in progress"))
-		closed, err := r.CloseClusterView(context.Background(), restored, cluster)
+		closed, err := r.closeTestView(context.Background(), restored, cluster)
 		require.NoError(t, err)
 		require.True(t, closed)
 		require.ErrorIs(t, r.CreateWorkspaceWindow(), panelwindow.ErrWorkspaceSwitching)
@@ -1567,7 +1600,7 @@ func TestCaptureEndsWhenAWindowClosesBeforeAnswering(t *testing.T) {
 			go func() { _ = registry.AcknowledgeWorkspaceWindowClose(second) }()
 			return true
 		}
-		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, panelwindow.NamedWorkspaceAppView{}, ""))
+		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, panelwindow.NamedWorkspaceAppView{}, "", registry.workspace.WorkspaceCursor(name)))
 		return true
 	}
 	started := time.Now()
@@ -1616,7 +1649,7 @@ func TestRestoredWindowOwnsItsDockedPanelsLikeAnyOtherWindow(t *testing.T) {
 		snapshot, err := r.GetPanelWorkspace(options.Name, panel.ClusterID)
 		require.NoError(t, err)
 		require.Len(t, snapshot.Panels, len(panel.Tabs), "the saved panels are already this window's when it loads")
-		require.NoError(t, r.PublishDockedPanels(options.Name, []panelwindow.WorkspaceGroup{docked}))
+		require.NoError(t, publishDockedForTest(r, options.Name, []panelwindow.WorkspaceGroup{docked}))
 		return window
 	}
 	require.NoError(t, r.OpenNamedWorkspace(context.Background(), source, workspace))
@@ -1681,7 +1714,7 @@ func TestCaptureRefusesAClusterViewMoveThatStartsWhileItWaits(t *testing.T) {
 			move := panelwindow.ClusterTabTransferRequest{TransferID: "cluster-move", ClusterID: "cluster-1", SourceWindowName: source, TargetWindowName: target}
 			require.NoError(t, registry.RequestClusterTabTransfer(target, move))
 		}
-		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, view, ""))
+		require.NoError(t, registry.SubmitNamedWorkspaceCapture(name, request.ID, view, "", registry.workspace.WorkspaceCursor(name)))
 		return true
 	}
 	_, err := registry.CaptureNamedWorkspace(context.Background(), source)
@@ -1894,4 +1927,68 @@ func TestPanelWindowTakesPartOnlyWhileItsRendererHasAcknowledged(t *testing.T) {
 
 	require.NoError(t, registry.WithdrawRendererReady(panel, 1))
 	require.Empty(t, registry.readyWorkspaceNames(), "a panel window showing its crash screen cannot answer")
+}
+
+func TestCaptureNamedWorkspaceRejectsAnEarlierRendererReplyAfterNewerEdits(t *testing.T) {
+	registry := NewRegistry(nil, &recordingLifecycleBackend{windowClusters: map[string][]string{}})
+	name := registry.lifecycle.Add()
+	readyAppWindow(registry, name)
+	registry.workspace.BeginWorkspacePage(name, 7)
+	registry.windowGeometry = func(string) (geometry, bool) {
+		return geometry{Width: 1300, Height: 700}, true
+	}
+	registry.emitWindowEvent = func(window, _ string, payload any) bool {
+		request := payload.(panelwindow.NamedWorkspaceCaptureRequest)
+		require.NoError(t, registry.SubmitNamedWorkspaceCapture(window, request.ID, panelwindow.NamedWorkspaceAppView{}, "", registry.workspace.WorkspaceCursor(window)))
+		_, err := registry.workspace.ApplyWorkspaceCommand(window, panelwindow.WorkspaceEdit{Page: 7, Sequence: 1, GlobalTables: "{}"})
+		require.NoError(t, err)
+		return true
+	}
+	_, err := registry.CaptureNamedWorkspace(context.Background(), name)
+	var conflict panelwindow.WorkspaceConflict
+	require.ErrorAs(t, err, &conflict)
+}
+
+func TestCaptureRequiresTheSameReadyRenderersThroughAssembly(t *testing.T) {
+	for _, change := range []string{"app reloads", "app stops responding", "panel reloads", "panel remounts on the same page"} {
+		t.Run(change, func(t *testing.T) {
+			r, panel := liveNativeWindow(t, validPanelGroupSnapshot())
+			r.backend = &recordingLifecycleBackend{windowClusters: map[string][]string{}}
+			app := r.lifecycle.Add()
+			for _, name := range []string{app, panel} {
+				require.NoError(t, r.AcknowledgePanelWorkspaceReady(name, 1))
+			}
+			r.emitWindowEvent = func(name, _ string, payload any) bool {
+				request := payload.(panelwindow.NamedWorkspaceCaptureRequest)
+				require.NoError(t, r.SubmitNamedWorkspaceCapture(name, request.ID, panelwindow.NamedWorkspaceAppView{}, "", r.workspace.WorkspaceCursor(name)))
+				return true
+			}
+			// Both replies are in and the app's cursor has been checked.
+			interrupt := sync.OnceFunc(func() {
+				switch change {
+				case "app reloads":
+					require.NoError(t, r.AcknowledgePanelWorkspaceReady(app, 2))
+				case "app stops responding":
+					require.NoError(t, r.WithdrawRendererReady(app, 1))
+				case "panel reloads":
+					require.NoError(t, r.AcknowledgePanelWorkspaceReady(panel, 2))
+				case "panel remounts on the same page":
+					require.NoError(t, r.WithdrawRendererReady(panel, 1))
+					require.NoError(t, r.AcknowledgePanelWorkspaceReady(panel, 1))
+				}
+			})
+			r.windowGeometry = func(name string) (geometry, bool) {
+				if name == panel {
+					interrupt()
+				}
+				return geometry{Width: 1200, Height: 800}, true
+			}
+			_, err := r.CaptureNamedWorkspace(t.Context(), app)
+			var conflict panelwindow.WorkspaceConflict
+			require.ErrorAs(t, err, &conflict)
+			require.NoError(t, r.AcknowledgePanelWorkspaceReady(app, 2))
+			_, err = r.CaptureNamedWorkspace(t.Context(), app)
+			require.NoError(t, err)
+		})
+	}
 }

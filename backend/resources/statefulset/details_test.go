@@ -92,7 +92,9 @@ func TestStatefulSetServiceReturnsDetail(t *testing.T) {
 		RestartCount: 0,
 	}}
 
-	client := cgofake.NewClientset(ss.DeepCopy(), podA.DeepCopy(), podB.DeepCopy())
+	oldPod := podA.DeepCopy()
+	oldPod.Name, oldPod.OwnerReferences[0].UID = "db-2", "old"
+	client := cgofake.NewClientset(ss.DeepCopy(), podA.DeepCopy(), podB.DeepCopy(), oldPod)
 	deps := newDeps(t, client)
 
 	service := statefulset.NewService(deps)
@@ -101,6 +103,11 @@ func TestStatefulSetServiceReturnsDetail(t *testing.T) {
 	require.Equal(t, "StatefulSet", detail.Kind)
 	require.Equal(t, "db", detail.Name)
 	require.Len(t, detail.Pods, 2)
+	// Only the previous controller has a ready Pod left.
+	require.NoError(t, client.CoreV1().Pods(ss.Namespace).Delete(t.Context(), podA.Name, metav1.DeleteOptions{}))
+	require.NoError(t, client.CoreV1().Pods(ss.Namespace).Delete(t.Context(), podB.Name, metav1.DeleteOptions{}))
+	_, err = statefulset.ForwardPodName(t.Context(), client, ss.Namespace, ss.Name)
+	require.Error(t, err)
 	require.Equal(t, "2/2", detail.Replicas)
 	require.Equal(t, "2/2", detail.Ready)
 	require.Equal(t, int32(1), detail.UpToDate)

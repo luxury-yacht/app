@@ -47,7 +47,7 @@ type ClusterIdentitiesSnapshot struct {
 
 type ClusterIdentitiesBuilder struct {
 	allowed       domainpermissions.AllowedResources
-	projectedRows func(schema.GroupVersionResource) []interface{}
+	projectedRows func(schema.GroupVersionResource) []*objectmapnode.Node
 	partitions    func(schema.GroupVersionResource) []ingest.PartitionReadiness
 }
 
@@ -57,7 +57,7 @@ func RegisterClusterIdentitiesDomain(reg *domain.Registry, allowed domainpermiss
 	}
 	builder := &ClusterIdentitiesBuilder{
 		allowed:       allowed,
-		projectedRows: manager.ObjectMapRows,
+		projectedRows: manager.RelationshipRows,
 		partitions:    manager.PartitionReadinessFor,
 	}
 	return reg.Register(refresh.DomainConfig{Name: ClusterIdentitiesDomainName, BuildSnapshot: builder.Build})
@@ -152,12 +152,11 @@ func (b *ClusterIdentitiesBuilder) projections(clusterID string, sources []ident
 		if !source.State.servesRows() {
 			continue
 		}
-		for _, value := range b.projectedRows(source.GVR) {
-			node, ok := value.(objectmapnode.Node)
-			if !ok || node.Name == "" || source.Namespaces != nil && source.Namespaces[node.Namespace] != storeKnown {
+		for _, node := range b.projectedRows(source.GVR) {
+			if node == nil || node.Name == "" || source.Namespaces != nil && source.Namespaces[node.Namespace] != storeKnown {
 				continue
 			}
-			result = append(result, identityProjection{node: node, ref: resourcemodel.ResourceRef{
+			result = append(result, identityProjection{node: *node, ref: resourcemodel.ResourceRef{
 				ClusterID: clusterID, Group: source.Group, Version: source.GVR.Version, Kind: source.Kind,
 				Resource: source.Resource, Namespace: node.Namespace, Name: node.Name, UID: node.UID,
 			}})

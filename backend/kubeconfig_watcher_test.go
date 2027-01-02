@@ -125,10 +125,10 @@ func TestKubeconfigWatcher_DebounceAccumulatesPaths(t *testing.T) {
 func TestApp_HandleKubeconfigChange_ContextRemovedDeselectsOnlyAffectedFromSameFile(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.Refresh.refreshSubsystems = make(map[string]*system.Subsystem)
-	app.Refresh.objectCatalogEntries = make(map[string]*objectCatalogEntry)
+	setTestAppRuntimeReady(t, app.signals, context.Background())
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(make(map[string]*system.Subsystem))
+	app.Refresh.resourceProjection.sessions.seedCatalogs(make(map[string]*objectCatalogEntry))
 	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{})
 	setRefreshServiceReadyForTest(app.Refresh)
 	setRefreshRuntimeContextForTest(app.Refresh, context.Background())
@@ -147,7 +147,7 @@ func TestApp_HandleKubeconfigChange_ContextRemovedDeselectsOnlyAffectedFromSameF
 	keepMeta := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx-keep"})
 	removeMeta := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx-remove"})
 
-	app.ClusterRuntime.clusterClients[keepMeta.ID] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(keepMeta.ID, &clusterClients{
 		meta: keepMeta,
 		// Use a different client path in this unit test so the "kept" cluster is not
 		// marked as affected and the watcher does not trigger a real rebuild/auth flow.
@@ -155,14 +155,14 @@ func TestApp_HandleKubeconfigChange_ContextRemovedDeselectsOnlyAffectedFromSameF
 		// selected list when multiple selections share one kubeconfig file.
 		kubeconfigPath:    filepath.Join(baseDir, "other-config"),
 		kubeconfigContext: "ctx-keep",
-	}
-	app.ClusterRuntime.clusterClients[removeMeta.ID] = &clusterClients{
+	})
+	app.ClusterRuntime.sessions.seedClient(removeMeta.ID, &clusterClients{
 		meta:              removeMeta,
 		kubeconfigPath:    configPath,
 		kubeconfigContext: "ctx-remove",
-	}
-	app.Refresh.refreshSubsystems[keepMeta.ID] = &system.Subsystem{}
-	app.Refresh.refreshSubsystems[removeMeta.ID] = &system.Subsystem{}
+	})
+	app.Refresh.resourceProjection.sessions.replaceRefresh(keepMeta.ID, &system.Subsystem{})
+	app.Refresh.resourceProjection.sessions.replaceRefresh(removeMeta.ID, &system.Subsystem{})
 
 	// Remove only one context from the shared file.
 	writeMultiContextKubeconfig(t, configPath, []string{"ctx-keep"})
@@ -171,18 +171,18 @@ func TestApp_HandleKubeconfigChange_ContextRemovedDeselectsOnlyAffectedFromSameF
 
 	selected := app.Workspace.GetSelectedKubeconfigs()
 	assert.Equal(t, []string{configPath + ":ctx-keep"}, selected)
-	_, removedStillPresent := app.ClusterRuntime.clusterClients[removeMeta.ID]
+	_, removedStillPresent := app.ClusterRuntime.snapshotClusterClients()[removeMeta.ID]
 	assert.False(t, removedStillPresent)
-	_, keptStillPresent := app.ClusterRuntime.clusterClients[keepMeta.ID]
+	_, keptStillPresent := app.ClusterRuntime.snapshotClusterClients()[keepMeta.ID]
 	assert.True(t, keptStillPresent)
 }
 
 func TestApp_HandleKubeconfigChange_TransientInvalidWriteDoesNotDeselect(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.Refresh.refreshSubsystems = make(map[string]*system.Subsystem)
-	app.Refresh.objectCatalogEntries = make(map[string]*objectCatalogEntry)
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(make(map[string]*system.Subsystem))
+	app.Refresh.resourceProjection.sessions.seedCatalogs(make(map[string]*objectCatalogEntry))
 	app.Preferences.appSettings = getDefaultAppSettings()
 
 	baseDir := t.TempDir()
@@ -198,11 +198,11 @@ func TestApp_HandleKubeconfigChange_TransientInvalidWriteDoesNotDeselect(t *test
 	app.Preferences.appSettings.SelectedKubeconfigs = []string{configPath + ":ctx"}
 
 	meta := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx"})
-	app.ClusterRuntime.clusterClients[meta.ID] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(meta.ID, &clusterClients{
 		meta:              meta,
 		kubeconfigPath:    configPath,
 		kubeconfigContext: "ctx",
-	}
+	})
 
 	// Simulate an editor intermediate write that leaves the file temporarily invalid.
 	require.NoError(t, os.WriteFile(configPath, []byte("not: valid: yaml: ["), 0o644))
@@ -210,7 +210,7 @@ func TestApp_HandleKubeconfigChange_TransientInvalidWriteDoesNotDeselect(t *test
 	require.True(t, app.Workspace.waitForSelectionMutationIdle(5*time.Second))
 
 	assert.Equal(t, []string{configPath + ":ctx"}, app.Workspace.GetSelectedKubeconfigs())
-	_, stillPresent := app.ClusterRuntime.clusterClients[meta.ID]
+	_, stillPresent := app.ClusterRuntime.snapshotClusterClients()[meta.ID]
 	assert.True(t, stillPresent)
 }
 
@@ -267,23 +267,23 @@ func TestClassifyChangedKubeconfigClusterCoversEveryDisposition(t *testing.T) {
 func TestDeselectClustersDoesNotDependOnOtherClusters(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
+	setTestAppRuntimeReady(t, app.signals, context.Background())
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 
 	app.Workspace.kubeconfigsMu.Lock()
 	app.Workspace.selectedKubeconfigs = []string{"/path/a:ctx-a", "/path/b:ctx-b"}
 	app.Workspace.kubeconfigsMu.Unlock()
 
-	app.ClusterRuntime.clusterClients[clusterIDOf("/path/a:ctx-a")] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(clusterIDOf("/path/a:ctx-a"), &clusterClients{
 		meta:              ClusterMeta{ID: clusterIDOf("/path/a:ctx-a"), Name: "a"},
 		kubeconfigPath:    "/path/a",
 		kubeconfigContext: "ctx-a",
-	}
-	app.ClusterRuntime.clusterClients[clusterIDOf("/path/b:ctx-b")] = &clusterClients{
+	})
+	app.ClusterRuntime.sessions.seedClient(clusterIDOf("/path/b:ctx-b"), &clusterClients{
 		meta:              ClusterMeta{ID: clusterIDOf("/path/b:ctx-b"), Name: "b"},
 		kubeconfigPath:    "/path/b",
 		kubeconfigContext: "ctx-b",
-	}
+	})
 	app.Preferences.appSettings = &AppSettings{SelectedKubeconfigs: []string{"/path/a:ctx-a", "/path/b:ctx-b"}}
 
 	originalBuilder := newRefreshSubsystemWithServices

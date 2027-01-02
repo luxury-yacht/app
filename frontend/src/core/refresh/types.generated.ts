@@ -103,10 +103,13 @@ export const TELEMETRY_STREAM_LEAF_KINDS = ['', 'domain', 'target'] as const;
 export type TelemetryStreamLeafKind = (typeof TELEMETRY_STREAM_LEAF_KINDS)[number];
 
 export const RESOURCE_STREAM_MESSAGE_TYPES = [
-  'REQUEST',
+  'WATCH',
+  'PENDING',
+  'RESULT',
   'CANCEL',
   'ACK',
   'ERROR',
+  'POLL',
   'HEARTBEAT',
   'RESET',
   'COMPLETE',
@@ -411,6 +414,7 @@ export interface CatalogSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -539,6 +543,7 @@ export interface ClusterAPIResourcesSnapshot {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -578,6 +583,7 @@ export interface ClusterAttentionSnapshot {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -607,6 +613,7 @@ export interface ClusterBestPracticesSnapshot {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -644,6 +651,7 @@ export interface ClusterConfigSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -688,6 +696,7 @@ export interface ClusterEventsSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -725,6 +734,7 @@ export interface ClusterIdentitiesSnapshot {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -803,6 +813,7 @@ export interface ClusterNodeSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -899,6 +910,7 @@ export interface ClusterRBACSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -940,6 +952,7 @@ export interface ClusterStorageSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1408,6 +1421,7 @@ export interface NamespaceAutoscalingSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1446,6 +1460,7 @@ export interface NamespaceConfigSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1499,6 +1514,7 @@ export interface NamespaceEventsSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1525,6 +1541,7 @@ export interface NamespaceHelmSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1580,6 +1597,7 @@ export interface NamespaceNetworkSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1625,6 +1643,7 @@ export interface NamespaceQuotasSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1651,6 +1670,7 @@ export interface NamespaceRBACSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1691,6 +1711,7 @@ export interface NamespaceStorageSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1756,6 +1777,7 @@ export interface NamespaceWorkloadSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -2033,6 +2055,7 @@ export interface PodSnapshotEntry {
   ownerName: string;
   portForwardAvailable: boolean;
   ownerApiVersion?: string;
+  ownerUid?: string;
   directOwnerKind?: string;
   directOwnerName?: string;
   directOwnerApiVersion?: string;
@@ -2053,6 +2076,7 @@ export interface PodSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -2350,14 +2374,20 @@ export interface ResourceStatusSignal {
 
 export interface ResourceStreamClientMessage {
   type: ResourceStreamMessageType;
-  clusterId?: string;
-  domain?: string;
-  scope?: string;
-  resourceVersion?: string;
-  resumeToken?: string;
+  queryId: string;
+  clusterId: string;
+  domain: string;
+  scope: string;
+  correlationId?: string;
+  changesOnly?: boolean;
+  fresh?: boolean;
 }
 
 export interface ResourceStreamServerMessage {
+  correlationId?: string;
+  queryId?: string;
+  result?: RefreshSnapshot<unknown>;
+  readSnapshot?: boolean;
   type: ResourceStreamMessageType;
   clusterId?: string;
   clusterName?: string;
@@ -2668,10 +2698,10 @@ export interface GeneratedRefreshDomainPolicy {
     resourceStream: boolean;
     bypassSingleflight: boolean;
   };
+  timing: { interval: number; timeout: number; periodic: boolean };
   frontend: {
     orchestrator: GeneratedRefreshOrchestratorKind;
     diagnosticsStream: GeneratedRefreshDiagnosticsStream | null;
-    timing: { interval: number; timeout: number };
     priority: number | null;
     registrationOrder: number;
   };
@@ -2688,10 +2718,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache-with-merge',
     sourceClocks: ['object'],
     backend: { registration: 'listWatch', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 2000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 2000, timeout: 10 },
       priority: 0,
       registrationOrder: 0,
     },
@@ -2703,10 +2733,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache-bypass',
     sourceClocks: ['metric'],
     backend: { registration: 'direct', permission: 'exempt', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 5000, timeout: 10 },
       priority: 0,
       registrationOrder: 1,
     },
@@ -2718,10 +2748,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['metric'],
     backend: { registration: 'listWatch', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: true },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: 3,
       registrationOrder: 3,
     },
@@ -2733,10 +2763,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 29,
     },
@@ -2748,10 +2778,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['catalog'],
     backend: { registration: 'direct', permission: 'exempt', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 15000, timeout: 15, periodic: false },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 15000, timeout: 15 },
       priority: null,
       registrationOrder: 30,
     },
@@ -2763,10 +2793,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['attention'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 5000, timeout: 10 },
       priority: 1,
       registrationOrder: 4,
     },
@@ -2778,10 +2808,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 31,
     },
@@ -2793,10 +2823,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'external-catalog-cache',
     sourceClocks: ['catalog'],
     backend: { registration: 'direct', permission: 'exempt', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 15000, timeout: 30, periodic: false },
     frontend: {
       orchestrator: 'catalog-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 15000, timeout: 30 },
       priority: 4,
       registrationOrder: 13,
     },
@@ -2808,10 +2838,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'external-catalog-cache-with-merge',
     sourceClocks: [],
     backend: { registration: 'direct', permission: 'exempt', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 15000, timeout: 30, periodic: true },
     frontend: {
       orchestrator: 'snapshot',
-      diagnosticsStream: null,
-      timing: { interval: 15000, timeout: 30 },
+      diagnosticsStream: 'resources',
       priority: null,
       registrationOrder: 14,
     },
@@ -2823,10 +2853,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache-bypass',
     sourceClocks: ['object', 'metric'],
     backend: { registration: 'listWatch', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 5000, timeout: 10 },
       priority: 1,
       registrationOrder: 16,
     },
@@ -2838,10 +2868,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 19,
     },
@@ -2853,10 +2883,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['event'],
     backend: { registration: 'direct', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 3000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 3000, timeout: 10 },
       priority: null,
       registrationOrder: 15,
     },
@@ -2868,10 +2898,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 17,
     },
@@ -2883,10 +2913,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'listWatch', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 18,
     },
@@ -2898,10 +2928,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache-bypass',
     sourceClocks: ['object', 'metric'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 5000, timeout: 10 },
       priority: 5,
       registrationOrder: 21,
     },
@@ -2913,10 +2943,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'direct', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 5000, timeout: 10 },
       priority: null,
       registrationOrder: 26,
     },
@@ -2928,10 +2958,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 5000, timeout: 10 },
       priority: null,
       registrationOrder: 22,
     },
@@ -2943,10 +2973,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['event'],
     backend: { registration: 'direct', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 3000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 3000, timeout: 10 },
       priority: null,
       registrationOrder: 20,
     },
@@ -2958,10 +2988,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'direct', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 28,
     },
@@ -2973,10 +3003,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 5000, timeout: 10 },
       priority: null,
       registrationOrder: 23,
     },
@@ -2988,10 +3018,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 27,
     },
@@ -3003,10 +3033,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'list', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 24,
     },
@@ -3018,10 +3048,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['object'],
     backend: { registration: 'direct', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 25,
     },
@@ -3033,10 +3063,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache-bypass',
     sourceClocks: ['object', 'metric'],
     backend: { registration: 'direct', permission: 'runtime', resourceStream: true, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 30, periodic: false },
     frontend: {
       orchestrator: 'resource-stream',
       diagnosticsStream: 'resources',
-      timing: { interval: 5000, timeout: 30 },
       priority: null,
       registrationOrder: 12,
     },
@@ -3048,10 +3078,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'provider-cache',
     sourceClocks: ['object'],
     backend: { registration: 'direct', permission: 'exempt', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 10000, timeout: 10, periodic: true },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 10000, timeout: 10 },
       priority: null,
       registrationOrder: 6,
     },
@@ -3063,10 +3093,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache-plus-provider-cache',
     sourceClocks: [],
     backend: { registration: 'direct', permission: 'exempt', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: true },
     frontend: {
       orchestrator: 'snapshot',
-      diagnosticsStream: null,
-      timing: { interval: 5000, timeout: 10 },
+      diagnosticsStream: 'resources',
       priority: null,
       registrationOrder: 8,
     },
@@ -3078,10 +3108,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache-plus-provider-cache',
     sourceClocks: [],
     backend: { registration: 'direct', permission: 'exempt', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: true },
     frontend: {
       orchestrator: 'snapshot',
-      diagnosticsStream: null,
-      timing: { interval: 5000, timeout: 10 },
+      diagnosticsStream: 'resources',
       priority: null,
       registrationOrder: 9,
     },
@@ -3093,10 +3123,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache-plus-provider-cache',
     sourceClocks: [],
     backend: { registration: 'direct', permission: 'exempt', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: true },
     frontend: {
       orchestrator: 'snapshot',
-      diagnosticsStream: null,
-      timing: { interval: 5000, timeout: 10 },
+      diagnosticsStream: 'resources',
       priority: null,
       registrationOrder: 10,
     },
@@ -3108,10 +3138,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: ['event'],
     backend: { registration: 'direct', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 3000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'doorbell-snapshot',
       diagnosticsStream: 'resources',
-      timing: { interval: 3000, timeout: 10 },
       priority: null,
       registrationOrder: 2,
     },
@@ -3123,10 +3153,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache',
     sourceClocks: [],
     backend: { registration: 'direct', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: true },
     frontend: {
       orchestrator: 'snapshot',
-      diagnosticsStream: null,
-      timing: { interval: 5000, timeout: 10 },
+      diagnosticsStream: 'resources',
       priority: null,
       registrationOrder: 7,
     },
@@ -3138,10 +3168,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'snapshot-cache-bypass',
     sourceClocks: [],
     backend: { registration: 'direct', permission: 'exempt', resourceStream: false, bypassSingleflight: true },
+    timing: { interval: 5000, timeout: 10, periodic: true },
     frontend: {
       orchestrator: 'snapshot',
-      diagnosticsStream: null,
-      timing: { interval: 5000, timeout: 10 },
+      diagnosticsStream: 'resources',
       priority: 2,
       registrationOrder: 5,
     },
@@ -3153,10 +3183,10 @@ export const REFRESH_DOMAIN_POLICIES = [
     cachePolicy: 'stream-only',
     sourceClocks: [],
     backend: { registration: 'streamOnly', permission: 'stream-specific', resourceStream: false, bypassSingleflight: false },
+    timing: { interval: 5000, timeout: 10, periodic: false },
     frontend: {
       orchestrator: 'container-logs-stream',
       diagnosticsStream: 'container-logs',
-      timing: { interval: 5000, timeout: 10 },
       priority: null,
       registrationOrder: 11,
     },

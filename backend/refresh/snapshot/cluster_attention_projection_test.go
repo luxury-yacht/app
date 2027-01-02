@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -58,7 +58,6 @@ func TestDeletingPodBlockedByFinalizerProjectsIntoAttentionCategory(t *testing.T
 
 	raw, err := NewPodIngestProjector(
 		ClusterMeta{ClusterID: "cluster-a", ClusterName: "A"},
-		PodOwnerSources{},
 	)(pod)
 	require.NoError(t, err)
 	bundle, ok := raw.(ingest.Bundle)
@@ -109,7 +108,7 @@ func TestDaemonSetNoEligibleNodesProjectsConsistentlyIntoAttention(t *testing.T)
 	require.Equal(t, "NoEligibleNodes", row.StatusReason)
 	require.Equal(t, "warning", row.StatusPresentation)
 
-	node, ok := bundle.ObjectMap.(objectmapnode.Node)
+	node, ok := bundle.Relationships, bundle.Relationships != nil
 	require.True(t, ok)
 	require.NotNil(t, node.Status)
 	require.Equal(t, "No eligible nodes", node.Status.Label)
@@ -209,7 +208,7 @@ func TestClusterAttentionDomainDelegatesOpenKindPermissionsToCatalog(t *testing.
 	t.Cleanup(index.stopForTest)
 	config, exists := registry.Get(clusterAttentionDomainName)
 	require.True(t, exists)
-	require.False(t, config.RuntimePolicyExempt)
+	require.Equal(t, refresh.RuntimePolicyDefault, config.RuntimePolicy)
 }
 
 // A re-warm restores Attention findings from their own spill, but the source
@@ -273,7 +272,7 @@ func TestAttentionSpillCannotPruneAnIgnoreForANewerPod(t *testing.T) {
 	var pruned []resourcemodel.ResourceRef
 	index.SetIgnoredObjectPruner(func(ref resourcemodel.ResourceRef) { pruned = append(pruned, ref) })
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: ref.Name, Namespace: ref.Namespace, UID: "older"}}
-	project := NewPodIngestProjector(meta, PodOwnerSources{})
+	project := NewPodIngestProjector(meta)
 	sink.SeedBundles([]ingest.Bundle{projectedBundle(t, project, pod)})
 	require.Equal(t, []AttentionObjectFindingIgnore{rule}, index.IgnoreRules().ObjectFindings)
 	require.Empty(t, pruned)

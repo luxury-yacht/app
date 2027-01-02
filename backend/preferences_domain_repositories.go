@@ -1,7 +1,9 @@
 package backend
 
 import (
+	"context"
 	"slices"
+	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 )
@@ -25,6 +27,14 @@ func (p *PreferencesService) MetricsRefreshIntervalMs() int {
 		return preferenceschema.DefaultMetricsRefreshIntervalMs
 	}
 	return p.appSettings.MetricsRefreshIntervalMs
+}
+
+type settingsDataFile struct {
+	Format                string              `json:"format"`
+	SchemaVersion         int                 `json:"schemaVersion"`
+	ExportedAt            time.Time           `json:"exportedAt"`
+	Preferences           settingsPreferences `json:"preferences"`
+	KubeconfigSearchPaths []string            `json:"kubeconfigSearchPaths"`
 }
 
 func (p *PreferencesService) exportSettingsDocument() (*settingsFile, error) {
@@ -94,6 +104,9 @@ func (p *PreferencesService) saveClusterAllowedNamespaces(clusterID string, name
 }
 
 func (p *PreferencesService) KubeconfigSearchPaths() ([]string, error) {
+	if p.profile != nil {
+		return slices.Clone(p.profile.searchPaths), nil
+	}
 	p.settingsMu.Lock()
 	defer p.settingsMu.Unlock()
 	settings, err := p.loadSettingsFile()
@@ -101,14 +114,6 @@ func (p *PreferencesService) KubeconfigSearchPaths() ([]string, error) {
 		return nil, err
 	}
 	return normalizeKubeconfigSearchPaths(settings.Kubeconfig.SearchPaths), nil
-}
-
-func (p *PreferencesService) GetKubeconfigSearchPaths() ([]string, error) {
-	paths, err := p.KubeconfigSearchPaths()
-	if err != nil {
-		return nil, err
-	}
-	return append([]string(nil), paths...), nil
 }
 
 func (p *PreferencesService) SaveKubeconfigSearchPaths(paths []string) error {
@@ -149,12 +154,23 @@ func (p *PreferencesService) SetSelectedKubeconfigsSnapshot(selections []string)
 	p.settingsMu.Unlock()
 }
 
+// Serialize handoff with the file writer. A selection that outlives
+// shutdown must not save into a profile now owned by a new engine.
+func (p *PreferencesService) closeEngineProfile() {
+	p.settingsMu.Lock()
+	p.profile.closed = true
+	p.settingsMu.Unlock()
+}
+
 func (p *PreferencesService) SaveSelectedKubeconfigs(selections []string) error {
 	if _, err := p.EnsureLoadedForStartup(); err != nil {
 		return err
 	}
 	p.settingsMu.Lock()
 	defer p.settingsMu.Unlock()
+	if p.profile != nil && p.profile.closed {
+		return context.Canceled
+	}
 	p.appSettings.SelectedKubeconfigs = append([]string(nil), selections...)
 	return p.saveAppSettings()
 }

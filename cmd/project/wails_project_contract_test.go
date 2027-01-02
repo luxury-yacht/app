@@ -44,11 +44,16 @@ func TestWailsBindingsUseInterfaces(t *testing.T) {
 
 func TestResourceBoundaryIsOwnedByResourceGateway(t *testing.T) {
 	runtimeSource := readTestFile(t, repositoryPath("backend", "app.go"))
+	engineSource := readTestFile(t, repositoryPath("backend", "engine.go"))
 	gatewaySource := readTestFile(t, repositoryPath("backend", "resource_gateway.go"))
 	mainSource := readDesktopStartupSource(t)
 
 	require.Contains(t, gatewaySource, "type ResourceGateway struct {")
-	require.Contains(t, runtimeSource, "Resources             *ResourceGateway")
+	require.Regexp(t, `Resources\s+\*ResourceGateway`, engineSource)
+	require.Regexp(t, `Resources:\s+resources`, engineSource)
+	require.NotRegexp(t, `Resources\s+\*ResourceGateway`, runtimeSource)
+	require.NotContains(t, runtimeSource, "newResourceGateway(")
+	require.Regexp(t, `type ApplicationRuntime struct \{\s+\*engineComponents\s`, runtimeSource)
 	require.Regexp(t, `Resources:\s+backendRuntime\.Resources`, mainSource)
 }
 
@@ -335,19 +340,35 @@ func TestOperationsCoordinatorOwnsLiveOperationState(t *testing.T) {
 
 func TestApplicationRuntimeComposesLeafOwners(t *testing.T) {
 	runtimeSource := strings.Join(strings.Fields(readTestFile(t, repositoryPath("backend", "app.go"))), " ")
+	engineSource := strings.Join(strings.Fields(readTestFile(t, repositoryPath("backend", "engine.go"))), " ")
+	require.Contains(t, runtimeSource, "engine := newEngine(")
+	require.Contains(t, runtimeSource, "engineComponents: engine,")
+	require.Contains(t, engineSource, "func OpenEngine(")
+	require.NotContains(t, engineSource, "github.com/wailsapp/")
+	for _, owner := range []string{
+		"Preferences *PreferencesService",
+		"Attention *ClusterAttentionService",
+		"NodeMaintenance *nodemaintenance.Store",
+		"ClusterRuntime *ClusterRuntimeManager",
+		"ClusterWorkspace *ClusterWorkspaceProjection",
+		"Refresh *RefreshCoordinator",
+		"Workspace *WorkspaceCoordinator",
+		"Operations *OperationsCoordinator",
+	} {
+		require.Contains(t, engineSource, owner)
+		require.NotContains(t, runtimeSource, owner)
+	}
 	for _, owner := range []string{
 		"DesktopShell *DesktopShell",
-		"Preferences *PreferencesService",
 		"Favorites *FavoritesService",
 		"UIState *UIStateStore",
 		"AppLogs *AppLogService",
 		"ErrorReporting *ErrorReportingService",
-		"Attention *ClusterAttentionService",
 		"Updates *UpdateCoordinator",
-		"NodeMaintenance *nodemaintenance.Store",
 		"DataManagement *DataManagementCoordinator",
 	} {
 		require.Contains(t, runtimeSource, owner)
+		require.NotContains(t, engineSource, owner)
 	}
 
 	mainSource := readDesktopStartupSource(t)
@@ -762,43 +783,6 @@ func TestDarwinGoChecksUseProductionDeploymentTarget(t *testing.T) {
 	})
 }
 
-// A check that runs only locally or on a tag push lets a broken change merge and
-// stop the release after its tag exists.
-func TestPullRequestsRunEveryPrereleaseCheck(t *testing.T) {
-	workflow := readWorkflow(t, "checks.yml")
-	require.Contains(t, workflow.On.Events, "pull_request")
-	require.Contains(t, workflow.On.Events, "push")
-
-	var runs strings.Builder
-	for _, job := range workflow.Jobs {
-		require.Empty(t, job.If)
-		for _, step := range job.Steps {
-			runs.WriteString(step.Run + "\n")
-		}
-	}
-	for _, command := range taskCommands(t, repositoryPath("Taskfile.yml"), "qc:prerelease") {
-		check := strings.TrimPrefix(command, "task: ")
-		if check == "qc:lint-fix" {
-			continue // It rewrites files before qc:lint, which reports what it would change.
-		}
-		require.Regexp(t, `(?m)wails3 task `+regexp.QuoteMeta(check)+`$`, runs.String())
-	}
-
-	// Windows code compiles elsewhere but only runs on Windows.
-	windows := workflow.Jobs["windows"]
-	require.Contains(t, windows.RunsOn, "windows")
-	require.Equal(t, "wails3 task test:windows", windows.step("Test").Run)
-
-	// A build regenerates the bindings, so checking them afterwards always passes.
-	steps := workflow.Jobs["backend"].Steps
-	runsTask := func(command string) int {
-		return slices.IndexFunc(steps, func(step releaseWorkflowStep) bool { return step.Run == command })
-	}
-	bindings := runsTask("wails3 task qc:bindings")
-	require.GreaterOrEqual(t, bindings, 0)
-	require.Less(t, bindings, runsTask("wails3 build"))
-}
-
 func TestReleaseWorkflowUsesConfiguredVVersionTags(t *testing.T) {
 	workflow := readTestFile(t, repositoryPath(".github", "workflows", "release.yml"))
 	require.Contains(t, workflow, `- "v[1-9]*"`)
@@ -1043,7 +1027,9 @@ var releaseBuildJobs = []struct{ job, goos, input string }{
 }
 
 type releaseWorkflowDefinition struct {
-	On struct {
+	Env      map[string]string            `yaml:"env"`
+	Defaults map[string]map[string]string `yaml:"defaults"`
+	On       struct {
 		Events           map[string]any `yaml:",inline"`
 		WorkflowDispatch struct {
 			Inputs map[string]struct {
@@ -1056,11 +1042,14 @@ type releaseWorkflowDefinition struct {
 }
 
 type releaseWorkflowJob struct {
-	Needs       []string          `yaml:"needs"`
-	If          string            `yaml:"if"`
-	RunsOn      string            `yaml:"runs-on"`
-	Permissions map[string]string `yaml:"permissions"`
-	Strategy    struct {
+	Env             map[string]string            `yaml:"env"`
+	Defaults        map[string]map[string]string `yaml:"defaults"`
+	ContinueOnError string                       `yaml:"continue-on-error"`
+	Needs           []string                     `yaml:"needs"`
+	If              string                       `yaml:"if"`
+	RunsOn          string                       `yaml:"runs-on"`
+	Permissions     map[string]string            `yaml:"permissions"`
+	Strategy        struct {
 		Matrix struct {
 			Include []map[string]string `yaml:"include"`
 		} `yaml:"matrix"`
@@ -1069,11 +1058,16 @@ type releaseWorkflowJob struct {
 }
 
 type releaseWorkflowStep struct {
-	Name string            `yaml:"name"`
-	ID   string            `yaml:"id"`
-	With map[string]string `yaml:"with"`
-	Env  map[string]string `yaml:"env"`
-	Run  string            `yaml:"run"`
+	WorkingDirectory string            `yaml:"working-directory"`
+	Shell            string            `yaml:"shell"`
+	Uses             string            `yaml:"uses"`
+	If               string            `yaml:"if"`
+	ContinueOnError  string            `yaml:"continue-on-error"`
+	Name             string            `yaml:"name"`
+	ID               string            `yaml:"id"`
+	With             map[string]string `yaml:"with"`
+	Env              map[string]string `yaml:"env"`
+	Run              string            `yaml:"run"`
 }
 
 func (job releaseWorkflowJob) stepIndex(name string) int {

@@ -9,7 +9,6 @@ import { recordBlockedBrokerRead, runBrokerRead } from '@/core/read-diagnostics'
 import { refreshOrchestrator } from '@/core/refresh';
 import { runsWhilePaused } from '@/core/refresh/refreshIntent';
 import type { RefreshDemand } from '@/core/refresh/refreshRuntime';
-import { getScopedDomainState } from '@/core/refresh/store';
 import type { RefreshDomain } from '@/core/refresh/types';
 import { getPreference } from '@/core/settings/appPreferences';
 import type {
@@ -63,10 +62,12 @@ export const requestData = async <T>({
   return { status: 'executed', data };
 };
 
-const performRefreshDomainRequest = async (
-  { domain, scope, reason, label }: RefreshDomainRequest,
-  coalesce = false
-): Promise<DataRequestResult> => {
+export const requestRefreshDomain = async ({
+  domain,
+  scope,
+  reason,
+  label,
+}: RefreshDomainRequest): Promise<DataRequestResult> => {
   const result = await requestData<void>({
     resource: domain,
     reason,
@@ -75,7 +76,6 @@ const performRefreshDomainRequest = async (
     scope,
     read: async (requestId) => {
       await refreshOrchestrator.fetchScopedDomain(domain, scope, {
-        ...(coalesce ? { coalesce: true } : {}),
         intent: reason,
         ...(requestId ? { correlationId: requestId } : {}),
       });
@@ -88,9 +88,6 @@ const performRefreshDomainRequest = async (
   };
 };
 
-export const requestRefreshDomain = (request: RefreshDomainRequest): Promise<DataRequestResult> =>
-  performRefreshDomainRequest(request);
-
 export const requestRefreshDomainState = async <K extends RefreshDomain>({
   domain,
   scope,
@@ -98,26 +95,22 @@ export const requestRefreshDomainState = async <K extends RefreshDomain>({
   label,
   preserveState = false,
 }: RefreshDomainStateRequest<K>): Promise<RefreshDomainStateResult<K>> => {
-  // The read holds its own lease through completion, so it never disables a
-  // scope another consumer leases.
-  acquireRefreshDomainLease({ domain, scope, preserveState });
-
-  try {
-    const result = await performRefreshDomainRequest({ domain, scope, reason, label }, true);
-    if (result.status !== 'executed') {
-      return {
-        status: result.status,
-        blockedReason: result.blockedReason,
-      };
-    }
-
-    return {
-      status: 'executed',
-      data: getScopedDomainState(domain, scope),
-    };
-  } finally {
-    releaseRefreshDomainLease({ domain, scope, preserveState });
-  }
+  return requestData({
+    resource: domain,
+    reason,
+    adapter: 'refresh-domain',
+    label: label ?? domain,
+    scope,
+    read: async (correlationId) => {
+      const lease = { domain, scope, preserveState, demand: 'query' } as const;
+      acquireRefreshDomainLease(lease);
+      try {
+        return await refreshOrchestrator.readQuery(domain, scope, correlationId);
+      } finally {
+        releaseRefreshDomainLease(lease);
+      }
+    },
+  });
 };
 
 interface RefreshDomainLease {

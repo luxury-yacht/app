@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"golang.org/x/sync/errgroup"
+
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 )
 
 // Grants answers a refresh generation's list and watch checks through a
@@ -46,12 +48,16 @@ type Grant struct {
 	scope     grantScope
 }
 
-// Revalidate repeats the same permission evaluation that produced the grant.
+// Revalidate needs a current answer. An expired result while a background
+// review runs would defer a changed grant until the next revalidation tick.
 func (g Grant) Revalidate(ctx context.Context, checker *Checker) (Decision, error) {
-	if g.scope == grantExactNamespace {
-		return checker.ConfirmInNamespace(ctx, g.group, g.resource, g.verb, g.namespace)
+	confirm := func(namespace string) (Decision, error) {
+		return checker.ConfirmInNamespace(ctx, g.group, g.resource, g.verb, namespace)
 	}
-	return checker.Can(ctx, g.group, g.resource, g.verb)
+	if g.scope == grantExactNamespace {
+		return confirm(g.namespace)
+	}
+	return checkAnyNamespace(checker.scopeFor(g.group, g.resource), confirm)
 }
 
 // Identity returns the resource and verb used by the grant for diagnostics.
@@ -71,37 +77,41 @@ func (g *Grants) CanListResource(ctx context.Context, group, resource string) (b
 	return g.checkResourceVerb(ctx, group, resource, "list")
 }
 
-// CanWatchResource reports whether the current identity can watch the supplied resource.
-func (g *Grants) CanWatchResource(ctx context.Context, group, resource string) (bool, error) {
-	return g.checkResourceVerb(ctx, group, resource, "watch")
-}
-
-// CanListWatch implements the context-free ListWatchChecker used by runtime readers.
-func (g *Grants) CanListWatch(group, resource string) bool {
-	return g.CanListWatchWithContext(context.Background(), group, resource)
+// CheckListWatchResource checks both verbs on the same reflector. Track
+// each exact decision so revalidation can detect a changed partition.
+func (g *Grants) CheckListWatchResource(ctx context.Context, group, resource string) (bool, error) {
+	if g == nil || g.checker == nil {
+		return false, fmt.Errorf("permission checker not configured")
+	}
+	decision, err := checkAnyNamespace(g.checker.scopeFor(group, resource), func(namespace string) (Decision, error) {
+		return g.checkListWatchInNamespace(ctx, group, resource, namespace)
+	})
+	return decision.Allowed, err
 }
 
 // CanListWatchWithContext reports whether the current identity can both list and watch the resource.
 // Returns false if either permission is denied or if checking fails.
 func (g *Grants) CanListWatchWithContext(ctx context.Context, group, resource string) bool {
-	listAllowed, listErr := g.CanListResource(ctx, group, resource)
-	if listErr != nil || !listAllowed {
-		return false
-	}
-	watchAllowed, watchErr := g.CanWatchResource(ctx, group, resource)
-	return watchErr == nil && watchAllowed
+	allowed, err := g.CheckListWatchResource(ctx, group, resource)
+	return err == nil && allowed
 }
 
 // CanListWatchInNamespace reports whether the current identity can both list
 // and watch the resource in the exact namespace.
 func (g *Grants) CanListWatchInNamespace(ctx context.Context, group, resource, namespace string) bool {
-	listAllowed, listErr := g.CheckResourceVerbInNamespace(ctx, group, resource, "list", namespace)
-	if listErr != nil || !listAllowed {
-		return false
-	}
-	watchAllowed, watchErr := g.CheckResourceVerbInNamespace(ctx, group, resource, "watch", namespace)
-	return watchErr == nil && watchAllowed
+	decision, err := g.checkListWatchInNamespace(ctx, group, resource, namespace)
+	return err == nil && decision.Allowed
 }
+
+func (g *Grants) checkListWatchInNamespace(ctx context.Context, group, resource, namespace string) (Decision, error) {
+	return checkRead(PartitionListWatch, func(verb string) (Decision, error) {
+		allowed, err := g.CheckResourceVerbInNamespace(ctx, group, resource, verb, namespace)
+		return Decision{Allowed: allowed}, err
+	})
+}
+
+// ReviewConcurrency limits simultaneous resource checks during warmup and runtime.
+const ReviewConcurrency = 16
 
 // Prime runs the requested checks concurrently, so later checks are served
 // from the checker's cache. Independent grants are kept even if another review
@@ -118,7 +128,7 @@ func (g *Grants) Prime(ctx context.Context, requests []Request) error {
 		unique[req] = struct{}{}
 	}
 	group := new(errgroup.Group)
-	group.SetLimit(16)
+	group.SetLimit(ReviewConcurrency)
 	for req := range unique {
 		group.Go(func() error {
 			if err := ctx.Err(); err != nil {
@@ -155,6 +165,20 @@ func (g *Grants) Snapshot() map[Grant]GrantDecision {
 	return snapshot
 }
 
+// Unanswered returns the admissions worth retrying before cached decisions
+// expire. Keep only these scopes for the lifetime of the retry timer.
+func (g *Grants) Unanswered() map[Grant]GrantDecision {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	pending := make(map[Grant]GrantDecision)
+	for grant, decision := range g.decisions {
+		if !decision.Confirmed {
+			pending[grant] = decision
+		}
+	}
+	return pending
+}
+
 func (g *Grants) checkResourceVerb(ctx context.Context, group, resource, verb string) (bool, error) {
 	if g == nil || g.checker == nil {
 		return false, fmt.Errorf("permission checker not configured")
@@ -180,10 +204,11 @@ func (g *Grants) CheckResourceVerbInNamespace(ctx context.Context, group, resour
 // Keep the generation's original decision. An unresolved admission needs
 // a new generation on recovery, even if the next decision is a denial.
 func (g *Grants) record(grant Grant, decision Decision, err error) (bool, error) {
+	confirmed := errorstatus.ClusterAnswered(err)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if _, recorded := g.decisions[grant]; !recorded || err != nil {
-		g.decisions[grant] = GrantDecision{Allowed: decision.Allowed, Confirmed: err == nil}
+	if _, recorded := g.decisions[grant]; !recorded || !confirmed {
+		g.decisions[grant] = GrantDecision{Allowed: err == nil && decision.Allowed, Confirmed: confirmed}
 	}
 	return decision.Allowed, err
 }

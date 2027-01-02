@@ -6,6 +6,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 
 	appslisters "k8s.io/client-go/listers/apps/v1"
@@ -63,13 +64,13 @@ func NewReplicaSetLister(t testing.TB, replicaSets ...*appsv1.ReplicaSet) appsli
 // ReplicaSetOwnerLookup adapts a ReplicaSet lister to the owner lookup pod
 // projection takes: the ReplicaSet's controlling owner reference, and whether
 // the ReplicaSet exists. A nil lister yields a nil lookup (no source).
-func ReplicaSetOwnerLookup(lister appslisters.ReplicaSetLister) func(namespace, name string) (metav1.OwnerReference, bool) {
+func ReplicaSetOwnerLookup(lister appslisters.ReplicaSetLister) func(namespace, name string, uid types.UID) (metav1.OwnerReference, bool) {
 	if lister == nil {
 		return nil
 	}
-	return func(namespace, name string) (metav1.OwnerReference, bool) {
+	return func(namespace, name string, uid types.UID) (metav1.OwnerReference, bool) {
 		rs, err := lister.ReplicaSets(namespace).Get(name)
-		if err != nil {
+		if err != nil || rs.UID != uid {
 			return metav1.OwnerReference{}, false
 		}
 		if controller := metav1.GetControllerOfNoCopy(rs); controller != nil {

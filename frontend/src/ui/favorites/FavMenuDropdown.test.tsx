@@ -133,6 +133,74 @@ describe('FavMenuDropdown', () => {
     expect(menu()).toBeNull();
   });
 
+  it('loads the restored cluster for a namespace favorite while paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start([favorite()]);
+    expect(app.snapshots.reads('namespaces')).toEqual([]);
+
+    await openMenu();
+    await click(rowNamed('Default config'));
+
+    expect(navigation().viewType).toBe('namespace');
+    expect(view.owners().namespace.selectedNamespace).toBe('default');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.streams.active()).toEqual([]);
+  });
+
+  it('loads the restored cluster’s sidebar when a cluster favorite leaves Global while paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    app.serveTable(alpha, 'nodes');
+    await start([favorite({ name: 'Nodes', viewType: 'cluster', view: 'nodes', namespace: '' })]);
+    await act(async () => navigation().navigateToGlobal());
+    await app.settle();
+    expect(navigation().viewType).toBe('global');
+    expect(app.snapshots.reads('namespaces')).toEqual([]);
+    expect(app.snapshots.reads('namespace-metrics')).toEqual([]);
+    expect(app.snapshots.reads('catalog')).toEqual([]);
+
+    await openMenu();
+    await click(rowNamed('Nodes'));
+
+    expect(navigation().activeClusterTab).toBe('nodes');
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(alpha.clusterId);
+    expect(view.owners().namespace.namespaces.map(({ name }) => name)).toContain('default');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.snapshots.reads('namespace-metrics')).toHaveLength(1);
+    expect(app.snapshots.reads('catalog')).toHaveLength(1);
+    expect(app.streams.active()).toEqual([]);
+  });
+
+  it('checks a namespace favorite before leaving Global while paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start([favorite()]);
+    await act(async () => navigation().navigateToGlobal());
+    await app.settle();
+    expect(app.snapshots.reads('namespaces')).toEqual([]);
+    await openMenu();
+    await click(rowNamed('Default config'));
+    expect(navigation().viewType).toBe('namespace');
+    expect(view.owners().namespace.selectedNamespace).toBe('default');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.streams.active()).toEqual([]);
+  });
+
+  it('releases a failed favorite lookup so returning from Global reads new namespaces', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start([favorite({ namespace: 'missing' })]);
+    await act(async () => navigation().navigateToGlobal());
+    await app.settle();
+    await openMenu();
+    await click(rowNamed('Default config'));
+    expect(navigation().viewType).toBe('global');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+
+    app.namespaces(alpha, ['default', 'added']);
+    await act(async () => navigation().activateClusterWorkspace());
+    await app.settle();
+    expect(view.owners().namespace.namespaces.map(({ name }) => name)).toContain('added');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(2);
+  });
+
   it('opens a favorite from its focused row with Enter', async () => {
     await start([favorite()]);
     await openMenu();
@@ -141,6 +209,32 @@ describe('FavMenuDropdown', () => {
 
     expect(navigation().viewType).toBe('namespace');
     expect(navigation().activeNamespaceTab).toBe('config');
+  });
+
+  it('stays on the current route when a paused favorite names a namespace on another cluster only', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start([favorite({ namespace: 'other-team', name: 'Other team config' })]);
+    await openMenu();
+    await click(rowNamed('Other team config'));
+
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(alpha.clusterId);
+    expect(navigation().viewType).toBe('overview');
+    expect(view.owners().namespace.selectedNamespace).toBeUndefined();
+    await openMenu();
+    expect(rowNamed('Other team config').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('disables a pinned favorite once its own cluster confirms the namespace is absent', async () => {
+    await start([
+      favorite({
+        name: 'Removed team',
+        namespace: 'other-team',
+        clusterId: alpha.clusterId,
+        clusterSelection: alpha.selection,
+      }),
+    ]);
+    await openMenu();
+    expect(rowNamed('Removed team').getAttribute('aria-disabled')).toBe('true');
   });
 
   it('opens a pinned favorite in its own cluster even when the active cluster lacks its namespace', async () => {

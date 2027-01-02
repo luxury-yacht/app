@@ -76,7 +76,7 @@ users:
     token: fixture-token
 `, server.URL, server.URL)
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPaths([]string{path}))
+	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPath(path, true))
 	window := registry.Create(true).Name()
 	discovered, err := runtime.ClusterRuntime.GetKubeconfigs()
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ users:
 		t.Fatal("opening a healthy panel cancelled the sibling connection")
 	default:
 	}
-	allowed, err := registry.CloseClusterView(context.Background(), window, slow)
+	allowed, err := registry.closeTestView(context.Background(), window, slow)
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.Len(t, registry.workspace.Snapshot(healthy).Panels, 2)

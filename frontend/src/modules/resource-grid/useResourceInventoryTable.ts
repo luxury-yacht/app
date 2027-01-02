@@ -19,8 +19,8 @@
  */
 import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
 import * as React from 'react';
-
 import { eventBus } from '@/core/events';
+import { onClusterAccessChange } from '@/core/refresh/clusterAccess';
 import { isPermissionDenied, type RefreshFailure } from '@/core/refresh/refreshFailure';
 
 /** View identity is opaque. Ownership also covers tables spanning multiple clusters. */
@@ -67,8 +67,7 @@ const evictCluster = ({ clusterId }: { clusterId: string }) => {
   }
 };
 eventBus.on('refresh:cluster-pruned', evictCluster);
-eventBus.on('cluster:permissions-changed', evictCluster);
-eventBus.on('cluster:scope-changed', evictCluster);
+onClusterAccessChange(evictCluster);
 eventBus.on('kubeconfig:changing', () => {
   resetResourceInventoryRowCache();
 });

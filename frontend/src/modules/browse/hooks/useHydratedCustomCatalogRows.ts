@@ -1,12 +1,16 @@
 import { readHydratedCustomCatalogRows, requestData } from '@core/data-access';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { useClusterAccessEpoch } from '@/core/refresh/clusterAccess';
+import type { RefreshIntent } from '@/core/refresh/refreshIntent';
 import type { CanonicalResourceRef, CatalogItem } from '@/core/refresh/types';
+import { subscribePreference } from '@/core/settings/appPreferences';
 import { reportOperationalError } from '@/utils/errorHandler';
 import {
   type CatalogBackedCustomResourceRow,
   catalogItemToFallbackCustomRow,
   normalizeHydratedCustomRow,
 } from './customCatalogRowAdapter';
+import type { UseBrowseCatalogResult } from './useBrowseCatalog';
 
 type HydrationQueryRow = {
   clusterId: string;
@@ -106,8 +110,15 @@ export async function hydrateCustomCatalogRows(
 
 export function useHydratedCustomCatalogRows(
   clusterId: string | null | undefined,
-  catalogItems: CatalogItem[]
+  catalogItems: CatalogItem[],
+  {
+    foregroundPage,
+    manualPageRefresh,
+  }: Pick<UseBrowseCatalogResult, 'foregroundPage' | 'manualPageRefresh'>
 ): CatalogBackedCustomResourceRow[] {
+  // A stream replacement with identical rows does not need another read
+  // just because it follows the initial foreground page.
+  const pageIntent = useEffectEvent(() => (foregroundPage ? 'foreground' : 'startup'));
   const fallbackRows = useMemo(
     () => catalogItems.map(catalogItemToFallbackCustomRow),
     [catalogItems]
@@ -117,6 +128,7 @@ export function useHydratedCustomCatalogRows(
     [catalogItems]
   );
   const [hydratedRows, setHydratedRows] = useState<CatalogBackedCustomResourceRow[]>([]);
+  const { hasCurrentAccess } = useClusterAccessEpoch(clusterId, () => setHydratedRows([]));
 
   useEffect(() => {
     const resolvedClusterId = clusterId?.trim();
@@ -124,34 +136,48 @@ export function useHydratedCustomCatalogRows(
       return undefined;
     }
 
-    let cancelled = false;
-    requestData({
-      resource: 'custom-catalog-hydration',
-      adapter: 'rpc-read',
-      reason: 'startup',
-      label: 'Custom catalog page hydration',
-      scope: `${resolvedClusterId}|rows=${requestRows.length}`,
-      read: () => readHydratedCustomCatalogRows(resolvedClusterId, requestRows),
-    })
-      .then((result) => {
-        if (cancelled) {
-          return;
-        }
-        if (result.status === 'executed') {
-          setHydratedRows((result.data ?? []).map(normalizeHydratedCustomRow));
-        }
+    let revision = 0;
+    const readPage = (reason: RefreshIntent) => {
+      if (!hasCurrentAccess()) {
+        return;
+      }
+      const current = ++revision;
+      const isCurrent = () => current === revision && hasCurrentAccess();
+      requestData({
+        resource: 'custom-catalog-hydration',
+        adapter: 'rpc-read',
+        reason,
+        label: 'Custom catalog page hydration',
+        scope: `${resolvedClusterId}|rows=${requestRows.length}`,
+        read: () => readHydratedCustomCatalogRows(resolvedClusterId, requestRows),
       })
-      .catch((error) => {
-        reportOperationalError(error, {
-          source: 'CustomCatalogRows',
-          action: 'hydrateCatalogRows',
+        .then((result) => {
+          if (isCurrent() && result.status === 'executed') {
+            setHydratedRows((result.data ?? []).map(normalizeHydratedCustomRow));
+          }
+        })
+        .catch((error) => {
+          if (isCurrent()) {
+            reportOperationalError(error, {
+              source: 'CustomCatalogRows',
+              action: 'hydrateCatalogRows',
+            });
+          }
         });
-      });
-
-    return () => {
-      cancelled = true;
     };
-  }, [clusterId, requestRows]);
+    readPage(manualPageRefresh !== undefined ? 'user' : pageIntent());
+    // A pause leaves the foreground read alone. On resume, refresh details
+    // even if catalog membership stayed identical.
+    const unsubscribe = subscribePreference('autoRefreshEnabled', (enabled) => {
+      if (enabled) {
+        readPage('startup');
+      }
+    });
+    return () => {
+      revision++;
+      unsubscribe();
+    };
+  }, [clusterId, requestRows, hasCurrentAccess, manualPageRefresh]);
 
   // Catalog membership wins on every render. Retain details only for the same
   // object while refreshing; a new page, cluster or UID cannot inherit them.

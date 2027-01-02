@@ -34,6 +34,7 @@ import type {
   NamespaceWorkloadSummary,
   PodSnapshotEntry,
 } from '@/core/refresh/types';
+import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@/shared/components/tables/gridTableFilterState';
 import {
   buildGridTableStorageKey,
@@ -147,8 +148,6 @@ const ringWorkloads = async (version: string) => {
       'object',
       version
     );
-    // Signals apply after the stream's coalescing window (resourceStreamManager.ts UPDATE_COALESCE_MS).
-    await vi.advanceTimersByTimeAsync(500);
   });
   await app.settle();
 };
@@ -304,6 +303,74 @@ describe('NsViewWorkloads', () => {
     ).toEqual([]);
   });
 
+  it('drops the old row menu when another window activates a different cluster with the same workload', async () => {
+    app.backend.answer('RunObjectAction', () => ({}));
+    const prod = app.cluster({ name: 'prod', context: 'beta' });
+    app.namespaces(prod, ['team-a']);
+    app.startScreen(prod);
+    const job = workload('CronJob', 'backup', { status: 'Idle' });
+    serve([job]);
+    app.serveTable(prod, 'namespace-workloads', {
+      rows: [{ ...job, ref: { ...job.ref, clusterId: prod.clusterId, uid: 'prod-backup' } }],
+    });
+    const panel = app.servePanel(prod, workloadIdentity('CronJob', 'backup'));
+    await start();
+    await view.selectCluster(prod);
+    await view.goTo({ namespace: 'team-a', view: 'workloads' });
+    await activate(() => view.owners().objectPanel.openWithObject(panel.ref));
+    await view.selectCluster(dev);
+    expect(await openRowMenu('backup')).toContain('Suspend');
+
+    await activate(() =>
+      app.events.emit(
+        'panel-workspace:focus-requested',
+        { clusterId: prod.clusterId, panelId: objectPanelId(panel.ref) },
+        { sender: app.windowName }
+      )
+    );
+
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(prod.clusterId);
+    expect(rowOf('backup')).toBeTruthy();
+    expect(menuItems()).toHaveLength(0);
+    await openRowMenu('backup');
+    await activate(() => menuItem('Suspend').click());
+    expect(app.backend.calls('RunObjectAction')).toEqual([
+      [
+        {
+          action: 'suspend',
+          target: {
+            clusterId: prod.clusterId,
+            ...workloadIdentity('CronJob', 'backup'),
+            uid: 'prod-backup',
+          },
+          suspend: true,
+        },
+      ],
+    ]);
+  });
+
+  it('keeps a menu on a refreshed row but drops it once that row leaves the page', async () => {
+    const job = workload('CronJob', 'backup', { status: 'Idle' });
+    const api = workload('Deployment', 'api');
+    const stopServing = serve([job, api]);
+    await start();
+    expect(await openRowMenu('backup')).toContain('Suspend');
+
+    stopServing();
+    const stopRefresh = app.serveTable(dev, 'namespace-workloads', {
+      rows: [api, { ...job, ready: '1' }],
+    });
+    await ringWorkloads('2');
+    expect(workloadRows().indexOf(rowOf('backup'))).toBe(1);
+    expect(menuItems().map(menuLabel)).toContain('Suspend');
+
+    stopRefresh();
+    app.serveTable(dev, 'namespace-workloads', { rows: [api] });
+    await ringWorkloads('3');
+    expect(workloadRows()).toHaveLength(1);
+    expect(menuItems()).toHaveLength(0);
+  });
+
   it('opens the pods a workload owns under its row from its Pods count', async () => {
     const api = workload('Deployment', 'api');
     serve([api], [podOf(api, 'api-0'), podOf(api, 'api-1')]);
@@ -428,6 +495,62 @@ describe('NsViewWorkloads', () => {
       });
     });
     expect(attachedPodNames('web')).toEqual(['web-0']);
+  });
+
+  it('does not read another generation by name when an attached workload has no UID', async () => {
+    const api = workload('Deployment', 'api', { ref: { uid: '' } });
+    serve([api], [podOf(api, 'api-old')]);
+    await start();
+    await activate(() => podsToggle('api').click());
+    expect(app.snapshots.reads('pods').filter(({ scope }) => ownerOfRead(scope))).toEqual([]);
+    expect(attachedPodNames('api')).toEqual([]);
+  });
+
+  it('switches an open Pods table to a same-name replacement without replaying the old Pods', async () => {
+    vi.useFakeTimers();
+    const api = workload('Deployment', 'api');
+    const stopServing = serve([api], [podOf(api, 'api-old')]);
+    await start();
+    await activate(() => podsToggle('api').click());
+    expect(attachedPodNames('api')).toEqual(['api-old']);
+
+    // The watch coalesced the delete and create into a single replacement page.
+    const replacement = workload('Deployment', 'api', { ref: { uid: 'replacement' } });
+    stopServing();
+    app.serveTable(dev, 'namespace-workloads', { rows: [replacement] });
+    const pending: Array<() => void> = [];
+    app.snapshots.respond(({ domain, scope }) => {
+      if (domain !== 'pods' || ownerOfRead(scope)?.[2] !== 'api') {
+        return undefined;
+      }
+      return new Promise<Response>((resolve) => {
+        pending.push(() =>
+          resolve(
+            snapshotResponse({
+              domain,
+              scope,
+              version: 2,
+              payload: podsPage([podOf(replacement, 'api-new')]),
+            })
+          )
+        );
+      });
+    });
+    await ringWorkloads('2');
+    expect(attachedPodNames('api')).toEqual([]);
+    const reads = app.snapshots.reads('pods').filter(({ scope }) => ownerOfRead(scope));
+    expect(
+      reads.map(({ scope }) =>
+        new URLSearchParams(parseRefreshScope('pods', scope).query).get('predicate.parentUid')
+      )
+    ).toEqual(['api-uid', 'replacement']);
+    app.snapshots.respond(null);
+    await activate(() =>
+      pending.forEach((resolve) => {
+        resolve();
+      })
+    );
+    expect(attachedPodNames('api')).toEqual(['api-new']);
   });
 
   it('keeps each namespace’s open pods, and opens them again when the user returns to the namespace', async () => {

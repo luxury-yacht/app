@@ -15,6 +15,8 @@ import (
 
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/internal/systemmemory"
+	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -90,11 +92,11 @@ func (s *coldPreparationNamespaceSource) CatalogRows(schema.GroupVersionResource
 	return nil
 }
 
-func (s *coldPreparationNamespaceSource) AggregateRows(schema.GroupVersionResource) []interface{} {
+func (s *coldPreparationNamespaceSource) FactRows(schema.GroupVersionResource) []observation.Value {
 	return nil
 }
 
-func (s *coldPreparationNamespaceSource) ObjectMapRows(schema.GroupVersionResource) []interface{} {
+func (s *coldPreparationNamespaceSource) RelationshipRows(schema.GroupVersionResource) []*objectmapnode.Node {
 	return nil
 }
 
@@ -221,11 +223,11 @@ func governorTestApp(t *testing.T, selections []kubeconfigSelection, keepLive in
 	for _, sel := range selections {
 		meta := clusterMetaForSelection(sel)
 		clusterIDs = append(clusterIDs, meta.ID)
-		app.ClusterRuntime.clusterClients[meta.ID] = &clusterClients{
+		app.ClusterRuntime.sessions.seedClient(meta.ID, &clusterClients{
 			meta:              meta,
 			kubeconfigPath:    sel.Path,
 			kubeconfigContext: sel.Context,
-		}
+		})
 	}
 	app.Workspace.selectedKubeconfigs = selStrings
 	return app, clusterIDs
@@ -265,7 +267,7 @@ func TestGovernorDoesNotCoolBeforeColdServingSnapshotsAreReady(t *testing.T) {
 	t.Cleanup(cancel)
 	setRefreshRuntimeContextForTest(app.Refresh, ctx)
 	app.Refresh.spillRoot = t.TempDir()
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateLoading)
 
 	service := &coldPreparationSnapshotService{namespaceReady: false}
@@ -289,7 +291,7 @@ func TestColdPreparationDoesNotPollSnapshotsWhileNamespaceLifecycleIsLoading(t *
 	setRefreshRuntimeContextForTest(app.Refresh, ctx)
 	app.Refresh.spillRoot = t.TempDir()
 	keepGovernorForeground(app, "cluster-a")
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateLoading)
 
 	service := &coldPreparationSnapshotService{namespaceReady: false}
@@ -317,7 +319,7 @@ func TestReconcileGovernorDoesNotRecordDeferredColdTransitionAsApplied(t *testin
 	app.Refresh.spillRoot = t.TempDir()
 	app.Refresh.governorMRU = []string{clusterID}
 	app.Refresh.governorApplied[clusterID] = system.TierBackground
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState(clusterID, ClusterStateLoading)
 
 	service := &coldPreparationSnapshotService{namespaceReady: false}
@@ -341,7 +343,7 @@ func TestColdPreparationUsesAggregateLifecycleBeforeCooling(t *testing.T) {
 	setRefreshRuntimeContextForTest(app.Refresh, ctx)
 	app.Refresh.spillRoot = t.TempDir()
 	keepGovernorForeground(app, "cluster-a")
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateLoading)
 
 	service := &coldPreparationSnapshotService{namespaceReady: true}
@@ -351,7 +353,7 @@ func TestColdPreparationUsesAggregateLifecycleBeforeCooling(t *testing.T) {
 	}
 	app.Refresh.setRefreshSubsystem("cluster-a", subsystem)
 	aggregate := newAggregateSnapshotService(map[string]*system.Subsystem{"cluster-a": subsystem})
-	aggregate.onNamespaceSnapshot = func(clusterID string, readiness snapshot.NamespaceWorkloadReadiness) {
+	aggregate.onNamespaceSnapshot = func(clusterID string, _ *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) {
 		if readiness != snapshot.NamespaceWorkloadReady {
 			return
 		}
@@ -363,7 +365,7 @@ func TestColdPreparationUsesAggregateLifecycleBeforeCooling(t *testing.T) {
 	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
 
 	app.Refresh.realGovernorExecutor().teardown("cluster-a")
-	runNamespacesReadinessSelfBuild(app.ClusterRuntime.clusterLifecycle, aggregate, "cluster-a")
+	app.Refresh.namespacesReadinessSelfBuild("cluster-a")
 
 	require.Eventually(t, func() bool {
 		return app.ClusterRuntime.clusterLifecycle.GetState("cluster-a") == ClusterStateReady
@@ -379,7 +381,7 @@ func TestColdPreparationBuildsExactRetainedScopesBeforeCooling(t *testing.T) {
 	setRefreshRuntimeContextForTest(app.Refresh, ctx)
 	app.Refresh.spillRoot = t.TempDir()
 	keepGovernorForeground(app, "cluster-a")
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 
 	service := &coldPreparationSnapshotService{namespaceReady: true}
@@ -404,7 +406,7 @@ func TestColdPreparationRequiresCurrentSubsystemWorkloadReadiness(t *testing.T) 
 	setRefreshRuntimeContextForTest(app.Refresh, ctx)
 	app.Refresh.spillRoot = t.TempDir()
 	keepGovernorForeground(app, "cluster-a")
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	// Ready may have been set by the subsystem this one replaced.
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 
@@ -437,7 +439,7 @@ func TestColdPreparationContinuesWhenNamespaceSourcesBecomeReady(t *testing.T) {
 	setRefreshRuntimeContextForTest(app.Refresh, ctx)
 	app.Refresh.spillRoot = t.TempDir()
 	keepGovernorForeground(app, "cluster-a")
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateLoading)
 
 	service := &coldPreparationSnapshotService{namespaceReady: false}
@@ -464,7 +466,7 @@ func TestReplacingSubsystemCancelsInFlightColdPreparationBuild(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	setRefreshRuntimeContextForTest(app.Refresh, ctx)
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 
 	service := &blockingColdPreparationSnapshotService{
@@ -494,7 +496,7 @@ func TestColdPreparationRetryStopsWhenSubsystemIsNoLongerCurrent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	setRefreshRuntimeContextForTest(app.Refresh, ctx)
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 
 	service := &failingColdPreparationSnapshotService{calls: make(chan struct{}, 4)}
@@ -528,7 +530,7 @@ func TestReconcileGovernorAppliesColdAfterRetainedBaselineIsReady(t *testing.T) 
 	app.Refresh.spillRoot = t.TempDir()
 	app.Refresh.governorMRU = []string{clusterID}
 	app.Refresh.governorApplied[clusterID] = system.TierBackground
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState(clusterID, ClusterStateReady)
 
 	service := &coldPreparationSnapshotService{namespaceReady: true}
@@ -755,7 +757,7 @@ func (f *memoryThresholdFixture) live() []int {
 
 func (f *memoryThresholdFixture) close(position int) {
 	id := f.ids[position]
-	delete(f.ClusterRuntime.clusterClients, id)
+	f.ClusterRuntime.sessions.seedClient(id, nil)
 	f.Refresh.takeRefreshSubsystem(id)
 	delete(f.mib, id)
 	f.Refresh.reconcileGovernor()
@@ -912,7 +914,7 @@ func TestColdPreparationIsNotForcedWithoutMemoryPressure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	setRefreshRuntimeContextForTest(app.Refresh, ctx)
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateLoading)
 	now := time.Now()
 	app.Refresh.governorNow = func() time.Time { return now }
@@ -941,7 +943,7 @@ func TestSustainedMemoryPressureForcesFullTeardownAfterColdPreparationGrace(t *t
 	app.Refresh.governorBudget = 1
 	app.Refresh.governorMRU = []string{clusterID}
 	app.Refresh.governorApplied[clusterID] = system.TierBackground
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState(clusterID, ClusterStateLoading)
 	now := time.Now()
 	app.Refresh.governorNow = func() time.Time { return now }
@@ -1224,7 +1226,7 @@ func TestSetVisibleClusterReplaysCurrentLifecycleState(t *testing.T) {
 		previous  ClusterLifecycleState
 	}
 	var events []lifecycleEvent
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(func(clusterID string, state, previous ClusterLifecycleState) {
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, func(clusterID string, state, previous ClusterLifecycleState) {
 		events = append(events, lifecycleEvent{clusterID: clusterID, state: state, previous: previous})
 	})
 	app.ClusterRuntime.clusterLifecycle.SetState(clusterID, ClusterStateReady)
@@ -1259,7 +1261,7 @@ func TestCooledMappingsOutliveSnapshotRouting(t *testing.T) {
 			closed, closedWhileRouted := false, false
 			app.Refresh.setCooledClosers(subsystem, []func() error{func() error {
 				closed = true
-				closedWhileRouted = aggregate.snapshotConfig()["cluster-a"] == old
+				closedWhileRouted = aggregate.snapshotConfig()["cluster-a"] == subsystem
 				return nil
 			}})
 			if action == "teardown" {
@@ -1269,9 +1271,9 @@ func TestCooledMappingsOutliveSnapshotRouting(t *testing.T) {
 				// The kubeconfig does not exist, so its clients cannot be rebuilt.
 				answering := cgofake.NewClientset()
 				allowSelfSubjectAccessReviews(answering)
-				app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+				app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 					"cluster-a": {meta: ClusterMeta{ID: "cluster-a", Name: "a"}, kubeconfigPath: "missing", client: answering},
-				}
+				})
 				app.Refresh.governorPlanned = map[string]system.ResourceTier{"cluster-a": system.TierForeground}
 				app.Refresh.reconnectCluster(t.Context(), "cluster-a", nil)
 				requireClusterLogNames(t, app.AppLogs.Logger(), "cluster-a", "Failed to rebuild clients", 1, "a")
@@ -1311,11 +1313,15 @@ func TestCooledClusterStreamAcceptsSubscriptionsUntilTeardown(t *testing.T) {
 	subscribe := func(domainName string) {
 		t.Helper()
 		conn.incoming <- resourcestream.ClientMessage{
-			Type: resourcestream.MessageTypeRequest, ClusterID: clusterID, Domain: domainName,
+			Type: resourcestream.MessageTypeWatch, ClusterID: clusterID, Domain: domainName, Scope: clusterID + "|", QueryID: domainName,
 		}
 		ack := conn.read(t)
 		require.Equal(t, resourcestream.MessageTypeAck, ack.Type, "subscribe %s answered %q", domainName, ack.Error)
-		require.Equal(t, resourcestream.MessageTypeReset, conn.read(t).Type)
+		page := conn.read(t)
+		require.Equal(t, resourcestream.MessageTypeResult, page.Type)
+		require.Equal(t, domainName, page.QueryID)
+		require.NotNil(t, page.Result)
+		require.Equal(t, clusterID+"|", page.Result.Scope)
 	}
 	subscribe("namespaces")
 
@@ -1357,15 +1363,35 @@ func TestGovernorLeavesAConnectingClusterToItsConnection(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			app := newWorkspaceCoordinatorTestFixture(t)
-			app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+			app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 			app.ClusterRuntime.setClusterLifecycleState(clusterID, tc.state)
-			app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+			app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 				clusterID: {meta: ClusterMeta{ID: clusterID, Name: "slow"}, kubeconfigPath: "slow-config", client: cgofake.NewClientset()},
-			}
+			})
 
 			app.Refresh.SetVisibleCluster(clusterID)
 			require.Equal(t, tc.reloaded, app.Refresh.awaitsReconnect(clusterID))
 			require.Equal(t, !tc.connecting, app.Refresh.realGovernorExecutor().teardown(clusterID))
 		})
 	}
+}
+
+// Governor fixtures set demand directly. Real reports must pass through
+// the workspace coordinator's membership and page checks.
+func (a *RefreshCoordinator) SetVisibleCluster(clusterID string) {
+	if a == nil || clusterID == "" {
+		return
+	}
+	a.recordClusterVisibility("", clusterID, nil)
+	a.reconcileClusterVisibility(clusterID)
+}
+
+func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string, compared ...string) {
+	windowID = strings.TrimSpace(windowID)
+	clusterID = strings.TrimSpace(clusterID)
+	if a == nil || windowID == "" {
+		return
+	}
+	a.recordClusterVisibility(windowID, clusterID, compared)
+	a.reconcileClusterVisibility(clusterID)
 }

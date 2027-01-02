@@ -127,7 +127,7 @@ func (s *Service) getStatefulSetPods(ctx context.Context, statefulSet *appsv1.St
 		return nil, nil, err
 	}
 
-	filtered := common.FilterPodsByControllerOwner(podList, "StatefulSet", statefulSet.Name)
+	filtered := common.FilterPodsByControllerOwner(podList, statefulSet, Identity.GVK())
 	metrics := pods.NewService(s.deps).GetPodMetricsForPods(ctx, statefulSet.Namespace, filtered)
 
 	return filtered, metrics, nil

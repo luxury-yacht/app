@@ -705,7 +705,7 @@ func TestRegisterNamespaceDomainUnscopedWiresNamespaceAndEventSinks(t *testing.T
 	require.NotNil(t, events, "the events store must feed the warning rollup")
 	defer notifier.bell.(*recordingBell).Stop()
 
-	namespace := ingest.Bundle{Aggregate: &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}}}
+	namespace := ingest.Bundle{Facts: namespaceObservation.Store(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}})}
 	warning := eventBundleOf(t, ClusterMeta{}, &corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: "warning", Namespace: "team-a"}})
 	for _, change := range []func(){
 		func() { namespaces.UpsertBundle(namespace); events.UpsertBundle(warning) },

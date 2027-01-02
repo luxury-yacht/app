@@ -1,6 +1,7 @@
 package permissions
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,17 +13,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"golang.org/x/sync/singleflight"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/internal/k8sretry"
 )
-
-// ListWatchChecker gates reflector access based on RBAC permissions.
-// Implementations return true only when the identity can both list and watch the resource.
-type ListWatchChecker interface {
-	CanListWatch(group, resource string) bool
-}
 
 // AccessReviewFunc issues a SelfSubjectAccessReview for the specified resource
 // verb. namespace scopes the review to one namespace; empty means
@@ -70,9 +66,10 @@ type Checker struct {
 	review     AccessReviewFunc
 	now        func() time.Time
 
-	mu      sync.RWMutex
-	cache   map[string]cacheEntry
-	sfGroup singleflight.Group // deduplicates concurrent SSAR calls for the same key
+	mu          sync.RWMutex
+	cache       map[string]cacheEntry
+	reviews     map[string]*pendingReview
+	reviewSlots *semaphore.Weighted
 
 	// scope + scopeApplies configure the cluster's namespace scope
 	// (docs/architecture/namespace-scope.md); see SetScope.
@@ -90,11 +87,6 @@ func NewChecker(client kubernetes.Interface, clusterID string, ttl time.Duration
 		if client == nil {
 			return false, fmt.Errorf("kubernetes client not initialized")
 		}
-		// Bound every review, even inside a longer caller budget; an earlier
-		// caller deadline or cancellation still wins.
-		ctx, cancel := context.WithTimeout(ensureContext(ctx), config.PermissionCheckTimeout)
-		defer cancel()
-
 		var resp *authorizationv1.SelfSubjectAccessReview
 		err := k8sretry.Do(ctx, permissionReviewRetryPolicy(), func(callCtx context.Context) error {
 			req := &authorizationv1.SelfSubjectAccessReview{
@@ -116,6 +108,9 @@ func NewChecker(client kubernetes.Interface, clusterID string, ttl time.Duration
 		}
 		if resp == nil {
 			return false, fmt.Errorf("permission review returned no response")
+		}
+		if !resp.Status.Allowed && resp.Status.EvaluationError != "" {
+			return false, fmt.Errorf("permission review could not be evaluated")
 		}
 		return resp.Status.Allowed, nil
 	}
@@ -142,12 +137,14 @@ func NewCheckerWithReview(clusterID string, ttl time.Duration, review AccessRevi
 		}
 	}
 	return &Checker{
-		clusterID:  strings.TrimSpace(clusterID),
-		ttl:        ttl,
-		staleGrace: config.PermissionCacheStaleGracePeriod,
-		review:     review,
-		now:        time.Now,
-		cache:      make(map[string]cacheEntry),
+		clusterID:   strings.TrimSpace(clusterID),
+		ttl:         ttl,
+		staleGrace:  config.PermissionCacheStaleGracePeriod,
+		review:      review,
+		reviewSlots: semaphore.NewWeighted(ReviewConcurrency),
+		now:         time.Now,
+		cache:       make(map[string]cacheEntry),
+		reviews:     make(map[string]*pendingReview),
 	}
 }
 
@@ -186,9 +183,14 @@ func (c *Checker) Can(ctx context.Context, group, resource, verb string) (Decisi
 	if c == nil {
 		return Decision{}, fmt.Errorf("permission checker not initialized")
 	}
-	scope := c.scopeFor(group, resource)
+	return checkAnyNamespace(c.scopeFor(group, resource), func(namespace string) (Decision, error) {
+		return c.canInNamespace(ctx, group, resource, verb, namespace, true)
+	})
+}
+
+func checkAnyNamespace(scope []string, check func(string) (Decision, error)) (Decision, error) {
 	if len(scope) == 0 {
-		return c.canInNamespace(ctx, group, resource, verb, "", true)
+		return check("")
 	}
 
 	type outcome struct {
@@ -198,35 +200,31 @@ func (c *Checker) Can(ctx context.Context, group, resource, verb string) (Decisi
 	outcomes := make([]outcome, len(scope))
 	var wg sync.WaitGroup
 	for i, namespace := range scope {
-		wg.Add(1)
-		go func(i int, namespace string) {
-			defer wg.Done()
-			decision, err := c.canInNamespace(ctx, group, resource, verb, namespace, true)
+		wg.Go(func() {
+			decision, err := check(namespace)
 			outcomes[i] = outcome{decision: decision, err: err}
-		}(i, namespace)
+		})
 	}
 	wg.Wait()
 
 	var firstErr error
 	denied := Decision{}
-	deniedSeen := false
 	for _, o := range outcomes {
 		if o.err != nil {
-			if firstErr == nil {
-				firstErr = o.err
-			}
+			firstErr = cmp.Or(firstErr, o.err)
 			continue
 		}
 		if o.decision.Allowed {
 			return o.decision, nil
 		}
 		denied = o.decision
-		deniedSeen = true
 	}
-	if deniedSeen {
-		return denied, nil
+	// A failed review could still admit the source. Only a denial from
+	// every namespace can settle an any-namespace check.
+	if firstErr != nil {
+		return Decision{}, firstErr
 	}
-	return Decision{}, firstErr
+	return denied, nil
 }
 
 // CanInNamespace checks a resource verb in one namespace (empty =
@@ -248,13 +246,51 @@ func (c *Checker) ConfirmInNamespace(ctx context.Context, group, resource, verb,
 	return c.canInNamespace(ctx, group, resource, verb, namespace, false)
 }
 
-// ScopedListWatch checks the same namespace pairs as the partitioned
-// reflectors. An expired grant cannot authorize a cached partition. A nil
+// PartitionAccess describes which verbs authorize each namespace of a source.
+type PartitionAccess uint8
+
+const (
+	Unpartitioned PartitionAccess = iota
+	PartitionList
+	PartitionListWatch
+	PartitionWatch // Additional check for a source that already requires LIST.
+)
+
+// ConfirmRead requires the same current verbs for a cluster-wide source
+// (namespace "") as for a single partition of a scoped source.
+func (c *Checker) ConfirmRead(ctx context.Context, group, resource, namespace string, access PartitionAccess) (Decision, error) {
+	return checkRead(access, func(verb string) (Decision, error) {
+		return c.ConfirmInNamespace(ctx, group, resource, verb, namespace)
+	})
+}
+
+// A denied verb settles the feed even when the other review failed.
+// A direct read needs only LIST.
+func checkRead(access PartitionAccess, check func(verb string) (Decision, error)) (Decision, error) {
+	if access == PartitionWatch {
+		return check("watch")
+	}
+	list, listErr := check("list")
+	if access != PartitionListWatch || listErr == nil && !list.Allowed {
+		return list, listErr
+	}
+	watch, watchErr := check("watch")
+	if watchErr == nil && !watch.Allowed {
+		return watch, nil
+	}
+	if listErr != nil {
+		return Decision{}, listErr
+	}
+	return watch, watchErr
+}
+
+// ScopedRead checks the same namespaces and verbs as the source.
+// An expired grant cannot authorize a cached partition. A nil
 // map means the resource has a single cluster-wide source. On a partial
 // failure the caller still gets each confirmed decision and the first error.
-func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (map[string]GrantDecision, error) {
+func (c *Checker) ScopedRead(ctx context.Context, group, resource string, access PartitionAccess) (map[string]GrantDecision, error) {
 	scope := c.scopeFor(group, resource)
-	if len(scope) == 0 {
+	if access == Unpartitioned || len(scope) == 0 {
 		return nil, nil
 	}
 	parts := make(map[string]GrantDecision, len(scope))
@@ -263,14 +299,12 @@ func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (
 	var firstErr error
 	for _, ns := range scope {
 		wg.Go(func() {
-			decision, err := c.ConfirmInNamespace(ctx, group, resource, "list", ns)
-			if err == nil && decision.Allowed {
-				decision, err = c.ConfirmInNamespace(ctx, group, resource, "watch", ns)
-			}
+			decision, err := c.ConfirmRead(ctx, group, resource, ns, access)
 			mu.Lock()
 			defer mu.Unlock()
-			parts[ns] = GrantDecision{Allowed: err == nil && decision.Allowed, Confirmed: err == nil}
-			if err != nil && firstErr == nil {
+			confirmed := errorstatus.ClusterAnswered(err)
+			parts[ns] = GrantDecision{Allowed: err == nil && decision.Allowed, Confirmed: confirmed}
+			if !confirmed && firstErr == nil {
 				firstErr = err
 			}
 		})
@@ -298,18 +332,11 @@ func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, nam
 		return entry.decision(DecisionSourceStale), nil
 	}
 
-	allowed, err := c.reviewOnce(ctx, key, group, resource, verb, namespace)
-
-	if err == nil {
-		entry = c.storeEntry(key, allowed, now)
-		return entry.decision(DecisionSourceFresh), nil
-	}
-
-	if allowStale && ok && isTransientPermissionError(err) {
+	decision, err := c.reviewOnce(ctx, key, group, resource, verb, namespace)
+	if err != nil && allowStale && ok && isTransientPermissionError(err) {
 		return entry.decision(DecisionSourceFallback), nil
 	}
-
-	return Decision{}, err
+	return decision, err
 }
 
 // triggerBackgroundRefresh fires an async SSAR call (deduplicated via singleflight)
@@ -321,35 +348,90 @@ func (c *Checker) triggerBackgroundRefresh(ctx context.Context, key, group, reso
 	go func() {
 		bgCtx, cancel := context.WithTimeout(refreshParentCtx, config.PermissionCheckTimeout)
 		defer cancel()
-		c.doBackgroundRefresh(bgCtx, key, group, resource, verb, namespace)
+		_, _ = c.reviewOnce(bgCtx, key, group, resource, verb, namespace)
 	}()
 }
 
-// doBackgroundRefresh executes the SSAR call and stores the result via singleflight.
-func (c *Checker) doBackgroundRefresh(ctx context.Context, key, group, resource, verb, namespace string) {
-	allowed, err := c.reviewOnce(ctx, key, group, resource, verb, namespace)
-	if err == nil {
-		c.storeEntry(key, allowed, c.now())
+type pendingReview struct {
+	done     chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	decision Decision
+	err      error
+}
+
+// The caller's deadline bounds its own wait, including time in the queue.
+// The shared review stays alive until its last reader leaves.
+func (c *Checker) reviewOnce(ctx context.Context, key, group, resource, verb, namespace string) (Decision, error) {
+	ctx = ensureContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return Decision{}, err
+	}
+	c.mu.Lock()
+	if entry, ok := c.cache[key]; ok && !c.now().After(entry.expiresAt) {
+		c.mu.Unlock()
+		return entry.decision(DecisionSourceCache), nil
+	}
+	pending := c.reviews[key]
+	if pending == nil {
+		work, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		pending = &pendingReview{done: make(chan struct{}), cancel: cancel}
+		c.reviews[key] = pending
+		go c.runReview(work, key, pending, group, resource, verb, namespace)
+	}
+	pending.waiters++
+	c.mu.Unlock()
+
+	select {
+	case <-ctx.Done():
+		c.leaveReview(key, pending)
+		return Decision{}, ctx.Err()
+	case <-pending.done:
+		return pending.decision, pending.err
 	}
 }
 
-// Foreground and background callers share both the flight and its result type.
-func (c *Checker) reviewOnce(ctx context.Context, key, group, resource, verb, namespace string) (bool, error) {
-	ctx = ensureContext(ctx)
-	if err := ctx.Err(); err != nil {
+func (c *Checker) leaveReview(key string, pending *pendingReview) {
+	c.mu.Lock()
+	pending.waiters--
+	abandoned := pending.waiters == 0 && c.reviews[key] == pending
+	if abandoned {
+		delete(c.reviews, key)
+	}
+	c.mu.Unlock()
+	if abandoned {
+		pending.cancel()
+	}
+}
+
+func (c *Checker) runReview(ctx context.Context, key string, pending *pendingReview, group, resource, verb, namespace string) {
+	defer pending.cancel()
+	allowed, err := c.reviewWithSlot(ctx, group, resource, verb, namespace)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// A retired request can finish after this key has a new owner.
+	if c.reviews[key] != pending {
+		return
+	}
+	delete(c.reviews, key)
+	pending.err = err
+	if err == nil {
+		now := c.now()
+		entry := cacheEntry{allowed: allowed, cachedAt: now, expiresAt: now.Add(c.ttl)}
+		c.cache[key] = entry
+		pending.decision = entry.decision(DecisionSourceFresh)
+	}
+	close(pending.done)
+}
+
+func (c *Checker) reviewWithSlot(ctx context.Context, group, resource, verb, namespace string) (bool, error) {
+	if err := c.reviewSlots.Acquire(ctx, 1); err != nil {
 		return false, err
 	}
-	// The first caller's context owns the shared review. A caller that
-	// joins it can stop waiting independently, including during restore.
-	done := c.sfGroup.DoChan(key, func() (interface{}, error) {
-		return c.review(ctx, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
-	})
-	select {
-	case <-ctx.Done():
-		return false, ctx.Err()
-	case result := <-done:
-		return result.Val.(bool), result.Err
-	}
+	defer c.reviewSlots.Release(1)
+	call, cancel := context.WithTimeout(ctx, config.PermissionCheckTimeout)
+	defer cancel()
+	return c.review(call, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
 }
 
 func (c *Checker) cacheKey(group, resource, verb, namespace string) (string, error) {
@@ -378,39 +460,11 @@ func (c *Checker) getEntry(key string) (cacheEntry, bool) {
 	return entry, ok
 }
 
-func (c *Checker) storeEntry(key string, allowed bool, now time.Time) cacheEntry {
-	entry := cacheEntry{
-		allowed:   allowed,
-		cachedAt:  now,
-		expiresAt: now.Add(c.ttl),
-	}
-	c.mu.Lock()
-	c.cache[key] = entry
-	c.mu.Unlock()
-	return entry
-}
-
 func ensureContext(ctx context.Context) context.Context {
 	if ctx != nil {
 		return ctx
 	}
 	return context.Background()
-}
-
-// CanListWatch reports whether the identity can both list and watch the resource.
-func (c *Checker) CanListWatch(group, resource string) bool {
-	if c == nil {
-		return false
-	}
-	listDec, err := c.Can(context.Background(), group, resource, "list")
-	if err != nil || !listDec.Allowed {
-		return false
-	}
-	watchDec, err := c.Can(context.Background(), group, resource, "watch")
-	if err != nil || !watchDec.Allowed {
-		return false
-	}
-	return true
 }
 
 func isTransientPermissionError(err error) bool {

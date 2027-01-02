@@ -292,7 +292,7 @@ const transientTabs = new Map<ViewType, React.ComponentType<ObjectPanelContentPr
   ],
   [
     'pods',
-    ({ objectData, isPanelOpen }) => {
+    ({ objectData, isPanelOpen, detailTabProps }) => {
       return (
         <PanelTabBoundary
           scope="panel-pods"
@@ -300,7 +300,11 @@ const transientTabs = new Map<ViewType, React.ComponentType<ObjectPanelContentPr
           tabName="Pods"
           loadingName="pods"
         >
-          <PodsTab isActive={isPanelOpen} />
+          <PodsTab
+            isActive={isPanelOpen}
+            detailUid={detailTabProps?.detailModel.actionState.uid}
+            missingIdentity={podsPrerequisite(detailTabProps)}
+          />
         </PanelTabBoundary>
       );
     },
@@ -392,6 +396,20 @@ function detailsPending(
     );
   }
   return null;
+}
+
+function podsPrerequisite(details: ObjectPanelContentProps['detailTabProps']): ReactNode {
+  const pending = detailsPending(details, 'Loading workload details...');
+  if (pending || !details?.detailModel.activeDetail) {
+    return pending;
+  }
+  return (
+    <div className="object-panel-tab-content">
+      <div className="error-message" role="alert">
+        Cannot list pods because the workload UID is unavailable.
+      </div>
+    </div>
+  );
 }
 
 function ExplainPrerequisite({

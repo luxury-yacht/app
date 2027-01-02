@@ -11,6 +11,9 @@ relationships. The frontend owns visibility, layout, rendering, and interaction.
 - Relationships come from backend resource semantics or catalog-safe identity
   ([links](../architecture/shared-resource-model.md#links)), never from a kind or name
   guess. Partial, stale, external, or deleted identity stays display-only.
+  When an owner or target reference provides a UID, a same-name replacement
+  cannot inherit that link. Name-based targets without a UID still resolve
+  by their declared identity.
 - Fix a missing node, ref, or edge in the backend graph, never with a frontend label or a
   renderer patch.
 - Filters, collapse, layout, and age text never change backend identity or relationships.
@@ -37,6 +40,9 @@ relationships. The frontend owns visibility, layout, rendering, and interaction.
   the snapshot package.
 - Kinds register node projectors before reflectors start, or the first intake has no map
   data.
+- The builder uses the snapshot's bounded, concurrent access checks. Respect
+  each source's LIST and WATCH grants in the exact namespace, including
+  catalog lookups. Repeated identical graph payloads reuse the rendered layout.
 - Collected records are the only source of their fields. The catalog supplies only objects
   the map does not collect, looked up on demand. A build never copies the whole catalog.
 - Measure build changes with `BenchmarkObjectMapBuild` (`wails3 task qc:benchmark`). The

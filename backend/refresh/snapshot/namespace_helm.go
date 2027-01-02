@@ -60,10 +60,6 @@ func helmQuerypageSchema() querypage.Schema[NamespaceHelmSummary] {
 	return querypageSchemaFromAdapter(helmTableQueryAdapter(), namespaceHelmQueryCapabilities().SortableFields)
 }
 
-// helmAvailableKinds is the single-kind availability set the maintained store filters by:
-// every helm row's Kind is the synthesized "HelmRelease".
-var helmAvailableKinds = map[string]bool{"HelmRelease": true}
-
 // RegisterNamespaceHelmDomain registers the namespace helm domain. It serves
 // synthesized HelmRelease rows from a maintained store that a sink on the
 // Secrets ingest store keeps current (namespace_helm_feed.go), so Build reads
@@ -115,8 +111,12 @@ func (b *NamespaceHelmBuilder) Build(ctx context.Context, scope string) (*refres
 		namespaceFilter = ""
 	}
 
-	summaries := b.maintained.rows(namespaceFilter, helmAvailableKinds)
-	version := b.maintained.snapshotVersion()
+	// Each synthesized row is only as readable as its storage Secret.
+	sources := withTypedTableResourceReadiness(ctx, namespaceHelmDomainName, []typedTableResourceSource{{
+		Kind: resourcemodel.HelmReleaseGVK.Kind, Group: secret.Identity.Group, Resource: secret.Identity.Resource,
+	}})
+	rows, version := b.maintained.snapshotRows()
+	summaries := b.maintained.filterRows(rows, namespaceFilter, tableVisibility(ctx, namespaceHelmDomainName, sources))
 	// Builds must be deterministic for stable snapshot checksums.
 	sort.Slice(summaries, func(i, j int) bool {
 		if summaries[i].Ref.Namespace == summaries[j].Ref.Namespace {
@@ -137,7 +137,7 @@ func (b *NamespaceHelmBuilder) Build(ctx context.Context, scope string) (*refres
 			config.SnapshotNamespaceHelmEntryLimit,
 			"Helm releases",
 			func(NamespaceHelmSummary) string { return "HelmRelease" },
-			nil,
+			typedTableQueryResourceIssues(ctx, namespaceHelmDomainName, query, sources),
 		),
 	)
 

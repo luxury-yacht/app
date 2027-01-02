@@ -22,6 +22,7 @@ import {
 } from '@shared/components/tables/persistence/gridTablePersistence';
 import { act, type ComponentProps, isValidElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { requestContextRefresh } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import { objectPanelTabSnapshot } from '@/core/panel-windows/tabTransfer';
 import {
@@ -46,7 +47,8 @@ import {
   type TestCluster,
   type TestObject,
 } from '@/test-utils/appState/harness';
-import type { SnapshotAnswer } from '@/test-utils/appState/transport';
+import { type SnapshotAnswer, snapshotResponse } from '@/test-utils/appState/transport';
+import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { objectDetailOf } from '@/test-utils/objectDetail';
 import { requireReactElement } from '@/test-utils/requireReactElement';
 import { requireValue } from '@/test-utils/requireValue';
@@ -183,10 +185,10 @@ const startCluster = () => {
 };
 
 const serveDeployment = () =>
-  servePanel(
-    deployment,
-    objectDetailOf('deployment', { name: deployment.name, namespace: deployment.namespace })
-  );
+  servePanel(deployment, {
+    ...objectDetailOf('deployment', { name: deployment.name, namespace: deployment.namespace }),
+    uid: 'deployment-uid',
+  });
 
 /**
  * A Node panel also reads the cluster's node table and its drain jobs
@@ -313,6 +315,140 @@ describe('PodsTab', () => {
       query: expect.stringContaining('limit='),
     });
     expect(podsTable().data.map((pod) => pod.ref.name)).toEqual(['query-pod']);
+  });
+
+  it('waits for a concrete workload when the panel opens without a UID', async () => {
+    startCluster();
+    const detail = {
+      ...objectDetailOf('deployment', {
+        name: deployment.name,
+        namespace: deployment.namespace,
+      }),
+      uid: 'current',
+    };
+    const panel = servePanel(deployment, detail);
+    const pending: Array<() => void> = [];
+    app.snapshots.respond(({ domain, scope }) => {
+      if (domain !== 'object-details' || scope !== panel.scopes.detailScope) {
+        return undefined;
+      }
+      return new Promise<Response>((resolve) => {
+        pending.push(() =>
+          resolve(
+            snapshotResponse({
+              domain,
+              scope,
+              version: 1,
+              payload: { ...clusterFields(), ...detail },
+            })
+          )
+        );
+      });
+    });
+    await openPodsTab(() => podsPage([]), panel);
+    expect(workloadQueries()).toEqual([]);
+    app.snapshots.respond(null);
+    await activate(() =>
+      pending.forEach((resolve) => {
+        resolve();
+      })
+    );
+    expect(workloadQueries()).toContainEqual(
+      expect.objectContaining({ query: expect.stringContaining('predicate.parentUid=current') })
+    );
+  });
+
+  it.each([false, true])(
+    'shows a denied workload read until Refresh Now obtains the missing UID (paused=%s)',
+    async (paused) => {
+      startCluster();
+      app.preferences({ autoRefreshEnabled: !paused });
+      const panel = serveDeployment();
+      const scope = requireValue(panel.scopes.detailScope, 'expected a workload detail scope');
+      app.snapshots.fail(
+        'object-details',
+        scope,
+        makeErrorStatus('Forbidden', 'deployment denied')
+      );
+      const refresh = async () => {
+        await act(async () => {
+          await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+        });
+        await app.settle();
+      };
+
+      await openPodsTab(() => podsPage([createPod()]), panel);
+      if (paused) {
+        expect(app.snapshots.reads('object-details')).toHaveLength(0);
+        await refresh();
+      }
+      app.errors.take((record) => record.context?.domain === 'object-details');
+      expect(workloadQueries()).toEqual([]);
+      const alert = () => view.container.querySelector('.object-panel-content [role="alert"]');
+      expect(alert()?.textContent).toContain('deployment denied');
+
+      serveDeployment();
+      await refresh();
+      expect(alert()).toBeNull();
+      expect(
+        workloadQueries().map(({ query }) => new URLSearchParams(query).get('predicate.parentUid'))
+      ).toEqual(['deployment-uid']);
+      expect(firstRow().ref.name).toBe('api');
+    }
+  );
+
+  it('reports an unavailable workload identity when successful details omit its UID', async () => {
+    startCluster();
+    const panel = servePanel(
+      deployment,
+      objectDetailOf('deployment', {
+        name: deployment.name,
+        namespace: deployment.namespace,
+      })
+    );
+    await openPodsTab(() => podsPage([]), panel);
+    expect(workloadQueries()).toEqual([]);
+    expect(view.container.querySelector('.object-panel-content [role="alert"]')).not.toBeNull();
+  });
+
+  it('can list pods using a known workload UID even when its details are denied', async () => {
+    startCluster();
+    const panel = serveDeployment();
+    const scope = requireValue(panel.scopes.detailScope, 'expected a workload detail scope');
+    app.snapshots.fail('object-details', scope, makeErrorStatus('Forbidden', 'deployment denied'));
+    await openPodsTab(() => podsPage([createPod()]), {
+      ...panel,
+      ref: { ...panel.ref, uid: 'row-uid' },
+    });
+    app.errors.take((record) => record.context?.domain === 'object-details');
+    expect(workloadQueries()).toContainEqual(
+      expect.objectContaining({ query: expect.stringContaining('predicate.parentUid=row-uid') })
+    );
+    expect(firstRow().ref.name).toBe('api');
+  });
+
+  it('follows the UID in refreshed workload details while the Pods tab stays open', async () => {
+    startCluster();
+    const detail = objectDetailOf('deployment', {
+      name: deployment.name,
+      namespace: deployment.namespace,
+    });
+    const panel = servePanel(deployment, { ...detail, uid: 'first' });
+    await openPodsTab(() => podsPage([]), panel);
+    const lastUid = () => {
+      const queries = workloadQueries();
+      return new URLSearchParams(queries[queries.length - 1]?.query).get('predicate.parentUid');
+    };
+    expect(lastUid()).toBe('first');
+
+    const scope = requireValue(panel.scopes.detailScope, 'expected a workload detail scope');
+    app.snapshots.serve('object-details', scope, {
+      ...clusterFields(),
+      ...detail,
+      uid: 'replacement',
+    });
+    await activate(() => app.streams.ring('object-details', scope, 'object', '2'));
+    expect(lastUid()).toBe('replacement');
   });
 
   it('queries the pods scheduled on a Node panel’s node', async () => {

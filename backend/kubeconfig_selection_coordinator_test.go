@@ -87,7 +87,10 @@ func TestLostLoginStopsItsClusterDuringAnotherConnection(t *testing.T) {
 	app.Workspace.selectionMutationMu.Lock()
 	defer app.Workspace.selectionMutationMu.Unlock()
 
-	app.ClusterRuntime.handleClusterAuthStateChange("cluster-a", authstate.StateRecovering, authstate.FailureDiagnostic{Reason: "unit-test"})
+	manager := app.ClusterRuntime.createClusterAuthManager(ClusterMeta{ID: "cluster-a"})
+	t.Cleanup(manager.Shutdown)
+	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{authManager: manager})
+	app.ClusterRuntime.handleClusterAuthStateChange("cluster-a", manager, authstate.StateRecovering, authstate.FailureDiagnostic{Reason: "unit-test"})
 	for _, intent := range app.ClusterRuntime.intents.Drain() {
 		app.Workspace.consumeClusterRuntimeIntent(intent)
 	}

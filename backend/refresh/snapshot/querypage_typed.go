@@ -2,7 +2,6 @@ package snapshot
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -310,6 +309,7 @@ func applyTypedTableQueryViaStore[T any](items []T, query typedTableQuery, adapt
 		Continue:        page.NextCursor,
 		Previous:        page.PrevCursor,
 		Self:            page.SelfCursor,
+		OrderRevision:   page.OrderRevision,
 		CursorInvalid:   page.CursorInvalid,
 		Anchor:          anchorResult,
 		PageStartRank:   pageStartRankPtr(page.PageStartRank),
@@ -582,8 +582,7 @@ func maintainedQueryFacetValues[T any](counts map[string]map[string]int, facets 
 type maintainedQueryScope struct {
 	availableKinds map[string]bool
 	namespace      string
-	// Server-owned constraints apply to both visible rows and unfiltered totals.
-	filters map[string][]string
+	visible        rowVisibility
 }
 
 // Required scope filters differ from optional UI filters: an empty allowed
@@ -595,13 +594,6 @@ func maintainedScopeEmpty(filters map[string][]string) bool {
 		}
 	}
 	return false
-}
-
-func maintainedScopeCounts[T any](store *querypage.Store[T], filters map[string][]string, search string, includeMetadata, matchNone bool) (map[string]map[string]int, int) {
-	if matchNone {
-		return nil, 0
-	}
-	return store.Scope(filters, search, includeMetadata)
 }
 
 type typedSnapshotPageConfig[T any] struct {
@@ -637,12 +629,10 @@ func resolveMaintainedDirect[T any](store *querypage.Store[T], query typedTableQ
 	// matched-only store queried with no filters. Cursor decode/validate is owned by
 	// the engine: an invalid token restarts at page 1 on page.CursorInvalid.
 	pageBase := maintainedScopeBase(scope.availableKinds, scope.namespace, query.Request.Kinds, query.Request.Namespaces, true)
-	matchNone := query.Request.MatchNone || maintainedScopeEmpty(pageBase) || maintainedScopeEmpty(scope.filters)
+	matchNone := query.Request.MatchNone || maintainedScopeEmpty(pageBase)
 	for key, selected := range query.Request.Facets {
 		pageBase[key] = stableFacetSelection(selected)
 	}
-	// User facets cannot replace server-owned constraints.
-	maps.Copy(pageBase, scope.filters)
 	engineQuery := typedEngineQuery(query, schema)
 	// This store retains all rows, so the engine applies the request filters
 	// and owns the found/filtered/not-found anchor result.
@@ -650,15 +640,21 @@ func resolveMaintainedDirect[T any](store *querypage.Store[T], query typedTableQ
 	engineQuery.IncludeMetadata = query.Request.IncludeMetadata
 	engineQuery.Filters = pageBase
 	engineQuery.MatchNone = matchNone
+	if scope.visible != nil {
+		engineQuery.Visible = func(row querypage.RowFacets) bool {
+			return scope.visible(row.Value("kind"), row.Value("namespace"))
+		}
+	}
 	page, anchorResult := executeTypedEngineQuery(store, engineQuery, query.Request, typedAnchorKey(adapter, query.Request.Anchor))
 
 	// Facets + Total are over the user-matched set (page query's scope). UnfilteredTotal
 	// is over the scope-only set (available kinds + namespace, NO user filters/search) —
 	// the count of in-scope rows the list path passed in as `items`.
-	matchedFacets, matchedTotal := maintainedScopeCounts(store, pageBase, strings.ToLower(strings.TrimSpace(query.Request.Search)), query.Request.IncludeMetadata, matchNone)
+	matchedFacets, matchedTotal := store.QueryScope(engineQuery)
 	scopeOnlyBase := maintainedScopeBase(scope.availableKinds, scope.namespace, nil, nil, false)
-	maps.Copy(scopeOnlyBase, scope.filters)
-	scopeOnlyFacets, unfilteredTotal := maintainedScopeCounts(store, scopeOnlyBase, "", false, maintainedScopeEmpty(scopeOnlyBase))
+	scopeOnlyFacets, unfilteredTotal := store.QueryScope(querypage.Query{
+		Filters: scopeOnlyBase, Visible: engineQuery.Visible, MatchNone: maintainedScopeEmpty(scopeOnlyBase),
+	})
 
 	// availableKinds keys are the original-cased Kind the rows carry (the descriptor
 	// identity), so lowered facet value -> original casing for the kind facet list.
@@ -678,6 +674,7 @@ func resolveMaintainedDirect[T any](store *querypage.Store[T], query typedTableQ
 		Continue:        page.NextCursor,
 		Previous:        page.PrevCursor,
 		Self:            page.SelfCursor,
+		OrderRevision:   page.OrderRevision,
 		CursorInvalid:   page.CursorInvalid,
 		Anchor:          anchorResult,
 		PageStartRank:   pageStartRankPtr(page.PageStartRank),
@@ -743,7 +740,10 @@ type typedMaintainedStore[T any] struct {
 	meta     ClusterMeta
 	adapter  typedTableQueryAdapter[T]
 
-	mu      sync.Mutex
+	// A direct page reads rows and two facet scopes from the index. Publish
+	// each sink mutation with its version so none can split those reads.
+	// Take this lock before the index lock and release it before ringing.
+	mu      sync.RWMutex
 	version uint64
 }
 
@@ -803,14 +803,20 @@ func (m *typedMaintainedStore[T]) sinkFor(kind string, publication rowPublicatio
 // maintainedStoreSink adapts a typedMaintainedStore to ingest.Sink (Table half) and
 // ingest.BundleSink (whole bundle). The reflector store delivers a row/bundle as
 // interface{}; a row of the wrong type is ignored (it cannot belong to this store),
-// mirroring the type guard in ingest. After each mutation it publishes the change;
-// inside a relist it collects the scopes and rings them once when the relist ends.
+// mirroring the type guard in ingest. A scoped relist stages the partition's
+// deletes and upserts until the source commits. Other sources can still publish.
 // Only the source store's write lock reaches a sink, so batch needs no lock.
 type maintainedStoreSink[T any] struct {
 	store   *typedMaintainedStore[T]
 	owns    func(T) bool
 	publish rowPublication[T]
-	batch   *relistBatch
+	batch   *maintainedRelist[T]
+}
+
+type maintainedRelist[T any] struct {
+	redefined bool
+	deletes   []string
+	rows      []T
 }
 
 var (
@@ -892,7 +898,7 @@ func (s *maintainedStoreSink[T]) RetainPartitions(namespaces []string) {
 }
 
 func (s *maintainedStoreSink[T]) BeginRelist(string) {
-	s.batch = &relistBatch{}
+	s.batch = &maintainedRelist[T]{}
 }
 
 func (s *maintainedStoreSink[T]) EndRelist(string) {
@@ -902,28 +908,48 @@ func (s *maintainedStoreSink[T]) EndRelist(string) {
 	case batch == nil:
 	case batch.redefined:
 		s.publish.ring(s.publish.redefined())
-	default:
-		s.publish.ring(mergeByDomain(batch.pending))
+	case len(batch.deletes)+len(batch.rows) > 0:
+		changes := s.store.applyDelta(batch.deletes, batch.rows)
+		var pending []doorbell.Change
+		for _, change := range changes {
+			pending = append(pending, s.rowChanges(change.Before, change.After, nil)...)
+		}
+		s.publish.ring(mergeByDomain(pending))
 	}
 }
 
 func (s *maintainedStoreSink[T]) upsert(row T, catalog *objectcatalog.Summary) {
-	previous, replaced := s.store.store.UpsertReplacing(row)
-	s.store.bumpSinkVersion()
-	kind := doorbell.MessageTypeAdded
+	if s.batch != nil {
+		s.batch.rows = append(s.batch.rows, row)
+		return
+	}
+	previous, replaced := s.store.upsert(row)
 	var before *T
 	if replaced {
-		kind, before = doorbell.MessageTypeModified, &previous
+		before = &previous
 	}
-	s.published(s.publish.changes(before, &row, catalog, kind))
+	s.publish.ring(s.rowChanges(before, &row, catalog))
 }
 
 func (s *maintainedStoreSink[T]) remove(key string, catalog *objectcatalog.Summary) {
-	removed, existed := s.store.store.DeleteReturning(key)
-	s.store.bumpSinkVersion()
-	if existed {
-		s.published(s.publish.changes(&removed, nil, catalog, doorbell.MessageTypeDeleted))
+	if s.batch != nil {
+		s.batch.deletes = append(s.batch.deletes, key)
+		return
 	}
+	removed, existed := s.store.remove(key)
+	if existed {
+		s.publish.ring(s.rowChanges(&removed, nil, catalog))
+	}
+}
+
+func (s *maintainedStoreSink[T]) rowChanges(before, after *T, catalog *objectcatalog.Summary) []doorbell.Change {
+	kind := doorbell.MessageTypeModified
+	if before == nil {
+		kind = doorbell.MessageTypeAdded
+	} else if after == nil {
+		kind = doorbell.MessageTypeDeleted
+	}
+	return s.publish.changes(before, after, catalog, kind)
 }
 
 func (s *maintainedStoreSink[T]) replaceRows(rows []T) {
@@ -931,8 +957,7 @@ func (s *maintainedStoreSink[T]) replaceRows(rows []T) {
 	if owns == nil {
 		owns = func(T) bool { return true }
 	}
-	s.store.store.ReplaceWhere(rows, owns)
-	s.store.bumpSinkVersion()
+	s.store.replaceWhere(rows, owns)
 	if s.batch != nil {
 		s.batch.redefined = true
 		return
@@ -940,20 +965,46 @@ func (s *maintainedStoreSink[T]) replaceRows(rows []T) {
 	s.publish.ring(s.publish.redefined())
 }
 
-// published rings the changes now, or adds them to the open relist batch.
-func (s *maintainedStoreSink[T]) published(changes []doorbell.Change) {
-	if s.batch != nil {
-		s.batch.add(changes)
-		return
-	}
-	s.publish.ring(changes)
-}
-
 func catalogOf(bundle ingest.Bundle) *objectcatalog.Summary {
 	if summary, ok := bundle.Catalog.(objectcatalog.Summary); ok {
 		return &summary
 	}
 	return nil
+}
+
+func (m *typedMaintainedStore[T]) applyDelta(deletes []string, rows []T) []querypage.RowChange[T] {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	changes := m.store.ApplyDelta(deletes, rows)
+	if len(changes) > 0 {
+		m.version++
+	}
+	return changes
+}
+
+func (m *typedMaintainedStore[T]) upsert(row T) (T, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	previous, replaced := m.store.UpsertReplacing(row)
+	m.version++
+	return previous, replaced
+}
+
+func (m *typedMaintainedStore[T]) remove(key string) (T, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	removed, existed := m.store.DeleteReturning(key)
+	if existed {
+		m.version++
+	}
+	return removed, existed
+}
+
+func (m *typedMaintainedStore[T]) replaceWhere(rows []T, owns func(T) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.store.ReplaceWhere(rows, owns)
+	m.version++
 }
 
 // removeWhere deletes the rows matching remove and returns them, bumping the
@@ -968,8 +1019,7 @@ func (m *typedMaintainedStore[T]) removeWhere(remove func(T) bool) []T {
 	if len(removed) == 0 {
 		return nil
 	}
-	m.store.ReplaceWhere(nil, remove)
-	m.bumpSinkVersion()
+	m.replaceWhere(nil, remove)
 	return removed
 }
 
@@ -1026,42 +1076,33 @@ func (m *typedMaintainedStore[T]) RestoreFrom(path string) error {
 	return nil
 }
 
-func (m *typedMaintainedStore[T]) snapshotVersion() uint64 {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.version
+// Builders that query a copy only need the publication lock while copying
+// its rows and version. Filtering and joining can run after the lock is free.
+func (m *typedMaintainedStore[T]) snapshotRows() ([]T, uint64) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.store.Snapshot(), m.version
 }
 
 // rows returns the maintained rows for a namespace ("" = all namespaces), restricted
 // to the kinds available for THIS request — mirroring the list path's per-request
 // runtimeResourceAllowed gating so the two produce the same set.
 func (m *typedMaintainedStore[T]) rows(namespace string, availableKinds map[string]bool) []T {
-	all := m.store.Snapshot()
-	out := make([]T, 0, len(all))
-	for _, row := range all {
-		if !availableKinds[m.adapter.Kind(row)] {
-			continue
-		}
-		if namespace != "" && m.adapter.Namespace(row) != namespace {
-			continue
-		}
-		out = append(out, row)
-	}
-	return out
+	return m.visibleRows(namespace, func(kind, _ string) bool { return availableKinds[kind] })
 }
 
-// rowsInNamespace returns the maintained rows for a namespace ("" = all namespaces),
-// filtering by namespace ONLY. It serves open-kind-set domains (events) whose adapter.Kind
-// is the involved-object kind, not a fixed domain kind — so the rows() availableKinds gate
-// cannot enumerate the kinds and would wrongly drop every row.
+func (m *typedMaintainedStore[T]) visibleRows(namespace string, visible rowVisibility) []T {
+	return m.filterRows(m.store.Snapshot(), namespace, visible)
+}
+
+func (m *typedMaintainedStore[T]) filterRows(all []T, namespace string, visible rowVisibility) []T {
+	return slices.DeleteFunc(all, func(row T) bool {
+		ns := m.adapter.Namespace(row)
+		return namespace != "" && ns != namespace || visible != nil && !visible(m.adapter.Kind(row), ns)
+	})
+}
+
+// rowsInNamespace applies only the namespace filter ("" = all namespaces).
 func (m *typedMaintainedStore[T]) rowsInNamespace(namespace string) []T {
-	all := m.store.Snapshot()
-	out := make([]T, 0, len(all))
-	for _, row := range all {
-		if namespace != "" && m.adapter.Namespace(row) != namespace {
-			continue
-		}
-		out = append(out, row)
-	}
-	return out
+	return m.filterRows(m.store.Snapshot(), namespace, nil)
 }

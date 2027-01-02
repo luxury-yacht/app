@@ -13,11 +13,12 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
-	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
+
+var newRefreshSubsystemWithServices = system.NewSubsystemWithServices
 
 func (r *RefreshCoordinator) resolveMetricsInterval() time.Duration {
 	if r == nil {
@@ -134,8 +135,8 @@ func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 ) (*system.Subsystem, error) {
 	cfg := system.Config{
 		KubernetesClient:           clients.client,
-		MetricsClient:              clients.metricsClient,
-		RestConfig:                 clients.restConfig,
+		MetricsClient:              clients.metrics(),
+		RestConfig:                 clients.requestConfig(),
 		MetricsInterval:            a.resolveMetricsInterval(),
 		APIExtensionsClient:        clients.apiextensionsClient,
 		GatewayClient:              clients.gatewayClient,
@@ -235,19 +236,15 @@ func (a *RefreshCoordinator) buildRefreshMux(
 
 	// Wire the workload lifecycle transition: deadline-settled data becomes
 	// operational-but-degraded; a later authoritative sync becomes ready.
-	aggregateService.onNamespaceSnapshot = func(clusterID string, readiness snapshot.NamespaceWorkloadReadiness) {
-		state := a.clusterRuntime.clusterLifecycleState(clusterID)
-		next := namespaceLifecycleStateForWorkloadReadiness(state, readiness)
-		if next != state {
-			a.clusterRuntime.setClusterLifecycleState(clusterID, next)
-		}
-	}
+	aggregateService.onNamespaceSnapshot = a.clusterRuntime.applyNamespaceReadiness
 	aggregateQueue := newAggregateManualQueue(subsystems)
 	aggregateContainerLogs := newAggregateContainerLogsStreamHandler(subsystems)
 	aggregateResources, err := newAggregateResourceStreamHandler(subsystems, a.logger, sharedTelemetry)
 	if err != nil {
 		return nil, nil, err
 	}
+
+	aggregateResources.onNamespaceSnapshot = aggregateService.onNamespaceSnapshot
 
 	// Diagnostics telemetry must be multi-cluster aware: aggregate every active
 	// cluster's recorder (each stamps its own clusterId) instead of reporting one
@@ -270,23 +267,6 @@ func (a *RefreshCoordinator) buildRefreshMux(
 		metrics:       aggregateMetrics,
 	}
 	return mux, aggregates, nil
-}
-
-func namespaceLifecycleStateForWorkloadReadiness(
-	current ClusterLifecycleState,
-	readiness snapshot.NamespaceWorkloadReadiness,
-) ClusterLifecycleState {
-	switch readiness {
-	case snapshot.NamespaceWorkloadReady:
-		if current == ClusterStateLoading || current == ClusterStateLoadingSlow || current == ClusterStateDegraded {
-			return ClusterStateReady
-		}
-	case snapshot.NamespaceWorkloadDegraded:
-		if current == ClusterStateLoading || current == ClusterStateLoadingSlow {
-			return ClusterStateDegraded
-		}
-	}
-	return current
 }
 
 // refreshAggregateHandlers stores aggregate endpoints that need live cluster updates.
@@ -348,34 +328,31 @@ func (a *RefreshCoordinator) transitionClusterToLoading(clusterID string) {
 	a.clusterRuntime.setClusterLifecycleState(clusterID, ClusterStateLoading)
 }
 
-// wireNamespacesReadinessObserver closes the cluster-Ready loop server-side
-// for ONE cluster: on each namespaces doorbell, while the cluster is still
-// loading, self-build the namespaces snapshot (the exact build the
-// loading→ready transition rides). Readiness must never depend on the
-// frontend's fetch machinery asking first. This is wired at the per-cluster
-// subsystem chokepoint — NOT in a one-shot loop at aggregate construction —
-// because the notifier's post-readiness doorbell is ONE-SHOT and subsystems
-// built later (selector-opened clusters, auth-recovery rebuilds) would drop
-// it on an empty observer slot and wedge in loading until visited. The
-// aggregate service is resolved at ring time: it is (re)built after
-// subsystems exist.
+// Bind the doorbell to its own generation before scheduling the read. The
+// one-shot settle ring can arrive either side of publication, which also
+// schedules a read in case that ring preceded the route.
 func (a *RefreshCoordinator) wireNamespacesReadinessObserver(clusterID string, subsystem *system.Subsystem) {
 	if a == nil || subsystem == nil || subsystem.NamespacesDoorbell == nil || clusterID == "" {
 		return
 	}
 	subsystem.NamespacesDoorbell.Set(func(_, _ string) {
-		go a.namespacesReadinessSelfBuild(clusterID)
+		a.scheduleNamespaceReadiness(clusterID, subsystem)
 	})
 }
 
 func (a *RefreshCoordinator) namespacesReadinessSelfBuild(clusterID string) {
-	// Atomic load: this runs on doorbell goroutines while setup/teardown
-	// (re)assign the aggregates.
+	a.scheduleNamespaceReadiness(clusterID, a.getRefreshSubsystem(clusterID))
+}
+
+func (a *RefreshCoordinator) scheduleNamespaceReadiness(clusterID string, subsystem *system.Subsystem) {
 	aggregates := a.refreshAggregates.Load()
-	if aggregates == nil {
+	if aggregates == nil || aggregates.snapshot == nil || subsystem == nil {
 		return
 	}
-	a.clusterRuntime.buildNamespacesReadiness(aggregates.snapshot, clusterID)
+	builder := aggregates.snapshot.generation(clusterID)
+	if builder.source == subsystem {
+		go runNamespacesReadinessSelfBuild(a.clusterRuntime.clusterLifecycleState(clusterID), builder)
+	}
 }
 
 // Publication, rather than construction, admits frontend refresh requests. Each
@@ -383,7 +360,7 @@ func (a *RefreshCoordinator) namespacesReadinessSelfBuild(clusterID string) {
 // including selector opens and recovery while another cluster is already serving.
 func (a *RefreshCoordinator) startPublishedClusterReadiness(clusterID string) {
 	a.transitionClusterToLoading(clusterID)
-	go a.namespacesReadinessSelfBuild(clusterID)
+	a.namespacesReadinessSelfBuild(clusterID)
 }
 
 // buildRefreshSubsystem constructs a refresh subsystem and stores permission cache state.

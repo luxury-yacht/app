@@ -7,7 +7,7 @@
 package poddisruptionbudget
 
 import (
-	"github.com/luxury-yacht/app/backend/bestpractices"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/kind/streamspec"
 	policyv1 "k8s.io/api/policy/v1"
@@ -24,16 +24,13 @@ var StreamDescriptor = streamspec.Descriptor{
 	StreamRow: func(meta streamrows.ClusterMeta, obj metav1.Object) any {
 		return BuildStreamSummary(meta, obj.(*policyv1.PodDisruptionBudget))
 	},
-	PracticesRow: practicesRow,
+	ProjectFacts: projectSelection,
 }
 
-// practicesRow records the pods the budget protects, for the Best Practices
+// projectSelection records the pods the budget protects, for the Best Practices
 // disruption budget check. In policy/v1 a missing selector selects no pods and
 // an empty one selects every pod in the namespace.
-func practicesRow(obj metav1.Object) any {
+func projectSelection(obj metav1.Object) observation.Value {
 	budget := obj.(*policyv1.PodDisruptionBudget)
-	if budget.Spec.Selector == nil {
-		return nil
-	}
-	return bestpractices.PodSelector{Selector: *budget.Spec.Selector.DeepCopy()}
+	return streamrows.SelectionObservation.Store(streamrows.PodSelection{Selector: budget.Spec.Selector.DeepCopy()})
 }

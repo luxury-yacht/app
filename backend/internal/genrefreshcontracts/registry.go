@@ -59,8 +59,9 @@ type domainSpec struct {
 	backendBypassSingleflight bool
 	frontendOrchestrator      string
 	frontendDiagnosticsStream string
-	frontendTimingInterval    int
-	frontendTimingTimeout     int
+	periodic                  bool
+	queryTimingInterval       int
+	queryTimingTimeout        int
 	frontendPriority          int
 	frontendHasPriority       bool
 	frontendRegistrationOrder int

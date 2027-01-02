@@ -5,8 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	endpointslice "github.com/luxury-yacht/app/backend/resources/endpointslice"
 	"github.com/stretchr/testify/require"
 )
 
@@ -697,7 +700,9 @@ func TestBestPracticeIgnorePreservesServiceFindingsAndGracePeriod(t *testing.T) 
 	meta := ClusterMeta{ClusterID: "cluster-a"}
 	index := newTestAttentionIndex(meta, func() time.Time { return now })
 	t.Cleanup(index.stopForTest)
-	endpoints := attentionEndpointSink{index: index}
+	endpoints := ingest.NewCountView(sourceIdentity(meta.ClusterID, endpointslice.Identity), streamrows.EndpointSliceObservation, readyAddresses)
+	index.serviceEndpoints = endpoints
+	endpoints.Observe(index.serviceCountsChanged)
 	endpoints.BeginRelist("apps")
 	endpoints.EndRelist("apps")
 	add := func(name string, created time.Time) {

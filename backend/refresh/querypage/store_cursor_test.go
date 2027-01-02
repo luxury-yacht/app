@@ -3,7 +3,48 @@ package querypage
 import (
 	"fmt"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
+
+func TestCursorOrderTracksOnlyMatchingKeysAndTheRequestedSort(t *testing.T) {
+	store := NewStore(podSchema())
+	put := func(name, status string, cpu int64) {
+		store.Upsert(podRow{uid: name, name: name, namespace: "default", status: status, cpu: cpu})
+	}
+	for i, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		put(name, "Running", int64(i))
+	}
+	q := Query{ClusterID: "c", Signature: "running", Sort: "cpu", Direction: Ascending,
+		Filters: map[string][]string{"status": {"Running"}}, Limit: 2}
+	read := func() Page[podRow] {
+		p, err := store.Query(q)
+		require.NoError(t, err)
+		return p
+	}
+	first := read()
+	q.Cursor = first.NextCursor
+	middle := read()
+	put("other", "Pending", 0)
+	require.Equal(t, first.OrderRevision, read().OrderRevision)
+	put("f", "Running", 0)
+	moved := read()
+	require.Equal(t, middle.Rows, moved.Rows)
+	require.Equal(t, middle.Total, moved.Total)
+	require.NotEqual(t, middle.OrderRevision, moved.OrderRevision)
+
+	// The same usage update leaves a name-ordered query undisturbed.
+	q.Sort, q.Cursor, q.Filters = "name", "", nil
+	names := read()
+	put("f", "Running", 5)
+	require.Equal(t, names.OrderRevision, read().OrderRevision)
+	store.Delete("f")
+	put("0", "Running", 0)
+	require.NotEqual(t, names.OrderRevision, read().OrderRevision)
+	store.Delete("0")
+	put("f", "Running", 5)
+	require.Equal(t, names.OrderRevision, read().OrderRevision)
+}
 
 // storeWith30 builds a store of 30 pods (u000..u029 / pod-000..pod-029) and the
 // standard name-ascending query at limit 10, shared by the cursor-hardening tests.
@@ -83,6 +124,42 @@ func TestQueryValidCursorNotFlagged(t *testing.T) {
 	}
 	if len(page2.Rows) != 10 || page2.Rows[0].name != "pod-010" {
 		t.Fatalf("expected page 2 rows, got %d starting %q", len(page2.Rows), firstName(page2.Rows))
+	}
+}
+
+func TestQueryRestartsAfterDeletingTheOnlyRowOnTheLastPage(t *testing.T) {
+	s, q := storeWith30(t)
+	q.Limit = 29
+	first, err := s.Query(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Cursor = first.NextCursor
+	last, err := s.Query(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(last.Rows) != 1 || last.PrevCursor == "" || last.CursorInvalid {
+		t.Fatalf("expected a navigable last page, got %+v", last)
+	}
+	s.Delete(last.Rows[0].uid)
+	updated, err := s.Query(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Total != 29 || !updated.CursorInvalid {
+		t.Fatalf("an empty last page must release its cursor so the client can reach the %d remaining rows", updated.Total)
+	}
+
+	// An empty first page is a final answer. Resetting it would restart forever.
+	q.Cursor = ""
+	q.Search = "pod-029"
+	empty, err := s.Query(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.CursorInvalid || empty.Total != 0 {
+		t.Fatalf("expected an empty first page, got %+v", empty)
 	}
 }
 

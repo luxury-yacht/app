@@ -50,8 +50,13 @@ Every backend error that crosses to the frontend carries one typed status
 
 ## Frontend Boundaries
 
-- `errorHandler.ts` takes the category from the status. It skips the toast only for an
-  expected credential failure or read denial, which other UI already shows.
+- `errorHandler.ts` takes the category and retry policy from the status. It
+  skips the toast only for an expected credential failure or read denial,
+  which other UI already shows.
+- Notifications identify the cluster from the gated action's target or
+  the failed read's refresh scope. A timed-out write tells the user to
+  verify the outcome before repeating it. Retry requires both a retryable
+  error and an operation to run.
 - A 409 is `CONFLICT`, not `VALIDATION`: "check your input" would mislead.
 - `expectedErrors.ts` makes the one reporting decision, from the status's `expected`.
   Neither category nor message text ever suppresses a report.

@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -24,8 +26,8 @@ import (
 
 const objectEventsDomain = "object-events"
 
-// ObjectEventsBuilder gathers events for a specific object. It reads the owned
-// events reflector's store once it has synced, and lists from the API before.
+// ObjectEventsBuilder reads each Event partition from its authorized,
+// synced reflector or directly from the API with LIST permission.
 type ObjectEventsBuilder struct {
 	client kubernetes.Interface
 	events eventStore
@@ -53,8 +55,13 @@ type ObjectEventSummary struct {
 // ObjectEventsSnapshotPayload contains the events list for the object.
 type ObjectEventsSnapshotPayload struct {
 	ClusterMeta
-	Events []ObjectEventSummary `json:"events"`
+	Events     []ObjectEventSummary `json:"events"`
+	directList bool
 }
+
+// NeedsRecheck keeps an observed page current when a direct LIST supplied
+// any of its partitions. Those partitions have no Event change signal.
+func (p ObjectEventsSnapshotPayload) NeedsRecheck() bool { return p.directList }
 
 // RegisterObjectEventsDomain registers the object-events domain.
 //
@@ -95,40 +102,78 @@ func (b *ObjectEventsBuilder) Build(ctx context.Context, scope string) (*refresh
 	if err != nil {
 		return nil, err
 	}
-	namespace := identity.Namespace
-	kind := identity.GVK.Kind
-	name := identity.Name
-	// ParseObjectScope requires GVK-form scopes, so two CRDs sharing a Kind get
-	// distinct event lists by group. The version is not compared: an object
-	// exists once per group, and controllers record events against whichever
-	// served version they use.
-	group := identity.GVK.Group
-	meta := ClusterMetaFromContext(ctx)
-
-	// Prefer the events store once synced; list from the API before then.
-	if eventsStoreSynced(b.events) {
-		records := storedEventRecords(b.events, func(fact *EventFact) bool {
-			return fact.involves(namespace, group, kind, name)
-		})
-		return buildObjectEventsSnapshot(meta, scope, records, maxEventRecordVersion(records)), nil
-	}
-
-	records, version, err := b.listEventsFromAPI(ctx, meta, namespace, group, kind, name)
-	if err != nil {
+	if err := requireEventAccess(ctx, objectEventsDomain, identity.Namespace); err != nil {
 		return nil, err
 	}
-	return buildObjectEventsSnapshot(meta, scope, records, version), nil
+	sources := b.eventSources(ctx, identity.Namespace)
+	meta := ClusterMetaFromContext(ctx)
+	var records []eventRecord
+	if len(sources.stored) > 0 {
+		records = storedEventRecords(b.events, func(fact *EventFact) bool {
+			return fact.involves(identity.Namespace, identity.GVK.Group, identity.GVK.Kind, identity.Name)
+		})
+		records = slices.DeleteFunc(records, func(record eventRecord) bool {
+			return !sources.stored[""] && !sources.stored[record.summary.Ref.Namespace]
+		})
+	}
+	version := maxEventRecordVersion(records)
+	for _, ns := range sources.list {
+		listed, rv, err := b.listEventsFromAPI(ctx, meta, ns, identity)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, listed...)
+		version = max(version, rv)
+	}
+	return buildObjectEventsSnapshot(meta, scope, records, version, len(sources.list) > 0), nil
 }
 
-func (b *ObjectEventsBuilder) listEventsFromAPI(ctx context.Context, meta ClusterMeta, namespace, group, kind, name string) ([]eventRecord, uint64, error) {
+type objectEventSources struct {
+	stored map[string]bool
+	list   []string
+}
+
+// The Event namespace and the involved object's namespace differ for
+// cluster-scoped objects. Only an unscoped reader may issue Events("").
+func (b *ObjectEventsBuilder) eventSources(ctx context.Context, namespace string) objectEventSources {
+	grants, checked := domainpermissions.AllowedResourcesFromContext(ctx, objectEventsDomain)
+	namespaces := grants.ScopedNamespaces(EventGVR.Group, EventGVR.Resource)
+	if namespace != "" || len(namespaces) == 0 {
+		namespaces = []string{namespace}
+	}
+	ready := b.partitionReady(ctx)
+	sources := objectEventSources{stored: make(map[string]bool)}
+	for _, ns := range namespaces {
+		if checked && !grants.AllowsInNamespace(EventGVR.Group, EventGVR.Resource, ns) {
+			continue
+		}
+		watched := !checked || grants.AllowsWatchInNamespace(EventGVR.Group, EventGVR.Resource, ns)
+		if watched && ready(ns) {
+			sources.stored[ns] = true
+		} else {
+			sources.list = append(sources.list, ns)
+		}
+	}
+	return sources
+}
+
+func (b *ObjectEventsBuilder) partitionReady(ctx context.Context) func(string) bool {
+	parts := namespaceReadinessFor(ctx, EventGVR.Group, EventGVR.Resource)
+	if len(parts) > 0 {
+		return func(ns string) bool { return parts[ns] == refresh.ResourceReadinessReady }
+	}
+	state := resourceReadinessFor(ctx, EventGVR.Group, EventGVR.Resource)
+	ready := state == refresh.ResourceReadinessReady || state == refresh.ResourceReadinessUnknown && eventsStoreSynced(b.events)
+	return func(string) bool { return ready }
+}
+
+func (b *ObjectEventsBuilder) listEventsFromAPI(ctx context.Context, meta ClusterMeta, namespace string, identity refresh.ObjectScopeIdentity) ([]eventRecord, uint64, error) {
 	selectors := []fields.Selector{
-		fields.OneTermEqualSelector("involvedObject.name", name),
+		fields.OneTermEqualSelector("involvedObject.name", identity.Name),
+		fields.OneTermEqualSelector("involvedObject.kind", identity.GVK.Kind),
 	}
-	if strings.TrimSpace(kind) != "" {
-		selectors = append(selectors, fields.OneTermEqualSelector("involvedObject.kind", kind))
-	}
-	if namespace != "" {
-		selectors = append(selectors, fields.OneTermEqualSelector("involvedObject.namespace", namespace))
+	if identity.Namespace != "" {
+		selectors = append(selectors, fields.OneTermEqualSelector("involvedObject.namespace", identity.Namespace))
 	}
 	// A field selector cannot match a group across versions, so two CRDs
 	// sharing a Kind+namespace+name are told apart after the list.
@@ -147,8 +192,9 @@ func (b *ObjectEventsBuilder) listEventsFromAPI(ctx context.Context, meta Cluste
 	project := newEventRecordProjector(meta.ClusterID)
 	records := make([]eventRecord, 0, len(list.Items))
 	for i := range list.Items {
-		if involvedAPIGroupMatches(list.Items[i].InvolvedObject.APIVersion, group) {
-			records = append(records, project(&list.Items[i]))
+		record := project(&list.Items[i])
+		if record.fact.involves(identity.Namespace, identity.GVK.Group, identity.GVK.Kind, identity.Name) {
+			records = append(records, record)
 		}
 	}
 	version := parseSnapshotResourceVersion(list.ResourceVersion)
@@ -183,7 +229,7 @@ func involvedAPIGroupMatches(apiVersion, group string) bool {
 	return eventGroup == group
 }
 
-func buildObjectEventsSnapshot(meta ClusterMeta, scope string, records []eventRecord, version uint64) *refresh.Snapshot {
+func buildObjectEventsSnapshot(meta ClusterMeta, scope string, records []eventRecord, version uint64, directList bool) *refresh.Snapshot {
 	kept := make([]eventRecord, 0, len(records))
 	for _, record := range records {
 		if record.fact.InvolvedName != "" {
@@ -198,7 +244,7 @@ func buildObjectEventsSnapshot(meta ClusterMeta, scope string, records []eventRe
 		summaries = append(summaries, convertObjectEvent(meta, record))
 	}
 
-	payload := ObjectEventsSnapshotPayload{ClusterMeta: meta, Events: summaries}
+	payload := ObjectEventsSnapshotPayload{ClusterMeta: meta, Events: summaries, directList: directList}
 
 	stats := refresh.SnapshotStats{
 		ItemCount: len(summaries),

@@ -12,19 +12,11 @@ import {
   sanitizeYamlForDiff,
 } from './objectDiffUtils';
 
-interface RetainedDiffYaml {
+interface DiffRevision {
   key: string;
-  yaml: string;
-  checksum: string | null;
+  checksum: string;
   changedAt: number | null;
 }
-
-const emptyDiffYaml = (key: string): RetainedDiffYaml => ({
-  key,
-  yaml: '',
-  checksum: null,
-  changedAt: null,
-});
 
 export const useObjectDiffYaml = (selection: CatalogItem | null, enabled: boolean) => {
   const scope = useMemo(() => {
@@ -72,29 +64,22 @@ export const useObjectDiffYaml = (selection: CatalogItem | null, enabled: boolea
         selection.ref.name
       )}::${selection.ref.uid ?? ''}`
     : '';
-  const [retained, setRetained] = useState(() => emptyDiffYaml(''));
-  const rawYaml = state.data?.yaml ?? '';
-  const ready = state.status === 'ready';
-  const checksum = state.checksum ?? null;
-
-  // Retained content and change notifications belong to one complete object identity.
+  // The refresh store keeps the YAML through transient failures and drops
+  // it on access changes. Only the update mark belongs to the diff viewer.
+  const source = state.data?.yaml ?? '';
+  const checksum = state.checksum;
+  const [revision, setRevision] = useState<DiffRevision | null>(null);
   useEffect(() => {
-    setRetained((previous) => {
-      const current = previous.key === selectionKey ? previous : emptyDiffYaml(selectionKey);
-      const yaml = rawYaml.trim() || ready ? rawYaml : current.yaml;
-      const previousChecksum = current.checksum;
-      const changed = previousChecksum && checksum && previousChecksum !== checksum;
-      return {
-        key: selectionKey,
-        yaml,
-        checksum: checksum ?? previousChecksum,
-        changedAt: changed ? Date.now() : current.changedAt,
-      };
+    if (!checksum) {
+      setRevision(null);
+      return;
+    }
+    setRevision((previous) => {
+      const changed = previous?.key === selectionKey && previous.checksum !== checksum;
+      return { key: selectionKey, checksum, changedAt: changed ? Date.now() : null };
     });
-  }, [rawYaml, ready, checksum, selectionKey]);
+  }, [checksum, selectionKey]);
 
-  const owned = retained?.key === selectionKey ? retained : null;
-  const source = owned?.yaml || rawYaml;
   const normalized = useMemo(() => (source ? sanitizeYamlForDiff(source) : ''), [source]);
   const mutedLines = useMemo(() => buildIgnoredMetadataLineSet(normalized), [normalized]);
   const masked = useMemo(
@@ -105,7 +90,7 @@ export const useObjectDiffYaml = (selection: CatalogItem | null, enabled: boolea
     normalized,
     mutedLines,
     masked,
-    changedAt: owned?.changedAt ?? null,
+    changedAt: checksum && revision?.key === selectionKey ? revision.changedAt : null,
     error: failureMessage(state.error),
     initialLoading: state.status === 'loading' || state.status === 'initialising',
   };

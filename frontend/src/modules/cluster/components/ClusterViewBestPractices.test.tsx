@@ -15,7 +15,7 @@
 
 import { BEST_PRACTICE_CHECKS } from '@shared/bestPractices/bestPracticeChecks.generated';
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { eventBus } from '@/core/events';
 import type {
   AttentionIgnoreRules,
@@ -118,7 +118,6 @@ const lastQuery = () => {
   return { scope, params: new URLSearchParams(scope.slice(scope.indexOf('?') + 1)) };
 };
 
-/** The Best Practices domain rings its clock; the view re-queries after the stream's coalescing window. */
 const ringFindings = async (version: string) => {
   const subscription = requireValue(
     app.streams.active().find((key) => key.startsWith('cluster-best-practices ')),
@@ -131,8 +130,6 @@ const ringFindings = async (version: string) => {
       'object',
       version
     );
-    // Signals apply after the stream's coalescing window (resourceStreamManager.ts UPDATE_COALESCE_MS).
-    await vi.advanceTimersByTimeAsync(500);
   });
   await app.settle();
 };
@@ -174,10 +171,6 @@ const buttonNamed = (label: string, within: ParentNode = document.body) =>
   );
 
 const ignoredDialog = () => document.body.querySelector<HTMLElement>('.attention-ignored-modal');
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 beforeEach(() => {
   dev = app.cluster({ name: 'dev', context: 'alpha' });
@@ -380,7 +373,6 @@ describe('ClusterViewBestPractices', () => {
   });
 
   it('closes an object’s checks when its row leaves the table', async () => {
-    vi.useFakeTimers();
     const stopServing = serveFindings([finding()]);
     await start();
     await click(

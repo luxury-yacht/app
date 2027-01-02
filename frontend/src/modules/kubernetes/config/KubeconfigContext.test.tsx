@@ -118,6 +118,17 @@ const nativeCloses = () => app.backend.calls('CloseClusterView');
  */
 const refuseCloses = () => app.backend.answer('CloseClusterView', () => false);
 
+const delayBetaClose = (allowed = true) => {
+  let settle!: () => void;
+  const reply = new Promise<boolean>((resolve) => {
+    settle = () => resolve(allowed);
+  });
+  app.backend.answer('CloseClusterView', (_window, clusterId) =>
+    clusterId === id('beta') ? reply : true
+  );
+  return settle;
+};
+
 const namespaceReads = (name: Name) =>
   app.snapshots.reads('namespaces').filter((read) => read.scope.startsWith(`${id(name)}|`));
 
@@ -150,6 +161,7 @@ describe('startup and discovery', () => {
     expect(kube().selectedClusterId).toBe(id('alpha'));
     expect(kube().kubeconfigsLoading).toBe(false);
     expect(lastOf(workspaceCommands())).toEqual({
+      page: app.backend.calls('WithdrawRendererReady')[0][1],
       windowId: app.windowName,
       selectedKubeconfigs: [],
       updateSelectedKubeconfigs: false,
@@ -241,6 +253,101 @@ describe('switching tabs', () => {
     expect(clusterReadiness.isServiceable(id('beta'))).toBe(true);
   });
 
+  it('discards queued tab switches when Settings removes every tab before activation finishes', async () => {
+    await start(['alpha', 'beta']);
+    const show = app.backend.hold('ApplyClusterWorkspace');
+    switchTo('beta');
+    switchTo('alpha');
+    await app.settle();
+    expect(lastOf(workspaceCommands())?.visibleClusterId).toBe(id('beta'));
+    app.backend.answer('GetClusterWorkspaceStateForWindow', () => ({
+      selectedKubeconfigs: [],
+      visibleClusterId: '',
+      clusters: {},
+    }));
+    await act(async () => app.events.emit('kubeconfig:available-changed'));
+    await app.settle();
+    expect(kube().managedClusterIds).toEqual([]);
+    const sent = workspaceCommands().length;
+    await release(show);
+    expect(
+      workspaceCommands()
+        .slice(sent)
+        .filter((command) => command.visibleClusterId)
+    ).toEqual([]);
+    expect(kube().managedClusterIds).toEqual([]);
+  });
+
+  it.each(['activation', 'membership'])(
+    'keeps a pruned window empty after discovery fails and the %s reply arrives first',
+    async (first) => {
+      await start(['alpha', 'beta']);
+      const previous = await backendWorkspace();
+      app.backend.answer('ApplyClusterWorkspace', () => ({
+        state: { ...previous, visibleClusterId: id('beta') },
+      }));
+      const activation = app.backend.hold('ApplyClusterWorkspace');
+      switchTo('beta');
+      await app.settle();
+
+      app.backend.answer('GetClusterWorkspaceStateForWindow', () => ({
+        selectedKubeconfigs: [],
+        visibleClusterId: '',
+        clusters: {},
+      }));
+      const membership = app.backend.hold('GetClusterWorkspaceStateForWindow');
+      app.backend.answer('GetKubeconfigs', () => {
+        throw new Error('discovery unavailable');
+      });
+      const discovery = app.backend.hold('GetKubeconfigs');
+      await act(async () => app.events.emit('kubeconfig:available-changed'));
+      await app.settle();
+      await release(first === 'activation' ? activation : membership);
+      await release(first === 'activation' ? membership : activation);
+      await release(discovery);
+      app.errors.take((record) => record.context?.context === 'loadKubeconfigs');
+      expect(kube().managedClusterIds).toEqual([]);
+
+      // A transport failure rolls back to the last confirmed membership.
+      app.backend.answer('ApplyClusterWorkspace', () => {
+        throw new Error('binding unavailable');
+      });
+      await finish(begin((owner) => owner.openKubeconfig(sel('gamma'))));
+      app.errors.take((record) => record.context?.context === 'openKubeconfig');
+      expect(kube().managedClusterIds).toEqual([]);
+      expect(kube().selectedClusterId).toBe('');
+    }
+  );
+
+  it('does not reintroduce a removed search path’s tab when an older discovery finishes last', async () => {
+    await start(['alpha', 'beta']);
+    let releaseEarlier!: () => void;
+    const older = new Promise<void>((resolve) => {
+      releaseEarlier = resolve;
+    });
+    let first = true;
+    app.backend.answer('GetClusterWorkspaceStateForWindow', async () => {
+      const delayed = first;
+      first = false;
+      if (delayed) {
+        await older;
+      }
+      return {
+        selectedKubeconfigs: delayed ? sels('alpha', 'beta') : sels('beta'),
+        visibleClusterId: id('beta'),
+        clusters: {},
+      };
+    });
+    const loading = begin((owner) => owner.loadKubeconfigs(true));
+    await app.settle();
+    await act(async () => app.events.emit('kubeconfig:available-changed'));
+    await app.settle();
+    expect(kube().managedClusterIds).toEqual([id('beta')]);
+    releaseEarlier();
+    await finish(loading);
+    expect(kube().managedClusterIds).toEqual([id('beta')]);
+  });
+
   it('keeps this window’s active tab when the available kubeconfigs change', async () => {
     await start(['alpha', 'beta']);
     switchTo('beta');
@@ -279,6 +386,23 @@ describe('switching tabs', () => {
       expect(kube().selectedClusterIds).toEqual([id('alpha'), id('beta')]);
     }
   );
+
+  it('drops a transferred tab when membership refresh succeeds but discovery fails', async () => {
+    await start(['alpha', 'beta']);
+    const workspace = await backendWorkspace();
+    app.backend.answer('GetClusterWorkspaceStateForWindow', () => ({
+      ...workspace,
+      visibleClusterId: id('beta'),
+      selectedKubeconfigs: sels('beta'),
+    }));
+    app.backend.answer('GetKubeconfigs', () => {
+      throw new Error('discovery unavailable');
+    });
+    await finish(begin((owner) => owner.loadKubeconfigs(true)));
+    app.errors.take((record) => record.context?.context === 'loadKubeconfigs');
+    expect(kube().managedClusterIds).toEqual([id('beta')]);
+    expect(kube().selectedClusterId).toBe(id('beta'));
+  });
 
   // The backend keeps a cluster open while its kubeconfig cannot be read.
   it('starts a window whose open cluster is missing from the kubeconfig list', async () => {
@@ -560,7 +684,23 @@ describe('opening tabs', () => {
     expect((await backendWorkspace()).visibleClusterId).toBe(id('alpha'));
   });
 
-  it('reports a refused selection with the reason the backend gave', async () => {
+  it('accepts an empty window after the last tab disappears during a refused open', async () => {
+    await start(['alpha']);
+    const refusal = makeErrorStatus('BadRequest', 'selection removed') as unknown as NonNullable<
+      BackendResult<'ApplyClusterWorkspace'>['error']
+    >;
+    app.backend.answer('ApplyClusterWorkspace', (command) => ({
+      state: { selectedKubeconfigs: [], visibleClusterId: '', clusters: {} },
+      ...(command.updateSelectedKubeconfigs ? { error: refusal } : {}),
+    }));
+    await finish(begin((owner) => owner.openKubeconfig(sel('beta'))));
+    const reports = app.errors.take((record) => record.context?.context === 'openKubeconfig');
+    expect(reports.map(({ error }) => errorStatusOf(error)?.reason)).toEqual(['BadRequest']);
+    expect(kube().managedClusterIds).toEqual([]);
+    expect(kube().selectedKubeconfig).toBe('');
+  });
+
+  it('reports a refused selection and discards its pending route before checkpointing', async () => {
     await start(['alpha']);
     // The backend's errorstatus.Status: the same wire shape, with generated enum types.
     const refusal = makeErrorStatus(
@@ -572,8 +712,13 @@ describe('opening tabs', () => {
       ...(command.updateSelectedKubeconfigs ? { error: refusal } : {}),
     }));
 
+    const refuse = app.backend.hold('ApplyClusterWorkspace');
     const opening = begin((owner) => owner.openKubeconfig(sel('gamma')));
+    await app.settle();
+    await act(async () => view.owners().viewState?.onNamespaceSelect('default'));
+    expect(view.owners().viewState?.viewType).toBe('namespace');
     await act(async () => {
+      refuse();
       await expect(opening).rejects.toThrow('kubeconfig selection missing path');
     });
     await app.settle();
@@ -581,6 +726,11 @@ describe('opening tabs', () => {
     const reports = app.errors.take((record) => record.context?.context === 'openKubeconfig');
     expect(reports.map(({ error }) => errorStatusOf(error)?.reason)).toEqual(['BadRequest']);
     expect(kube().selectedKubeconfigs).toEqual(sels('alpha'));
+    expect(view.owners().viewState?.viewType).toBe('overview');
+    const saved = app.backend
+      .calls('ApplyWorkspaceCommand')
+      .flatMap(([, edit]) => edit.views?.clusters ?? []);
+    expect(saved.some((route) => route.clusterId === id('gamma'))).toBe(false);
   });
 });
 
@@ -673,8 +823,8 @@ describe('closing tabs', () => {
     await app.settle();
 
     expect(nativeCloses()).toEqual([
-      [app.windowName, id('alpha')],
-      [app.windowName, id('alpha')],
+      [app.windowName, id('alpha'), expect.any(Number)],
+      [app.windowName, id('alpha'), expect.any(Number)],
     ]);
     expect(kube().managedKubeconfigs).toEqual(sels('beta'));
     expect(membershipWrites()).toEqual([]);
@@ -707,7 +857,7 @@ describe('closing tabs', () => {
 
     expect(byClusterId).toBe(bySelection);
     await finish(notOpen);
-    expect(nativeCloses()).toEqual([[app.windowName, id('alpha')]]);
+    expect(nativeCloses()).toEqual([[app.windowName, id('alpha'), expect.any(Number)]]);
     await release(decide);
     await finish(bySelection);
   });
@@ -736,7 +886,7 @@ describe('closing tabs', () => {
     expect(kube().selectedKubeconfigs).toEqual(sels('alpha', 'beta', 'gamma'));
     expect(kube().selectedKubeconfig).toBe(sel('gamma'));
     expect((await backendWorkspace()).selectedKubeconfigs).toEqual(kube().selectedKubeconfigs);
-    expect(nativeCloses()).toEqual([[app.windowName, id('alpha')]]);
+    expect(nativeCloses()).toEqual([[app.windowName, id('alpha'), expect.any(Number)]]);
     expect(app.errors.take((record) => record.context?.context === 'closeKubeconfig')).toEqual([
       expect.objectContaining({ error: failure, kinds: ['toast'] }),
     ]);
@@ -795,14 +945,7 @@ describe('closing tabs', () => {
   it('keeps the remaining tab active when a later close is accepted first', async () => {
     await start(['alpha', 'beta', 'gamma']);
     // The backend accepts gamma's close while it still decides beta's.
-    let acceptBeta!: () => void;
-    app.backend.answer('CloseClusterView', (_window, clusterId) =>
-      clusterId === id('beta')
-        ? new Promise<boolean>((resolve) => {
-            acceptBeta = () => resolve(true);
-          })
-        : true
-    );
+    const acceptBeta = delayBetaClose();
 
     const first = begin((owner) => owner.closeKubeconfig(sel('beta')));
     await finish(begin((owner) => owner.closeKubeconfig(sel('gamma'))));
@@ -819,6 +962,24 @@ describe('closing tabs', () => {
     expect(membershipWrites()).toEqual([]);
   });
 
+  it('activates a refused tab when the other tab closed while the decision was pending', async () => {
+    await start(['alpha', 'beta'], <ClusterTabs />);
+    const refuseBeta = delayBetaClose(false);
+    await clickClose('beta');
+    await app.settle();
+    await clickClose('alpha');
+    await app.settle();
+    expect(kube().managedKubeconfigs).toEqual(sels('beta'));
+    expect(kube().selectedClusterId).toBe('');
+
+    await release(refuseBeta);
+
+    expect(kube().selectedKubeconfigs).toEqual(sels('beta'));
+    expect(kube().selectedClusterId).toBe(id('beta'));
+    expect((await backendWorkspace()).visibleClusterId).toBe(id('beta'));
+    expect(membershipWrites()).toEqual([]);
+  });
+
   it('reopens a tab the user reopened while its close was pending', async () => {
     await start(['alpha', 'beta']);
     const accept = app.backend.hold('CloseClusterView');
@@ -831,6 +992,57 @@ describe('closing tabs', () => {
     expect(kube().selectedKubeconfigs).toEqual(sels('beta', 'alpha'));
     expect(kube().selectedKubeconfig).toBe(sel('alpha'));
     expect((await backendWorkspace()).selectedKubeconfigs).toEqual(sels('beta', 'alpha'));
+  });
+
+  it.each(['open', 'replace'] as const)(
+    'keeps a later close out of a queued %s while the native reply is delayed',
+    async (action) => {
+      await start(['alpha', 'beta']);
+      const acceptBeta = delayBetaClose();
+
+      const first = begin((owner) => owner.closeKubeconfig(sel('alpha')));
+      const opening = begin((owner) =>
+        action === 'open'
+          ? owner.openKubeconfig(sel('gamma'))
+          : owner.setSelectedKubeconfigs(sels('beta', 'gamma'))
+      );
+      const second = begin((owner) => owner.closeKubeconfig(id('beta')));
+      await finish(first);
+      // Both closes committed, but beta's native window is still shutting down.
+      await release(acceptBeta);
+      await finish(second, opening);
+
+      expect(membershipWrites()).toEqual([sels('gamma')]);
+      expect(kube().managedKubeconfigs).toEqual(sels('gamma'));
+      expect((await backendWorkspace()).selectedKubeconfigs).toEqual(sels('gamma'));
+    }
+  );
+
+  it('preserves a reopen requested after a replacement and a second close', async () => {
+    await start(['alpha', 'beta']);
+    const acceptBeta = delayBetaClose();
+    const first = begin((owner) => owner.closeKubeconfig(sel('alpha')));
+    const replacing = begin((owner) => owner.setSelectedKubeconfigs(sels('gamma')));
+    const second = begin((owner) => owner.closeKubeconfig(id('beta')));
+    const reopening = begin((owner) => owner.openKubeconfig(sel('beta')));
+    await finish(first);
+    await release(acceptBeta);
+    await finish(second, replacing, reopening);
+
+    expect(kube().managedKubeconfigs).toEqual(sels('gamma', 'beta'));
+    expect(kube().selectedKubeconfig).toBe(sel('beta'));
+    expect((await backendWorkspace()).selectedKubeconfigs).toEqual(sels('gamma', 'beta'));
+  });
+
+  it('keeps tabs requested by the last replacement queued during a close', async () => {
+    await start(['alpha', 'beta']);
+    const closing = begin((owner) => owner.closeKubeconfig(sel('alpha')));
+    const first = begin((owner) => owner.setSelectedKubeconfigs(sels('gamma')));
+    const last = begin((owner) => owner.setSelectedKubeconfigs(sels('beta', 'gamma')));
+    await finish(closing, first, last);
+
+    expect(kube().managedKubeconfigs).toEqual(sels('beta', 'gamma'));
+    expect((await backendWorkspace()).selectedKubeconfigs).toEqual(sels('beta', 'gamma'));
   });
 
   it.each(['close', 'replace'] as const)(

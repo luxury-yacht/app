@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 func (s *DesktopShell) presentExpiredBetaPrompt(prompt expiredBetaPrompt) {

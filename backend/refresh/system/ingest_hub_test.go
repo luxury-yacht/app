@@ -27,6 +27,31 @@ func TestIngestHubStartLaunchesTheReflectorsWithoutWaiting(t *testing.T) {
 	require.NoError(t, hub.Shutdown())
 }
 
+// Registration starts controller and CRD workers before the generation's
+// asynchronous Start. Retirement can win that race or follow normal startup.
+func TestRetiredGenerationReleasesPreparedFeedsAndRejectsLateStart(t *testing.T) {
+	for _, phase := range []string{"prepared", "running"} {
+		t.Run(phase, func(t *testing.T) {
+			feeds := &recordingHubManager{started: make(chan struct{})}
+			manager := refresh.NewManager(nil, newIngestHub(feeds), nil, nil, nil)
+			if phase == "running" {
+				require.NoError(t, manager.Start(t.Context()))
+				<-feeds.started
+			}
+			require.NoError(t, manager.Shutdown(t.Context()))
+			require.NoError(t, manager.Shutdown(t.Context()))
+			require.Equal(t, 1, feeds.stops)
+			feeds.started = make(chan struct{})
+			require.NoError(t, manager.Start(t.Context()))
+			select {
+			case <-feeds.started:
+				t.Fatal("retired generation restarted its feed")
+			default:
+			}
+		})
+	}
+}
+
 // The health endpoint reports the owned reflectors: not synced until every
 // tracked store has settled.
 func TestIngestHubHealthTracksTheOwnedReflectors(t *testing.T) {
@@ -114,6 +139,7 @@ func TestIngestHubReportsTheReadinessOfEachNamespace(t *testing.T) {
 
 type recordingHubManager struct {
 	started        chan struct{}
+	stops          int
 	hasSynced      bool
 	readiness      refresh.ResourceReadiness
 	stores         map[schema.GroupVersionResource]*ingest.ProjectingStore
@@ -124,7 +150,7 @@ type recordingHubManager struct {
 
 func (m *recordingHubManager) Start(context.Context) { close(m.started) }
 
-func (m *recordingHubManager) Stop() {}
+func (m *recordingHubManager) Stop() { m.stops++ }
 
 func (m *recordingHubManager) HasSynced() bool { return m.hasSynced }
 

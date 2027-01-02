@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -10,6 +12,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/internal/appupdates"
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
+	"github.com/luxury-yacht/app/internal/panelwindow"
 	"github.com/stretchr/testify/require"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -187,6 +190,50 @@ func TestImportSettingsReplacesPortableSettingsAndPreservesSessionState(t *testi
 	persistenceAfter, err := os.ReadFile(persistencePath)
 	require.NoError(t, err)
 	require.Equal(t, persistenceBefore, persistenceAfter)
+}
+
+func TestImportSettingsReleasesEarlierClustersIfAnotherHasAnUnsavedPanel(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	current := defaultSettingsFile()
+	current.Kubeconfig.SearchPaths = []string{t.TempDir()}
+	current.Preferences.AppearanceMode = "dark"
+	require.NoError(t, app.Preferences.saveSettingsFile(current))
+	selections := []string{
+		filepath.Join(current.Kubeconfig.SearchPaths[0], "config") + ":dev",
+		filepath.Join(current.Kubeconfig.SearchPaths[0], "config") + ":prod",
+	}
+	app.Workspace.kubeconfigsMu.Lock()
+	app.Workspace.setSelectedKubeconfigsLocked(selections)
+	app.Workspace.kubeconfigsMu.Unlock()
+
+	var released []string
+	blocked := errors.New("pending edit")
+	app.Workspace.PanelWorkspaceDirectory().SetClusterRemovalHandlers(func(_ context.Context, clusterID string, _ context.CancelCauseFunc) (func(), error) {
+		if clusterID == clusterIDOf(selections[1]) {
+			return nil, blocked
+		}
+		return func() { released = append(released, clusterID) }, nil
+	}, nil)
+	document := settingsDataFile{
+		Format: settingsDataFormat, SchemaVersion: settingsDataSchemaVersion,
+		Preferences: settingsPreferences{AppearanceMode: "light"}, KubeconfigSearchPaths: []string{t.TempDir()},
+	}
+	data, err := json.Marshal(document)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "settings.json")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	installDataManagementDialogs(t, app, "", path)
+
+	_, err = app.DataManagement.ImportSettings()
+	require.ErrorIs(t, err, blocked)
+	require.Equal(t, []string{clusterIDOf(selections[0])}, released)
+	require.Equal(t, selections, app.Workspace.GetSelectedKubeconfigs())
+	saved, err := app.Preferences.loadSettingsFile()
+	require.NoError(t, err)
+	require.Equal(t, current.Kubeconfig.SearchPaths, saved.Kubeconfig.SearchPaths)
+	require.Equal(t, current.Preferences.AppearanceMode, saved.Preferences.AppearanceMode)
 }
 
 func TestImportSettingsRejectsWrongFormatWithoutChangingSettings(t *testing.T) {
@@ -375,10 +422,19 @@ func TestFactoryResetClearsEveryAppOwnedArtifactAndRestoresRuntimePolicyDefaults
 	app.PermissionFetchPolicy.SetPermissionFetchConcurrency(1)
 	app.ContainerLogsPolicy.SetContainerLogsPerScopeLimit(1)
 	searchPathResets := 0
-	app.DataManagement.searchPathsChanged = func() { searchPathResets++ }
+	app.DataManagement.changeSearchPaths = func(_ []string, save func() error) error { searchPathResets++; return save() }
+	resets := 0
+	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, _ ...interface{}) {
+		if name == "settings:factory-reset" {
+			require.NoDirExists(t, filepath.Dir(settingsPath))
+			require.NoDirExists(t, cachePath)
+			resets++
+		}
+	}
 
 	require.NoError(t, app.DataManagement.ClearAppState())
 	require.NoError(t, app.DataManagement.ClearAppState(), "Factory Reset must be repeatable")
+	require.Equal(t, 2, resets, "all windows must discard their local copies after each successful reset")
 
 	favoritesPath, err := app.Favorites.getFavoritesFilePath()
 	require.NoError(t, err)
@@ -397,6 +453,79 @@ func TestFactoryResetClearsEveryAppOwnedArtifactAndRestoresRuntimePolicyDefaults
 	require.Equal(t, 2, searchPathResets)
 }
 
+func TestFactoryResetRetiresWindowLayoutsBeforeReloadAndRejectsEditsFromOldPages(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	windows := app.Workspace.PanelWorkspaceDirectory()
+	names := []string{"workspace-1", "workspace-2"}
+	for _, name := range names {
+		windows.BeginWorkspacePage(name, 1)
+		_, err := windows.ApplyWorkspaceCommand(name, panelwindow.WorkspaceEdit{
+			Page: 1, Sequence: 1, GlobalTables: `{"fleet":{"pageSize":25}}`,
+		})
+		require.NoError(t, err)
+	}
+	require.NoError(t, app.DataManagement.ClearAppState())
+	for _, name := range names {
+		require.Empty(t, windows.WorkspaceWindow(name).GlobalTables)
+		_, err := windows.ApplyWorkspaceCommand(name, panelwindow.WorkspaceEdit{
+			Page: 1, Sequence: 2, GlobalTables: `{"fleet":{"pageSize":75}}`,
+		})
+		require.ErrorIs(t, err, panelwindow.ErrStaleWorkspaceEdit)
+		windows.BeginWorkspacePage(name, 2)
+		_, err = windows.ApplyWorkspaceCommand(name, panelwindow.WorkspaceEdit{
+			Page: 2, Sequence: 1, TableRevision: windows.WorkspaceWindow(name).TableRevision,
+			GlobalTables: `{"fleet":{"pageSize":50}}`,
+		})
+		require.NoError(t, err)
+	}
+}
+
+func TestFactoryResetPreservesAllOwnersUntilEveryWindowAllowsRemoval(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	updates := &fakeApplicationUpdateCoordinator{}
+	app.Updates.coordinator = updates
+	require.NoError(t, app.Preferences.saveSettingsFile(defaultSettingsFile()))
+	require.NoError(t, app.Favorites.saveFavoritesFile(&favoritesFile{
+		Favorites: []Favorite{dataManagementFavorite("kept", "Kept")},
+	}))
+	favorites, err := app.Favorites.getFavoritesFilePath()
+	require.NoError(t, err)
+	settings, err := app.Preferences.getSettingsFilePath()
+	require.NoError(t, err)
+	config := filepath.Join(t.TempDir(), "config")
+	selections := []string{config + ":red", config + ":blue"}
+	app.Workspace.kubeconfigsMu.Lock()
+	app.Workspace.setSelectedKubeconfigsLocked(selections)
+	app.Workspace.kubeconfigsMu.Unlock()
+
+	draft := errors.New("unsaved draft")
+	dirty := true
+	var released []string
+	app.Workspace.PanelWorkspaceDirectory().SetClusterRemovalHandlers(func(_ context.Context, id string, _ context.CancelCauseFunc) (func(), error) {
+		if dirty && id == clusterIDOf(selections[1]) {
+			return nil, draft
+		}
+		return func() { released = append(released, id) }, nil
+	}, nil)
+	require.ErrorIs(t, app.DataManagement.ClearAppState(), draft)
+	require.Equal(t, []string{clusterIDOf(selections[0])}, released)
+	require.Equal(t, selections, app.Workspace.GetSelectedKubeconfigs())
+	require.Zero(t, updates.resetCalls)
+	require.FileExists(t, favorites)
+	require.FileExists(t, settings)
+
+	dirty = false
+	require.NoError(t, app.DataManagement.ClearAppState())
+	require.Empty(t, app.Workspace.GetSelectedKubeconfigs())
+	require.Equal(t, 1, updates.resetCalls)
+	require.NoFileExists(t, favorites)
+	require.NoFileExists(t, settings)
+}
+
 func TestFactoryResetAttemptsIndependentOwnersAndReturnsPartialFailure(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
@@ -409,6 +538,9 @@ func TestFactoryResetAttemptsIndependentOwnersAndReturnsPartialFailure(t *testin
 	require.NoError(t, err)
 	recoveryPath := filepath.Join(filepath.Dir(favoritesPath), "update-recovery.json")
 	require.NoError(t, os.WriteFile(recoveryPath, []byte("recovery"), 0o600))
+	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, _ ...interface{}) {
+		require.NotEqual(t, "settings:factory-reset", name)
+	}
 
 	err = app.DataManagement.ClearAppState()
 
@@ -645,4 +777,29 @@ func TestImportReportsADismissedFilePickerAsCanceled(t *testing.T) {
 			require.Equal(t, DataManagementResult{Canceled: true}, favorites)
 		})
 	}
+}
+
+func TestFactoryResetFencesLateTableDefaultsAcrossWindows(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	setTestAppRuntimeReady(t, app.Lifecycle, t.Context())
+	windows := app.Workspace.PanelWorkspaceDirectory()
+	windows.BeginWorkspacePage("workspace-1", 1)
+	key := "gridtable:v1:abc123:cluster-nodes"
+	old := json.RawMessage(`{"version":3,"pageSize":75}`)
+	before := windows.TableRevision()
+	require.NoError(t, app.UIState.SetGridTablePersistence(key, old, before))
+	require.NoError(t, app.DataManagement.ClearAppState())
+	require.NoError(t, app.UIState.SetGridTablePersistence(key, old, before))
+	entries, err := app.UIState.GetGridTablePersistence()
+	require.NoError(t, err)
+	require.Empty(t, entries)
+
+	windows.BeginWorkspacePage("workspace-2", 2)
+	fresh := json.RawMessage(`{"version":3,"pageSize":100}`)
+	require.NoError(t, app.UIState.SetGridTablePersistence(key, fresh, windows.TableRevision()))
+	require.NoError(t, app.UIState.DeleteGridTablePersistence(key, before))
+	entries, err = app.UIState.GetGridTablePersistence()
+	require.NoError(t, err)
+	require.JSONEq(t, string(fresh), string(entries[key]))
 }

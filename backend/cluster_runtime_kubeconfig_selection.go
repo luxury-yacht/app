@@ -6,60 +6,42 @@ import (
 	"fmt"
 )
 
-// resolveKubeconfigSelection normalizes a requested selection and checks it
-// against discovery before workspace callers commit or connect it.
+// Resolve against one discovery snapshot so that a legacy path cannot gain
+// a second context between resolution and validation.
 func (a *ClusterRuntimeManager) resolveKubeconfigSelection(selection string) (kubeconfigSelection, error) {
-	parsed, err := a.normalizeKubeconfigSelection(selection)
-	if err != nil {
-		return kubeconfigSelection{}, err
-	}
-	if err := a.validateKubeconfigSelection(parsed); err != nil {
-		return kubeconfigSelection{}, err
-	}
-	return parsed, nil
-}
-
-// normalizeKubeconfigSelection resolves a bare path to its first discovered context.
-// An unnamed context was also saved as a bare path, so check the whole file before
-// choosing a context on the user's behalf.
-func (a *ClusterRuntimeManager) normalizeKubeconfigSelection(selection string) (kubeconfigSelection, error) {
 	parsed, err := parseKubeconfigSelection(selection)
 	if err != nil {
 		return kubeconfigSelection{}, err
 	}
-	if parsed.Context != "" {
-		return parsed, nil
-	}
-
 	a.discoveryMu.RLock()
 	defer a.discoveryMu.RUnlock()
+	if parsed.Context == "" {
+		return resolveLegacyKubeconfigPath(parsed, a.availableKubeconfigs)
+	}
 	for _, kc := range a.availableKubeconfigs {
+		if kc.Path == parsed.Path && kc.Context == parsed.Context {
+			return parsed, nil
+		}
+	}
+	return kubeconfigSelection{}, fmt.Errorf("kubeconfig context not found: %s in %s", parsed.Context, parsed.Path)
+}
+
+// A legacy bare path is usable only when the file has one named context.
+// Discovery order and current-context cannot identify a previously saved tab.
+func resolveLegacyKubeconfigPath(parsed kubeconfigSelection, available []KubeconfigInfo) (kubeconfigSelection, error) {
+	for _, kc := range available {
 		if kc.Path != parsed.Path {
 			continue
 		}
-		if kc.Context == "" {
-			return kubeconfigSelection{}, fmt.Errorf("kubeconfig %s contains an unnamed context, select a context by name", parsed.Path)
+		if kc.Context == "" || parsed.Context != "" {
+			return kubeconfigSelection{}, fmt.Errorf("select a context by name for kubeconfig %s", parsed.Path)
 		}
-		if parsed.Context == "" {
-			parsed.Context = kc.Context
-		}
+		parsed.Context = kc.Context
 	}
 	if parsed.Context == "" {
 		return kubeconfigSelection{}, fmt.Errorf("kubeconfig context not found for path: %s", parsed.Path)
 	}
 	return parsed, nil
-}
-
-// validateKubeconfigSelection ensures the selection matches a discovered kubeconfig context.
-func (a *ClusterRuntimeManager) validateKubeconfigSelection(selection kubeconfigSelection) error {
-	a.discoveryMu.RLock()
-	defer a.discoveryMu.RUnlock()
-	for _, kc := range a.availableKubeconfigs {
-		if kc.Path == selection.Path && kc.Context == selection.Context {
-			return nil
-		}
-	}
-	return fmt.Errorf("kubeconfig context not found: %s in %s", selection.Context, selection.Path)
 }
 
 // clusterIDFor identifies a cluster by its kubeconfig file and context. Hashing
@@ -93,37 +75,14 @@ func (m *ClusterRuntimeManager) readKubeconfigForClients(selection kubeconfigSel
 	defer m.kubeconfigReadMu.Unlock()
 	reading := readKubeconfig(selection)
 	clusterID := clusterMetaForSelection(selection).ID
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	reading.actionsWaited = m.actionsWaitLocked(clusterID) != nil
-	if reading.err != nil {
-		delete(m.kubeconfigEntries, clusterID)
-		if m.clusterClients[clusterID] != nil && m.actionEntries[clusterID] != reading.entries {
-			m.setActionEntriesLocked(clusterID, reading.entries)
-			m.reportKubeconfigChange([]string{selection.Path})
-		}
-		return reading
+	if m.sessions.recordKubeconfig(clusterID, &reading) {
+		m.reportKubeconfigChange([]string{selection.Path})
 	}
-	if m.kubeconfigEntries == nil {
-		m.kubeconfigEntries = make(map[string]kubeconfigEntries)
-	}
-	m.kubeconfigEntries[clusterID] = reading.entries
-	m.setActionEntriesLocked(clusterID, reading.entries)
 	return reading
 }
 
-// forgetKubeconfigEntries makes the next change of the kubeconfig count as an edit.
 func (m *ClusterRuntimeManager) forgetKubeconfigEntries(clusterID string) {
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	delete(m.kubeconfigEntries, clusterID)
-}
-
-func (m *ClusterRuntimeManager) setActionEntriesLocked(clusterID string, entries kubeconfigEntries) {
-	if m.actionEntries == nil {
-		m.actionEntries = make(map[string]kubeconfigEntries)
-	}
-	m.actionEntries[clusterID] = entries
+	m.sessions.forgetKubeconfig(clusterID)
 }
 
 // holdActions makes actions on a cluster wait for clients that use its kubeconfig as it
@@ -134,39 +93,19 @@ func (m *ClusterRuntimeManager) holdActions(selection kubeconfigSelection) {
 	m.kubeconfigReadMu.Lock()
 	defer m.kubeconfigReadMu.Unlock()
 	reading := readKubeconfig(selection)
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	m.setActionEntriesLocked(clusterMetaForSelection(selection).ID, reading.entries)
+	m.sessions.requireKubeconfig(clusterMetaForSelection(selection).ID, reading.entries)
 }
 
 // clusterClientsForAction also returns why actions have to wait for new clients, or nil.
 func (m *ClusterRuntimeManager) clusterClientsForAction(clusterID string) (clients *clusterClients, wait error) {
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	return m.clusterClients[clusterID], m.actionsWaitLocked(clusterID)
-}
-
-func (m *ClusterRuntimeManager) actionsWaitLocked(clusterID string) error {
-	clients := m.clusterClients[clusterID]
-	entries, known := m.actionEntries[clusterID]
-	switch {
-	case clients == nil || !known || entries == clients.kubeconfigEntries:
-		return nil
-	case entries == kubeconfigEntries{}:
-		return errKubeconfigUnusable
-	default:
-		return errClusterReplaced
-	}
+	return m.sessions.clientsForAction(clusterID)
 }
 
 // clientsAreOutdated reports whether work has read other kubeconfig entries than these
 // clients of the cluster, or could not build clients from them. They may ask a server
 // that the user has replaced.
 func (m *ClusterRuntimeManager) clientsAreOutdated(clusterID string, clients *clusterClients) bool {
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	latest, read := m.kubeconfigEntries[clusterID]
-	return !read || latest != clients.kubeconfigEntries
+	return m.sessions.clientsAreOutdated(clusterID, clients)
 }
 
 // kubeconfigChange says what a write of a kubeconfig means for one cluster.
@@ -189,21 +128,5 @@ func (m *ClusterRuntimeManager) compareKubeconfig(selection kubeconfigSelection)
 	defer m.kubeconfigReadMu.Unlock()
 	reading := readKubeconfig(selection)
 	clusterID := clusterMetaForSelection(selection).ID
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	waited := m.actionsWaitLocked(clusterID) != nil
-	latest, read := m.kubeconfigEntries[clusterID]
-	edited := reading.err != nil || !read || latest != reading.entries
-	current := m.actionEntries[clusterID]
-	if !edited || reading.entries.target != current.target || reading.entries.opaque != current.opaque {
-		m.setActionEntriesLocked(clusterID, reading.entries)
-	}
-	// Actions can wait for renewed credentials of the same account too.
-	waiting := m.actionsWaitLocked(clusterID) != nil
-	waitsForOther := waiting && m.clusterClients[clusterID].kubeconfigEntries.target != reading.entries.target
-	return kubeconfigChange{
-		edited:         edited,
-		replaced:       waitsForOther || latest.target != reading.entries.target,
-		actionsResumed: waited && !waiting,
-	}
+	return m.sessions.compareKubeconfig(clusterID, reading)
 }

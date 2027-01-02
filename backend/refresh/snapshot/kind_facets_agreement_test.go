@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // ownedPodFixture is a pod controlled, through the kind's real owner chain, by
@@ -37,7 +38,7 @@ var ownedPodFixtures = map[string]ownedPodFixture{
 	"Deployment": func() (*corev1.Pod, PodOwnerSources) {
 		// Deployment pods are controlled by a ReplicaSet the Deployment owns.
 		return controlledPod("apps/v1", "ReplicaSet", "owner-5d8f"), PodOwnerSources{
-			ReplicaSetOwner: func(namespace, name string) (metav1.OwnerReference, bool) {
+			ReplicaSetOwner: func(namespace, name string, _ types.UID) (metav1.OwnerReference, bool) {
 				return metav1.OwnerReference{APIVersion: "apps/v1", Kind: "Deployment", Name: "owner", Controller: ptrBool(true)}, namespace == "team-a" && name == "owner-5d8f"
 			},
 		}
@@ -58,7 +59,7 @@ var ownedPodFixtures = map[string]ownedPodFixture{
 
 func projectedPodRow(t *testing.T, pod *corev1.Pod, sources PodOwnerSources) PodSummary {
 	t.Helper()
-	projected, err := NewPodIngestProjector(ClusterMeta{ClusterID: "c-1"}, sources)(pod)
+	projected, err := fixturePodProjector(ClusterMeta{ClusterID: "c-1"}, sources)(pod)
 	require.NoError(t, err)
 	return projected.(ingest.Bundle).Table.(PodSummary)
 }

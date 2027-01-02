@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/lifecycle"
@@ -111,6 +110,7 @@ func (a *WorkspaceCoordinator) runSelectionMutationWithQueuePolicy(
 	finishDrain := a.beginSelectionMutationDrain()
 	defer finishDrain()
 
+	host := a.CtxOrBackground()
 	requestStarted := time.Now()
 	a.selectionDiagnosticsEnqueue()
 
@@ -131,6 +131,16 @@ func (a *WorkspaceCoordinator) runSelectionMutationWithQueuePolicy(
 	a.selectionWaiting.Add(-1)
 	queueWait := time.Since(requestStarted)
 	defer a.selectionMutationMu.Unlock()
+
+	// Shutdown can overtake a command while it waits. Do not commit a new
+	// membership or persist it to the retired host's profile.
+	if err := host.Err(); err != nil {
+		a.selectionDiagnosticsFinalize(selectionMutationSample{
+			queueMs: queueWait.Milliseconds(), totalMs: time.Since(requestStarted).Milliseconds(),
+			reason: reason, canceled: true,
+		})
+		return err
+	}
 
 	// Skip only for a newer replacement. Generations also advance for tab
 	// changes ahead in the queue, which say nothing about this command.
@@ -250,28 +260,22 @@ func (a *WorkspaceCoordinator) runSelectionWorkInBackground(reason string, work 
 	}()
 }
 
-func (a *WorkspaceCoordinator) selectionMutationDrainCondLocked() *sync.Cond {
-	if a.selectionMutationDrainCond == nil {
-		a.selectionMutationDrainCond = sync.NewCond(&a.selectionMutationDrainMu)
-	}
-	return a.selectionMutationDrainCond
-}
-
 func (a *WorkspaceCoordinator) beginSelectionMutationDrain() func() {
 	a.selectionMutationDrainMu.Lock()
+	if a.selectionMutationPending == 0 {
+		a.selectionMutationIdle = make(chan struct{})
+	}
 	a.selectionMutationPending++
-	a.selectionMutationDrainCondLocked()
 	a.selectionMutationDrainMu.Unlock()
 
 	return func() {
 		a.selectionMutationDrainMu.Lock()
-		if a.selectionMutationPending > 0 {
-			a.selectionMutationPending--
-		}
+		defer a.selectionMutationDrainMu.Unlock()
+		a.selectionMutationPending--
 		if a.selectionMutationPending == 0 {
-			a.selectionMutationDrainCondLocked().Broadcast()
+			close(a.selectionMutationIdle)
+			a.selectionMutationIdle = nil
 		}
-		a.selectionMutationDrainMu.Unlock()
 	}
 }
 
@@ -279,29 +283,16 @@ func (a *WorkspaceCoordinator) waitForSelectionMutationIdle(timeout time.Duratio
 	if a == nil {
 		return true
 	}
-
-	done := make(chan struct{})
-	go func() {
-		a.selectionMutationDrainMu.Lock()
-		cond := a.selectionMutationDrainCondLocked()
-		for a.selectionMutationPending > 0 {
-			cond.Wait()
-		}
-		a.selectionMutationDrainMu.Unlock()
-		close(done)
-	}()
-
-	if timeout <= 0 {
-		<-done
+	a.selectionMutationDrainMu.Lock()
+	idle := a.selectionMutationIdle
+	a.selectionMutationDrainMu.Unlock()
+	if idle == nil {
 		return true
 	}
-
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
 	select {
-	case <-done:
+	case <-idle:
 		return true
-	case <-timer.C:
+	case <-time.After(timeout):
 		return false
 	}
 }

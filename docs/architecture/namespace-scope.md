@@ -36,10 +36,14 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
 - **Namespaces domain** (`backend/refresh/snapshot/namespaces.go`): a scoped cluster gets
   one row per configured name, with no cluster permission, and Browse namespace groups
   serve the same list. A cached GET per name fills in real status or says why it cannot:
-  `not-found` (definitive) or `no-access` (a 403, so existence is unknowable).
+    `not-found` (definitive) or `no-access` (a 403, so existence is unknowable).
+    Both block actions on the Namespace object. Only `not-found` blocks
+    navigation to the scope, including from favorites, and clears a selection
+    that has gone missing. A RoleBinding can grant access to workloads
+    and events even when the Namespace GET fails.
   - Every domain has two permission gates: at registration, and again on each snapshot
-    request. An exemption must cover both, and `DomainConfig.RuntimePolicyExempt` is its
-    single declaration.
+    request. The scoped registration skips the cluster check and sets
+    `DomainConfig.RuntimePolicy` to `RuntimePolicyExempt` for subsequent reads.
   - A row says whether its signals are known. Warning Events tell an authoritative
     zero from loading and from unavailable, per namespace. Quota pressure does too, but
     with one state for the whole cluster. Workload presence is known or unknown, and only a
@@ -60,6 +64,16 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
   maintained stores. A denied namespace is skipped without blanking or blocking others.
   Restore covers only partitions whose access is confirmed, and only a cluster-wide spill
   resumes a cluster-wide reflector ([data layer](data-layer.md)).
+- **Overview and Nodes** use the registered source to determine access and readiness.
+  Retained rows require current grants for each partition, including the sources
+  of joined values. A live source needs LIST and WATCH in the same namespace,
+  or both cluster-wide for an unpartitioned reflector. Grants from different
+  namespaces cannot combine to displace the Nodes direct Pod count.
+  The direct LIST builders use `RuntimePolicyDirectList`.
+  They check LIST in each configured namespace and use actual list responses
+  for availability. An unavailable watch cannot block a direct list or add a
+  warning to its result. Both policies include per-namespace decisions in the
+  snapshot cache key.
 - **Object catalog** (`backend/objectcatalog`): collection and its permission preflight
   both run per namespace, and one forbidden namespace never fails the kind.
 - **Runtime-discovered resources**: ingest admits one watch per permitted
@@ -84,29 +98,22 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
   fresh rebuild.
 - The frontend must not refetch on save: the rebuild takes seconds and an
   immediate fetch caches the stale pre-rebuild snapshot.
-- After the rebuild the backend emits `cluster:scope:changed`. The orchestrator clears that
-  cluster's permission-denied latches (a scope rebuild is a permission change within the
-  session), restarts its streams, and the namespace list is read again.
+- After the rebuild the backend emits `cluster:scope:changed`. The renderer
+  drops retained snapshots and permission decisions for that cluster,
+  withdraws projected pages and restarts eligible watches. A peer cluster
+  keeps its own data and pending reads.
 
 ## Fail-fast contract for denied domains
 
-A refresh failure whose status reason is `Forbidden` is a settled answer
-everywhere it surfaces:
+A typed `Forbidden` answer settles the page. The orchestrator drops the
+payload and validators and marks the scope `permissionDenied`. Browse
+and typed grids discard their rows and cursor state. The table reports
+insufficient permissions even if it held a previously successful page.
 
-- The orchestrator stamps the scope `permissionDenied` and stops background
-  refetches. The stamp is separate from the stored failure, which a stream
-  start or resync clears.
-- The typed query hook reads the stamp and settles without warm-up retries;
-  the shared table shows "Insufficient permissions" (`resolveEmptyStateMessage`),
-  not a spinner or generic failure.
-- A stream permission error frame blocks that scope's streaming
-  (`refresh:resource-stream-permission-denied` → `blockStreaming`) instead of
-  resync-looping.
-
-Manual refresh re-asks; otherwise all three latches hold until that cluster's
-`cluster:scope:changed`, `cluster:permissions:changed`
-([permissions](permissions.md#refresh-permission-rules)), or auth recovery
-releases them.
+The server suppresses change-driven reads after denial. A rejected
+subscription stays terminal across transport reconnects. Manual refresh
+can ask again. A change in namespace scope or permissions starts a new
+access epoch for that cluster. See [permission revalidation](permissions.md#revalidation).
 
 ## Partitioned sources
 

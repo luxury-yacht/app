@@ -242,6 +242,58 @@ func TestLateHistoryAfterAFullSnapshotIsSent(t *testing.T) {
 	require.Equal(t, []string{"slow-old"}, entryLines(payloads[len(frames):]))
 }
 
+func TestLiveLogDenialRetiresBufferedLinesBeforeRecovery(t *testing.T) {
+	conn := newNativeLogStreamConn()
+	request := &containerLogsStream{handler: &Handler{}, conn: conn, options: Options{ScopeString: "cluster-a|default:/v1:Pod:web"}, sequence: 1}
+	pending := newPendingEntries(100, 1<<20)
+	issues := newIssueSet()
+	delivery := newContainerLogsDelivery(request, pending, issues, nil)
+	delivery.sent = newSentLines(2, 1<<20)
+	delivery.sent.add([]Entry{{Pod: "web", Container: "app", Timestamp: "2026-01-01T00:00:00Z"}})
+	pending.add(Entry{Pod: "web", Container: "app", Line: "stale"})
+	pending.add(Entry{Pod: "web", Container: "sidecar", Line: "peer", Timestamp: "2026-01-01T00:00:01Z"})
+	// An open failure can reach the wire before the pending batch timer fires.
+	<-pending.notify
+	denied := containerlogs.TargetIssue{Pod: "web", Container: "app", State: containerlogs.IssueForbidden}
+	issues.set("web/app", denied)
+	issues.set("web/app", containerlogs.TargetIssue{Pod: "web", Container: "app", State: containerlogs.IssueFailed})
+	require.False(t, delivery.step(t.Context(), deliveryEvents{warnings: newWarningUpdates()}))
+	require.False(t, delivery.flush())
+	payloads := conn.waitForPayloads(t, 1)
+	require.True(t, delivery.sent.floor().IsZero(), "the revoked line must not constrain future history reads")
+	require.Equal(t, []string{"peer"}, entryLines(payloads))
+	require.NotNil(t, payloads[0].Issues)
+	require.Equal(t, []containerlogs.TargetIssue{denied}, *payloads[0].Issues)
+
+	// Conversely a full batch may be sent before the delivery loop takes
+	// the notification that the log stream has successfully reopened.
+	issues.clear("web/app")
+	pending.add(Entry{Pod: "web", Container: "app", Line: "recovered"})
+	require.False(t, delivery.flush())
+	resumed := conn.waitForPayloads(t, len(payloads)+1)[len(payloads):]
+	require.NotNil(t, resumed[0].Issues)
+	require.Empty(t, *resumed[0].Issues)
+	require.Equal(t, []string{"recovered"}, entryLines(resumed))
+}
+
+func TestLogSnapshotSkipsDeniedHistoryOnlyForTheAffectedTarget(t *testing.T) {
+	conn := newNativeLogStreamConn()
+	request := &containerLogsStream{handler: &Handler{}, conn: conn, options: Options{ScopeString: "cluster-a|default:apps/v1:Deployment:web"}, sequence: 1}
+	pending := newPendingEntries(100, 1<<20).collectHistory(100, 1<<20)
+	issues := newIssueSet()
+	delivery := newContainerLogsDelivery(request, pending, issues, nil)
+	pending.add(Entry{Pod: "web-1", Container: "app", Line: "denied"})
+	pending.add(Entry{Pod: "web-2", Container: "app", Line: "peer"})
+	issues.set("web-1/app", containerlogs.TargetIssue{Pod: "web-1", Container: "app", State: containerlogs.IssueForbidden})
+	issues.set("web-1/app", containerlogs.TargetIssue{Pod: "web-1", Container: "app", State: containerlogs.IssueFailed})
+	issues.set("web-2/app", containerlogs.TargetIssue{Pod: "web-2", Container: "app", State: containerlogs.IssueFailed})
+	require.True(t, delivery.writeSnapshot())
+	payloads := conn.waitForPayloads(t, 1)
+	require.Equal(t, []string{"peer"}, entryLines(payloads))
+	require.NotNil(t, payloads[0].Issues)
+	require.Len(t, *payloads[0].Issues, 2)
+}
+
 // Entries lost to a full buffer are reported as one warning whose count grows.
 func TestDeliveryReportsDroppedEntriesAsOneWarning(t *testing.T) {
 	conn := newNativeLogStreamConn()
@@ -550,4 +602,42 @@ func TestPerTabLimitChangeDuringSelectionIsNotMissed(t *testing.T) {
 	}
 	session := twoContainerSession(t, limit, nil)
 	require.Eventually(t, func() bool { return session.shows("sidecar line") }, 4*time.Second, 5*time.Millisecond)
+}
+
+// A slow peer can hold the initial snapshot across a retry. Even a successful
+// retry must retire previously buffered lines before publishing new history.
+func TestResumedLogRevocationPrecedesRegrant(t *testing.T) {
+	attempts := 0
+	session := startLogSession(t, sessionSetup{
+		request: Request{Scope: "cluster-a|default:/v1:Pod:web-0", MaxEntries: 50, Resume: []ResumePoint{
+			{Pod: "web-0", Container: "app", Timestamp: resumeAt(time.Millisecond), Lines: []string{"old"}},
+			{Pod: "web-0", Container: "sidecar", Timestamp: resumeAt(time.Millisecond), Lines: []string{"peer"}},
+		}},
+		objects: []runtime.Object{runningPod("web-0", "app", "sidecar")},
+		respond: func(opts *corev1.PodLogOptions) logResponse {
+			if opts.Container == "sidecar" {
+				return logResponse{hang: true}
+			}
+			attempts++
+			if attempts == 1 {
+				return logResponse{status: 403, body: `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403}`}
+			}
+			return logResponse{
+				body:     buildContainerLogsStream(resumeOrigin, []time.Duration{time.Millisecond, time.Second}, []string{"old", "recovered"}),
+				holdOpen: true,
+			}
+		},
+	})
+	frames := session.snapshot(t)
+	require.True(t, frames[0].Resumed)
+	require.NotNil(t, frames[0].Issues)
+	require.Equal(t, containerlogs.IssueForbidden, (*frames[0].Issues)[0].State)
+	require.Empty(t, entryLines(frames))
+	require.Eventually(t, func() bool { return session.shows("recovered") }, 4*time.Second, 10*time.Millisecond)
+	require.True(t, session.shows("old"), "the authorized retry must restore history the client discarded")
+	requests := session.requestsFor("app")
+	require.Len(t, requests, 2)
+	require.NotNil(t, requests[0].since)
+	require.Nil(t, requests[1].since, "the denied resume point no longer describes the client's buffer")
+	require.Equal(t, int64(50), requests[1].tail)
 }

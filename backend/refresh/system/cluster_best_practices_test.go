@@ -181,8 +181,8 @@ func TestBestPracticesRingWhenAStoreFirstSyncsEmpty(t *testing.T) {
 // probe check is skipped with a notice and the rest is served.
 func TestBestPracticesWaitForServicesUnlessTheyCantBeListed(t *testing.T) {
 	readiness := domainReadinessResources(domainRegistrations(context.Background(), registrationDeps{cfg: Config{}}))
-	require.Contains(t, readiness["cluster-best-practices"], "core/services")
-	require.Contains(t, readiness["cluster-best-practices"], "policy/poddisruptionbudgets")
+	require.Contains(t, readiness["cluster-best-practices"].Blocking, "core/services")
+	require.Contains(t, readiness["cluster-best-practices"].Blocking, "policy/poddisruptionbudgets")
 
 	h := newIngestHarnessDenying(t, []string{"services"})
 	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "ns-a", ResourceVersion: "1"}}
@@ -200,7 +200,7 @@ func TestBestPracticesWaitForServicesUnlessTheyCantBeListed(t *testing.T) {
 }
 
 // Findings survive a restart from spill, the join checks included: the
-// Service store spills the selector on its Practices half and the restored
+// Service store spills the selector on its selection facts and the restored
 // stores seed the index.
 func TestBestPracticesSurviveSpillRestore(t *testing.T) {
 	server := newReflectorAPIServer(t)

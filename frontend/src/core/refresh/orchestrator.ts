@@ -6,7 +6,7 @@
  */
 
 import { errorStatusOf } from '@utils/errorStatus';
-import { type AppEvents, eventBus } from '@/core/events';
+import { eventBus } from '@/core/events';
 import {
   APP_LOG_SOURCES,
   type AppLogsClusterMeta,
@@ -15,7 +15,8 @@ import {
 } from '@/core/logging/appLogsClient';
 import { getPreference, subscribePreference } from '@/core/settings/appPreferences';
 import { compareUtf16Strings } from '@/shared/utils/sort';
-import { fetchSnapshot, type Snapshot, setMetricsActive } from './client';
+import { fetchSnapshot, type Snapshot, setMetricsActive, waitForManualRefresh } from './client';
+import { onClusterAccessChange } from './clusterAccess';
 import { clusterReadiness } from './clusterReadiness';
 import { describeScopeForLog, parseClusterScope } from './clusterScope';
 import { registerDefaultRefreshDomains } from './domainRegistrations';
@@ -38,20 +39,18 @@ import {
   type RefreshDemand,
 } from './refreshRuntime';
 import { normalizeRefreshDomainScope } from './scopeNormalization';
-import { buildClusterRefreshScope, hasOneShotQuery, tryParseRefreshScope } from './scopeSelector';
+import { tryParseRefreshScope } from './scopeSelector';
 import { mergePollingListPayload } from './snapshotMerge';
 import {
   type DomainSnapshotState,
-  getRefreshState,
   getScopedDomainState,
   markPendingRequest,
   resetAllScopedDomainStates,
-  resetPermissionDeniedScopedDomainStates,
+  resetClusterSnapshots,
   resetScopedDomainState,
   setScopedDomainState,
 } from './store';
 import {
-  doorbellPollingContinues,
   isSupportedDomain as isDoorbellStreamDomain,
   isResourceStreamDomain,
 } from './streaming/resourceStreamDomains';
@@ -61,39 +60,36 @@ import type { DomainPayloadMap, RefreshDomain } from './types';
 
 type DomainFetchOptions = {
   intent: RefreshIntent;
-  // One-shot page readers share work, including when initiated by the user.
-  coalesce?: boolean;
+  manualJobSubmitted?: boolean;
+  // A manual watch has already run its job before the finite read takes over.
+  finiteDelivery?: boolean;
   correlationId?: string;
   signal?: AbortSignal;
-  // Scheduler-owned reconciliation. Query-only leases turn this into a
-  // current-page invalidation instead of fetching an unused base snapshot.
-  queryReconcile?: boolean;
 };
 
-type ReplayOptions = Pick<DomainFetchOptions, 'intent' | 'queryReconcile' | 'coalesce'>;
+type ReplayOptions = Pick<DomainFetchOptions, 'intent' | 'manualJobSubmitted'>;
+
+export const CATALOG_WARMUP_RETRY_MS = 1000;
 
 const isUserIntent = (options: { intent: RefreshIntent }): boolean => options.intent === 'user';
 
-// A doorbell-triggered read bypasses the skip-while-stream-healthy gate: the
-// signal IS the stream's refresh.
-const isSignalIntent = (options: { intent: RefreshIntent }): boolean =>
-  options.intent === 'stream-signal';
-
-// A poll that outlives its contract timeout is a failed read, not a
-// cancellation: its abort carries this reason so failure handling can tell an
-// expired deadline from an owner cancelling the read.
-class RefreshDeadlineError extends Error {
-  constructor(domain: RefreshDomain, seconds: number) {
-    super(`${domain} refresh timed out after ${seconds} s`);
-    this.name = 'TimeoutError';
+const finiteDeliveryOutcome = (domain: RefreshDomain, scope: string) => {
+  const page = getScopedDomainState(domain, scope);
+  if (page.permissionDenied) {
+    return 'denied';
   }
-}
+  if (page.status === 'error') {
+    return 'failed';
+  }
+  return domain === 'catalog' && getScopedDomainState(domain, scope).data?.loading
+    ? 'warming'
+    : 'settled';
+};
 
 type ScopedFetchExecution<K extends RefreshDomain> = {
   runtime: ClusterRefreshRuntime;
   scope: string;
   previousState: DomainSnapshotState<DomainPayloadMap[K]>;
-  complete: () => void;
   controller: AbortController;
   requestId: number;
   contextVersion: number;
@@ -141,22 +137,62 @@ class RefreshOrchestrator {
     subscribePreference('autoRefreshEnabled', this.handleAutoRefreshChanged);
     eventBus.on('app:visibility-hidden', this.handleDocumentHidden);
     eventBus.on('app:visibility-visible', this.handleDocumentVisible);
-    eventBus.on('refresh:resource-stream-drift', this.handleResourceStreamDrift);
-    eventBus.on(
-      'refresh:resource-stream-permission-denied',
-      this.handleResourceStreamPermissionDenied
+    resourceStreamManager.onResult(
+      (domain, scope, delivery) => {
+        const runtime = this.getExistingRuntimeForScope(scope);
+        if (
+          !runtime?.hasScopedDemand(domain, scope, 'snapshot') ||
+          !this.shouldStreamScope(domain, scope)
+        ) {
+          return;
+        }
+        if ('pending' in delivery) {
+          setScopedDomainState(domain, scope, (prev) => ({
+            ...prev,
+            status: prev.data ? 'updating' : 'initialising',
+            error: null,
+          }));
+          return;
+        }
+        if ('error' in delivery) {
+          this.commitError(
+            domain,
+            { scope, runtime },
+            { intent: 'stream-signal', correlationId: delivery.correlationId },
+            delivery.error
+          );
+          return;
+        }
+        this.applySnapshot(
+          domain,
+          delivery.snapshot as Snapshot<DomainPayloadMap[typeof domain]>,
+          undefined,
+          Boolean(delivery.manual),
+          scope
+        );
+      },
+      async (domain, scope, { signal, fresh, correlationId }) => {
+        if (!this.shouldStreamScope(domain, scope)) {
+          return 'settled';
+        }
+        await this.performFetch(domain, scope, {
+          intent: fresh ? 'user' : 'background',
+          finiteDelivery: true,
+          signal,
+          correlationId,
+        });
+        return signal.aborted ? 'settled' : finiteDeliveryOutcome(domain, scope);
+      }
     );
-    eventBus.on('refresh:resource-stream-health', this.handleResourceStreamHealth);
-    eventBus.on('refresh:stream-signal', this.handleStreamSignal);
-    eventBus.on('cluster:auth:failed', this.handleClusterAuthFailed);
+    eventBus.on('cluster:auth:recovering', this.handleClusterAuthUnavailable);
+    eventBus.on('cluster:auth:failed', this.handleClusterAuthUnavailable);
     eventBus.on('cluster:auth:recovered', this.handleClusterAuthRecovered);
-    eventBus.on('cluster:scope-changed', this.handleClusterScopeChanged);
-    eventBus.on('cluster:permissions-changed', this.handleClusterScopeChanged);
+    onClusterAccessChange(this.handleClusterScopeChanged);
     clusterReadiness.onBecameServiceable((clusterId) =>
       this.handleClusterBecameServiceable(clusterId)
     );
     clusterReadiness.onForegroundActivationStarted((clusterId) =>
-      this.handleForegroundActivationStarted(clusterId)
+      this.suspendClusterReads(clusterId)
     );
     // Emit a single log so operators can confirm streaming config at runtime.
     logInfo('[refresh] resource streaming enabled (mode=active, domains=all)');
@@ -190,42 +226,49 @@ class RefreshOrchestrator {
       domain,
       scope,
       intents: [options.intent],
-      queryReconcile: Boolean(options.queryReconcile),
-      ...(options.coalesce ? { coalesce: true } : {}),
+      manualJobSubmitted: options.manualJobSubmitted,
     });
   }
 
-  private handleForegroundActivationStarted(clusterId: string): void {
+  private suspendClusterReads(clusterId: string): void {
     const runtime = this.clusterRuntimes.get(clusterId);
     if (!runtime) {
       return;
     }
+    runtime.deferWatchReads();
     this.stopRuntimeStreaming(runtime, false);
+    if (runtime.isAuthAvailable()) {
+      runtime.suspendQueries();
+    } else {
+      runtime.cancelQueries();
+    }
     runtime.forEachInFlight((details, key) => {
-      if (details.scope && this.isScopedDomainEnabledInternal(details.domain, details.scope)) {
+      if (
+        details.intent !== 'user' &&
+        runtime.hasScopedDemand(details.domain, details.scope, 'snapshot')
+      ) {
         // Visible work replays with its original intent; background polls drop.
         this.recordPendingClusterReadiness(details.domain, details.scope, {
           intent: details.intent,
-          coalesce: details.coalesce,
         });
-        if (details.trailingStreamSignal) {
-          this.recordPendingClusterReadiness(details.domain, details.scope, {
-            intent: 'stream-signal',
-          });
-        }
       }
       this.teardownInFlight(runtime, key, details);
     });
   }
 
   private handleClusterBecameServiceable(clusterId: string): void {
-    const pending = this.clusterRuntimes.get(clusterId)?.takeDeferredReadinessRequests() ?? [];
-    for (const request of pending) {
+    // Authentication and lifecycle notifications can arrive in either order.
+    const runtime = this.clusterRuntimes.get(clusterId);
+    if (!runtime?.isAuthAvailable() || !clusterReadiness.isServiceable(clusterId)) {
+      return;
+    }
+    runtime.resumeQueries();
+    for (const request of runtime.takeDeferredReadinessRequests()) {
       this.replayDeferredRequest(clusterId, request);
     }
     // Snapshotless streams have no queued fetch to wake them. Re-evaluate all
     // retained streaming leases whenever the activation hold is released.
-    this.handleStreamingScopeChanges();
+    this.handleStreamingScopeChanges([runtime]);
   }
 
   private replayDeferredRequest(clusterId: string, request: PendingClusterReadinessRequest): void {
@@ -242,8 +285,8 @@ class RefreshOrchestrator {
       });
       return;
     }
-    // While auto-refresh is off only foreground and user reads replay; the
-    // scope's streams and polls reconcile the rest once it resumes.
+    // Only foreground and user reads replay during a pause. Streams
+    // reconcile the remaining leases when passive work resumes.
     const intent = strongestIntent(
       request.intents.filter((candidate) => this.intentRuns(candidate))
     );
@@ -252,8 +295,7 @@ class RefreshOrchestrator {
     }
     void this.fetchScopedDomain(domain, scope, {
       intent,
-      ...(request.coalesce ? { coalesce: true } : {}),
-      queryReconcile: request.queryReconcile,
+      manualJobSubmitted: request.manualJobSubmitted,
     }).catch((error) => {
       logWarning(
         `[refresh] deferred ${domain} fetch after its cluster became serviceable failed: ${
@@ -318,9 +360,7 @@ class RefreshOrchestrator {
       await Promise.all(
         (runtime?.getLeasedScopes() ?? [])
           .filter(({ domain }) => !this.configs.get(domain)?.streaming?.snapshotless)
-          .map(({ domain, scope }) =>
-            this.fetchScopedDomain(domain, scope, { intent: 'user', queryReconcile: true })
-          )
+          .map(({ domain, scope }) => this.fetchScopedDomain(domain, scope, { intent: 'user' }))
       );
       eventBus.emit('refresh:complete', { name, isManual: true, success: true });
     } catch (error) {
@@ -365,6 +405,7 @@ class RefreshOrchestrator {
       .then(() => {
         if (
           !this.isRuntimeCurrent(runtime) ||
+          !runtime.hasStreamingReady(domain, normalizedScope) ||
           !this.isScopedDomainEnabledInternal(domain, normalizedScope)
         ) {
           return;
@@ -529,13 +570,13 @@ class RefreshOrchestrator {
         runtime,
         changed: activationChanged,
       });
-      this.schedulePoll(domain, normalizedScope);
+
       return;
     }
     if (demand === 'snapshot' && !hadSnapshotDemand) {
       const streaming = this.getConfig(domain).streaming;
       if (streaming) {
-        this.reconcileInitialStreamingSnapshot(domain, normalizedScope, streaming);
+        this.reconcileScopeStream(domain, normalizedScope, streaming);
       }
     }
   }
@@ -559,11 +600,18 @@ class RefreshOrchestrator {
       options?.demand ?? 'snapshot'
     );
     if (!lastLease) {
+      const stream = this.getConfig(domain).streaming;
+      if (stream) {
+        this.reconcileScopeStream(domain, normalizedScope, stream);
+      }
       return;
     }
-    this.cancelPoll(runtime, domain, normalizedScope);
     this.disableScopedDomain(domain, normalizedScope, {
-      preserveState: Boolean(options?.preserveState) && !resetOnRelease,
+      // The runtime still blocks automatic reads after release. Keep the
+      // corresponding denial visible until that decision can be revisited.
+      preserveState:
+        runtime.isPermissionDenied(domain, normalizedScope) ||
+        (Boolean(options?.preserveState) && !resetOnRelease),
     });
     if (resetOnRelease) {
       this.resetScopedDomain(domain, normalizedScope);
@@ -577,7 +625,11 @@ class RefreshOrchestrator {
     if (!normalizedScope) {
       return;
     }
-    if (this.getRuntimeForScope(normalizedScope).deferResetUntilReleased(domain, normalizedScope)) {
+    const runtime = this.getRuntimeForScope(normalizedScope);
+    if (
+      runtime.isPermissionDenied(domain, normalizedScope) ||
+      runtime.deferResetUntilReleased(domain, normalizedScope)
+    ) {
       return;
     }
     // A stream owner can keep a stopped scope's data for a remount and would
@@ -603,15 +655,6 @@ class RefreshOrchestrator {
     return { streaming, scope: normalizedScope };
   }
 
-  async refreshStreamingDomainOnce(domain: RefreshDomain, scope: string): Promise<void> {
-    const target = this.getStreamingTarget(domain, scope);
-    if (target.streaming.refreshOnce) {
-      await target.streaming.refreshOnce(target.scope);
-      return;
-    }
-    await this.restartStreamingDomain(domain, target.scope);
-  }
-
   async restartStreamingDomain(domain: RefreshDomain, scope: string): Promise<void> {
     const target = this.getStreamingTarget(domain, scope);
     this.stopStreamingScope(domain, target.scope, target.streaming, false);
@@ -621,40 +664,6 @@ class RefreshOrchestrator {
   isStreamingDomain(domain: RefreshDomain): boolean {
     const config = this.configs.get(domain);
     return Boolean(config?.streaming);
-  }
-
-  // Public for diagnostics: a drift-blocked scope polls until an app-level
-  // reset and must be labeled distinctly from a self-healing fallback.
-  isStreamingBlocked(domain: RefreshDomain, scope?: string): boolean {
-    if (!isResourceStreamDomain(domain) || !scope) {
-      return false;
-    }
-    return this.getRuntimeForScope(scope).isStreamingBlocked(domain, scope);
-  }
-
-  private isStreamingActive(domain: RefreshDomain, scope: string): boolean {
-    return this.getRuntimeForScope(scope).isStreamingActive(domain, scope);
-  }
-
-  // Resource stream health gates polling so snapshots stay active until delivery resumes.
-  // Driven by the doorbell descriptor table (resource tables + catalog/events/namespaces
-  // doorbells) so a new doorbell domain cannot silently keep polling here.
-  private isStreamingHealthy(domain: RefreshDomain, scope?: string): boolean {
-    if (!scope) {
-      return false;
-    }
-    // Poll-augmented doorbell domains (cluster-overview): the doorbell's
-    // signal source is not guaranteed to ever fire (metric doorbells ring
-    // only on successful collections), so a healthy stream must NOT suppress
-    // their polls — report not-healthy to the fetch gate; signals still
-    // deliver and refetch through the stream subscription.
-    if (doorbellPollingContinues(domain)) {
-      return false;
-    }
-    if (isDoorbellStreamDomain(domain)) {
-      return resourceStreamManager.isHealthy(domain, scope);
-    }
-    return false;
   }
 
   private shouldStreamScope(domain: RefreshDomain, scope?: string): boolean {
@@ -667,14 +676,14 @@ class RefreshOrchestrator {
     scope?: string
   ): 'now' | 'once-serviceable' | 'never' {
     const trimmed = scope?.trim() ?? '';
-    if (!trimmed || !getPreference('autoRefreshEnabled')) {
+    if (!trimmed || this.isPassiveWorkPaused() || !tryParseRefreshScope(domain, trimmed)) {
       return 'never';
     }
-    // One-shot query scopes are never streaming targets, for ANY domain: event
-    // queries share the singleton named stream with the parameterless base
-    // scope and would churn it on every query.
-    const parsed = tryParseRefreshScope(domain, trimmed);
-    if (!parsed || hasOneShotQuery(parsed) || this.isStreamingBlocked(domain, trimmed)) {
+    const runtime = this.getRuntimeForScope(trimmed);
+    if (runtime.isPermissionDenied(domain, trimmed)) {
+      return 'never';
+    }
+    if (domain !== 'container-logs' && !runtime.hasScopedDemand(domain, trimmed, 'snapshot')) {
       return 'never';
     }
     // No stream can be established while the scope's cluster backend is still
@@ -698,6 +707,8 @@ class RefreshOrchestrator {
   }
 
   private stopRuntimeStreaming(runtime: ClusterRefreshRuntime, reset: boolean): void {
+    // A paused watch can still own a manual job even without a subscription.
+    runtime.forEachScopedDomain((domain, scope) => runtime.retireManualWatch(domain, scope));
     runtime.resetAllStreamStartRetries().forEach((timer) => {
       globalThis.clearTimeout(timer);
     });
@@ -720,9 +731,10 @@ class RefreshOrchestrator {
   private startStreamingScope(
     domain: RefreshDomain,
     scope: string,
-    streaming: StreamingRegistration
+    streaming: StreamingRegistration,
+    correlationId?: string
   ): Promise<void> {
-    if (!this.isScopeClusterServiceable(scope)) {
+    if (!this.shouldStreamScope(domain, scope)) {
       return Promise.resolve();
     }
     if (!this.isScopedDomainEnabledInternal(domain, scope)) {
@@ -734,7 +746,9 @@ class RefreshOrchestrator {
     }
     this.clearTimer(runtime.takeStreamStartRetry(domain, scope));
 
-    const startPromise = streaming.start(scope);
+    // A read started while paused must not overwrite a resumed subscription.
+    this.cancelInFlightForScopedDomain(domain, scope);
+    const startPromise = streaming.start(scope, correlationId);
     runtime.beginStreamingStart(domain, scope, startPromise);
 
     startPromise
@@ -770,9 +784,6 @@ class RefreshOrchestrator {
       return;
     }
     this.clearTimer(runtime.resetStreamStartRetry(domain, scope));
-    // A newly subscribed notify-only stream needs one bounded snapshot so a
-    // quiet or permission-denied scope can settle without waiting for polling.
-    this.reconcileInitialStreamingSnapshot(domain, scope, streaming);
   }
 
   private failStreamingStart(
@@ -830,29 +841,6 @@ class RefreshOrchestrator {
     }
   }
 
-  private reconcileInitialStreamingSnapshot(
-    domain: RefreshDomain,
-    scope: string,
-    streaming: StreamingRegistration
-  ): void {
-    const runtime = this.getRuntimeForScope(scope);
-    const leaseAllowsSnapshot =
-      !runtime.hasScopedLease(domain, scope) || runtime.hasScopedDemand(domain, scope, 'snapshot');
-    if (
-      !leaseAllowsSnapshot ||
-      streaming.snapshotless ||
-      // A read already started for this lease supplies the initial snapshot.
-      // Only a real signal during that read needs to queue a trailing fetch.
-      runtime.getInFlight(domain, scope) ||
-      getScopedDomainState(domain, scope).data
-    ) {
-      return;
-    }
-    void this.performFetch(domain, scope, { intent: 'stream-signal' }).catch(() => {
-      // Failures land in the scoped state via performFetch's own path.
-    });
-  }
-
   private stopStreamingScope(
     domain: RefreshDomain,
     scope: string,
@@ -886,7 +874,6 @@ class RefreshOrchestrator {
     }
 
     runtime.markStreamingStopped(domain, scope);
-    runtime.clearStreamHealth(domain, scope);
     streaming.stop?.(scope, { reset });
     if (reset) {
       resetScopedDomainState(domain, scope);
@@ -937,22 +924,23 @@ class RefreshOrchestrator {
 
   private abortAllInFlight(): void {
     this.forEachRuntime((runtime) => {
+      runtime.cancelQueries();
       runtime.forEachInFlight((details, key) => {
         this.teardownInFlight(runtime, key, details);
       });
     });
   }
 
-  private clearAllBlockedStreaming(): void {
-    this.forEachRuntime((runtime) => runtime.clearBlockedStreaming());
-  }
-
-  private clearAllStreamHealth(): void {
-    this.forEachRuntime((runtime) => runtime.clearAllStreamHealth());
-  }
-
   private resetRuntimePermissionEpoch(runtime: ClusterRefreshRuntime): void {
     runtime.resetPermissionEpoch().forEach(({ domain, scope }) => {
+      // A paused page has no stream to recheck its denial after a login.
+      // Merge its read with any outstanding Refresh Now for the same address.
+      if (
+        getScopedDomainState(domain, scope).permissionDenied &&
+        runtime.hasScopedDemand(domain, scope, 'snapshot')
+      ) {
+        runtime.deferUntilClusterReady({ domain, scope, intents: ['foreground'] });
+      }
       setScopedDomainState(domain, scope, (previous) => ({
         ...previous,
         permissionDenied: false,
@@ -970,7 +958,7 @@ class RefreshOrchestrator {
     // set, so snapshot/stream scopes that carry retained data but no polling lease — e.g.
     // cluster-events, polling disabled — are cleaned up too. forEachScopedDomain only sees
     // enabled leases, so it would leave those orphaned for a closed cluster.
-    this.resetScopedStatesForRemovedClusters(connected);
+    resetClusterSnapshots((id) => !connected.has(id));
     this.errorNotifier.clearRemovedClusters(connected);
     Array.from(this.clusterRuntimes.entries()).forEach(([clusterId, runtime]) => {
       if (connected.has(clusterId)) {
@@ -978,7 +966,7 @@ class RefreshOrchestrator {
       }
 
       this.stopRuntimeStreaming(runtime, true);
-      this.cancelRuntimePolls(runtime);
+
       runtime.forEachInFlight((details, key) => {
         this.teardownInFlight(runtime, key, details);
       });
@@ -990,29 +978,18 @@ class RefreshOrchestrator {
     this.updateMetricsDemand();
   }
 
-  // resetScopedStatesForRemovedClusters clears the global scoped-domain state of every scope
-  // whose cluster is absent from the connected set. A scope with no cluster id belongs to
-  // the coordinator runtime (not a cluster) and is left untouched.
-  private resetScopedStatesForRemovedClusters(connected: Set<string>): void {
-    const { scopedDomainEntries } = getRefreshState();
-    (Object.keys(scopedDomainEntries) as RefreshDomain[]).forEach((domain) => {
-      (scopedDomainEntries[domain] ?? []).forEach(([scope]) => {
-        const { clusterId } = parseClusterScope(scope);
-        if (clusterId && !connected.has(clusterId)) {
-          resetScopedDomainState(domain, scope);
-        }
-      });
-    });
-  }
-
-  // Diagnostics: whether a scope's poll runs and how often. `off` covers
-  // domains that never poll and scopes no consumer leases.
+  // Only an exact result subscription can have a server refresh interval.
+  // A query lease on a selector does not subscribe to its base snapshot.
   getPollingStatus(
     domain: RefreshDomain,
     scope: string | undefined
   ): { state: 'scheduled' | 'paused' | 'off'; intervalMs: number | null } {
     const runtime = scope ? this.getExistingRuntimeForScope(scope) : undefined;
-    if (!scope || !this.isPolledDomain(domain) || !runtime?.hasScopedLease(domain, scope)) {
+    if (
+      !scope ||
+      !getRefreshDomainDescriptor(domain).timing.periodic ||
+      !runtime?.hasScopedDemand(domain, scope, 'snapshot')
+    ) {
       return { state: 'off', intervalMs: null };
     }
     const intervalMs = getRefreshDomainDescriptor(domain).timing.interval;
@@ -1028,178 +1005,76 @@ class RefreshOrchestrator {
     return !getPreference('autoRefreshEnabled') || this.documentHidden;
   }
 
-  // Auto-refresh off pauses passive reads; foreground and user reads still run.
   private intentRuns(intent: RefreshIntent): boolean {
-    return getPreference('autoRefreshEnabled') || runsWhilePaused(intent);
+    return !this.isPassiveWorkPaused() || runsWhilePaused(intent);
   }
 
-  // Every leased scope polls at its contract interval, except stream-only
-  // domains, which have no snapshot to read. The poll's read decides whether a
-  // healthy stream makes it unnecessary.
-  private isPolledDomain(domain: RefreshDomain): boolean {
-    const config = this.configs.get(domain);
-    return Boolean(config && !config.streaming?.snapshotless);
-  }
-
-  private schedulePoll(domain: RefreshDomain, scope: string): void {
-    const runtime = this.getRuntimeForScope(scope);
-    this.cancelPoll(runtime, domain, scope);
-    if (
-      !this.isPolledDomain(domain) ||
-      this.isPassiveWorkPaused() ||
-      !runtime.hasScopedLease(domain, scope)
-    ) {
-      return;
-    }
-    const { interval } = getRefreshDomainDescriptor(domain).timing;
-    const timer = globalThis.setTimeout(() => {
-      void this.runPoll(runtime, domain, scope);
-    }, interval);
-    runtime.setPollTimer(domain, scope, timer);
-  }
-
-  private cancelPoll(runtime: ClusterRefreshRuntime, domain: RefreshDomain, scope: string): void {
-    const timer = runtime.takePollTimer(domain, scope);
-    if (timer !== undefined) {
-      globalThis.clearTimeout(timer);
-    }
-  }
-
-  private cancelRuntimePolls(runtime: ClusterRefreshRuntime): void {
-    runtime.takeAllPollTimers().forEach((timer) => {
-      globalThis.clearTimeout(timer);
-    });
-  }
-
-  // Applies a pause change: cancels every poll, then re-arms leased scopes
-  // unless passive work is paused.
-  private reschedulePolls(): void {
-    this.forEachRuntime((runtime) => {
-      this.cancelRuntimePolls(runtime);
-      runtime.getLeasedScopes().forEach(({ domain, scope }) => {
-        this.schedulePoll(domain, scope);
-      });
-    });
-  }
-
-  private async runPoll(
-    runtime: ClusterRefreshRuntime,
-    domain: RefreshDomain,
-    scope: string
-  ): Promise<void> {
-    runtime.takePollTimer(domain, scope);
-    if (!this.isRuntimeCurrent(runtime) || !runtime.hasScopedLease(domain, scope)) {
-      return;
-    }
-    const controller = new AbortController();
-    const timeoutSeconds = getRefreshDomainDescriptor(domain).timing.timeout;
-    const timeout = globalThis.setTimeout(
-      () => controller.abort(new RefreshDeadlineError(domain, timeoutSeconds)),
-      timeoutSeconds * 1000
-    );
-    try {
-      await this.fetchScopedDomain(domain, scope, {
-        intent: 'background',
-        queryReconcile: true,
-        signal: controller.signal,
-      });
-    } catch (error) {
-      const { text, cluster } = describeScopeForLog(scope);
-      logWarning(
-        `[refresh] ${domain} poll failed (${text}): ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        cluster
-      );
-    } finally {
-      globalThis.clearTimeout(timeout);
-    }
-    // The next poll is an interval after this one settles, so polls never
-    // overlap; a pause or release in the meantime leaves it unscheduled.
-    if (this.isRuntimeCurrent(runtime) && !runtime.isPollScheduled(domain, scope)) {
-      this.schedulePoll(domain, scope);
-    }
-  }
-
-  private reconcileQueryOnlyDemand(
-    domain: RefreshDomain,
+  // An export asks for the current page even when a view already shows it.
+  // Neither a failed read nor an older retained page can answer this request.
+  readQuery<K extends RefreshDomain>(
+    domain: K,
     scope: string,
-    options: Pick<DomainFetchOptions, 'intent' | 'queryReconcile'>,
-    config: DomainRegistration<RefreshDomain>,
-    runtime: ClusterRefreshRuntime
-  ): boolean {
-    const hasQueryOnlyDemand =
-      runtime.hasScopedDemand(domain, scope, 'query') &&
-      !runtime.hasScopedDemand(domain, scope, 'snapshot');
-    if (!options.queryReconcile || !hasQueryOnlyDemand) {
-      return false;
+    correlationId?: string
+  ): Promise<DomainSnapshotState<DomainPayloadMap[K]>> {
+    const address = this.normalizeDomainScope(domain, scope);
+    if (!address || this.getConfig(domain).streaming?.snapshotless) {
+      throw new Error(`Invalid snapshot query for ${domain}`);
     }
-
-    const streamingExpected = Boolean(config.streaming) && this.shouldStreamScope(domain, scope);
-    const streamingHealthy = streamingExpected && this.isStreamingHealthy(domain, scope);
-    if (!isUserIntent(options) && streamingHealthy) {
-      return true;
-    }
-    if (!isUserIntent(options) && streamingExpected && isResourceStreamDomain(domain)) {
-      // Query-only consumers refetch their own page instead of loading a base
-      // snapshot here, but the scheduled poll is still a stream fallback.
-      resourceStreamManager.recordStreamFallback(domain, scope, 'stream not delivering');
-    }
-    setScopedDomainState(domain, scope, (previous) => ({
-      ...previous,
-      queryReconcileVersion: (previous.queryReconcileVersion ?? 0) + 1,
-      scope,
-    }));
-    return true;
-  }
-
-  private async reconcileStreamingFetch(
-    domain: RefreshDomain,
-    scope: string,
-    options: Pick<DomainFetchOptions, 'intent' | 'coalesce'>,
-    streaming: StreamingRegistration | undefined,
-    runtime: ClusterRefreshRuntime
-  ): Promise<boolean> {
-    if (!streaming) {
-      return false;
-    }
-
-    const shouldStream = this.shouldStreamScope(domain, scope);
-    if (
-      shouldStream &&
-      isUserIntent(options) &&
-      !options.coalesce &&
-      isResourceStreamDomain(domain) &&
-      this.isStreamingActive(domain, scope)
-    ) {
-      await this.refreshStreamingDomainOnce(domain, scope);
-      return true;
-    }
-
-    const decision = runtime.resolveStreamingFetchMode({
+    const runtime = this.getRuntimeForScope(address);
+    return runtime.readQuery(
       domain,
-      scope,
-      shouldStream,
-      isManual: isUserIntent(options),
-      streamSignal: isSignalIntent(options) || runtime.needsReconciliation(domain, scope),
-      streamingHealthy: this.isStreamingHealthy(domain, scope),
-      hasData: Boolean(getScopedDomainState(domain, scope).data),
-    });
-    if (decision.fallback && isResourceStreamDomain(domain)) {
-      // Count the poll the stream should have made unnecessary, so diagnostics
-      // can tell "streaming is on" from "streaming is carrying the load".
-      resourceStreamManager.recordStreamFallback(domain, scope, 'stream not delivering');
+      address,
+      () => runtime.isAuthAvailable() && clusterReadiness.requestsHeld(runtime.clusterId),
+      (signal) => this.fetchQueryPage(domain, address, signal, correlationId)
+    );
+  }
+
+  private async fetchQueryPage<K extends RefreshDomain>(
+    domain: K,
+    address: string,
+    signal: AbortSignal,
+    correlationId?: string
+  ): Promise<DomainSnapshotState<DomainPayloadMap[K]>> {
+    const base = { scope: address, droppedAutoRefreshes: 0 };
+    markPendingRequest(1);
+    try {
+      signal.throwIfAborted();
+      if (!this.isScopeClusterServiceable(address)) {
+        throw new Error('Cluster is not ready');
+      }
+      const { snapshot } = await fetchSnapshot<DomainPayloadMap[K]>(domain, {
+        scope: address,
+        signal,
+        fresh: true,
+        correlationId,
+        retryStartupError: (error) => this.errorNotifier.shouldSuppressStartupError(error),
+      });
+      signal.throwIfAborted();
+      if (!snapshot) {
+        throw new Error('Missing query result');
+      }
+      return {
+        ...base,
+        status: 'ready',
+        data: snapshot.payload,
+        stats: snapshot.stats ?? null,
+        sourceVersions: snapshot.sourceVersions,
+      };
+    } catch (error) {
+      if (!signal.aborted) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.notifyRefreshError(domain, address, message, error, correlationId);
+      }
+      return { ...base, status: 'error', data: null, stats: null, error: refreshFailureOf(error) };
+    } finally {
+      markPendingRequest(-1);
     }
-    return decision.mode === 'skip';
   }
 
   async fetchScopedDomain<K extends RefreshDomain>(
     domain: K,
     scope: string,
-    options: Pick<
-      DomainFetchOptions,
-      'intent' | 'signal' | 'queryReconcile' | 'coalesce' | 'correlationId'
-    >
+    options: Omit<DomainFetchOptions, 'finiteDelivery'>
   ): Promise<void> {
     const config = this.getConfig(domain);
     const normalizedScope = this.normalizeDomainScope(domain, scope);
@@ -1217,31 +1092,140 @@ class RefreshOrchestrator {
     }
 
     const runtime = this.getRuntimeForScope(normalizedScope);
-    if (this.reconcileQueryOnlyDemand(domain, normalizedScope, options, config, runtime)) {
+
+    if (config.streaming?.snapshotless || options.signal?.aborted) {
       return;
     }
-
-    if (
-      await this.reconcileStreamingFetch(
-        domain,
-        normalizedScope,
-        options,
-        config.streaming,
-        runtime
-      )
-    ) {
+    if (!runtime.hasScopedDemand(domain, normalizedScope, 'snapshot')) {
       return;
     }
+    // Only an explicit retry reopens a refused page. Leave the denial
+    // visible until the new answer arrives.
+    if (isUserIntent(options)) {
+      runtime.retireManualWatch(domain, normalizedScope);
+      runtime.resetScopedPermission(domain, normalizedScope);
+    }
+    if (config.streaming && isDoorbellStreamDomain(domain)) {
+      await this.requestPage(domain, normalizedScope, config.streaming, runtime, options);
+      return;
+    }
+    await this.performFetch(domain, normalizedScope, options);
+  }
 
+  private async requestPage(
+    domain: Exclude<RefreshDomain, 'container-logs'>,
+    scope: string,
+    streaming: StreamingRegistration,
+    runtime: ClusterRefreshRuntime,
+    options: DomainFetchOptions
+  ) {
+    // A foreground operation owns startup now, including its correlation ID.
+    // Otherwise the scheduled start could overtake a manual rebuild.
+    runtime.clearStreamingReady(domain, scope);
+    if (isUserIntent(options)) {
+      await this.requestManualWatch(domain, scope, streaming, runtime, options);
+      return;
+    }
+    if (!this.shouldStreamScope(domain, scope)) {
+      await this.performFetch(domain, scope, options);
+      return;
+    }
+    const finish =
+      options.intent === 'foreground' ? runtime.beginForegroundWatch(domain, scope) : undefined;
+    try {
+      await this.awaitLivePage(domain, scope, streaming, runtime, options);
+    } finally {
+      finish?.();
+    }
+  }
+
+  private async awaitLivePage(
+    domain: Exclude<RefreshDomain, 'container-logs'>,
+    scope: string,
+    streaming: StreamingRegistration,
+    runtime: ClusterRefreshRuntime,
+    options: DomainFetchOptions
+  ) {
+    // Let a synchronous effect cleanup release speculative leases before
+    // opening their queries. The first surviving observer owns the read.
+    await Promise.resolve();
+    if (!this.isRuntimeCurrent(runtime) || !this.shouldStreamScope(domain, scope)) {
+      return;
+    }
+    if (!runtime.hasManualWatch(domain, scope)) {
+      await this.startStreamingScope(domain, scope, streaming, options.correlationId);
+    }
     if (!this.isRuntimeCurrent(runtime)) {
       return;
     }
-    await this.performFetch(domain, normalizedScope, {
-      ...(options.coalesce ? { coalesce: true } : {}),
-      intent: options.intent,
-      signal: options.signal,
-      correlationId: options.correlationId,
-    });
+    await resourceStreamManager.wait(domain, scope, options.signal);
+  }
+
+  private async requestManualWatch(
+    domain: Exclude<RefreshDomain, 'container-logs'>,
+    scope: string,
+    streaming: StreamingRegistration,
+    runtime: ClusterRefreshRuntime,
+    options: DomainFetchOptions
+  ) {
+    const owner = runtime.beginManualWatch(domain, scope, options.manualJobSubmitted);
+    const cleanup = this.forwardAbortSignal(options.signal, owner);
+    const request = { ...options, signal: owner.signal };
+    try {
+      // A manual read started while paused also owns the page until delivery.
+      // Resuming must wait for its job and fresh GET before opening the watch.
+      if (!this.shouldStreamScope(domain, scope)) {
+        await this.performFetch(domain, scope, request);
+        return;
+      }
+      if (!(await this.rebuildPage(domain, scope, streaming, runtime, request))) {
+        return;
+      }
+      const answered = await resourceStreamManager.wait(domain, scope, owner.signal);
+      if (owner.signal.aborted) {
+        return;
+      }
+      if (!answered) {
+        // A pause can retire the watch during the job or its delivery.
+        // The job already ran. Only its fresh page is still owed.
+        await this.performFetch(domain, scope, { ...request, finiteDelivery: true });
+      }
+    } finally {
+      cleanup?.();
+      runtime.retireManualWatch(domain, scope, owner);
+      if (!owner.signal.aborted && !runtime.isStreamingStartingOrActive(domain, scope)) {
+        this.reconcileScopeStream(domain, scope, streaming);
+      }
+    }
+  }
+
+  private async rebuildPage(
+    domain: Exclude<RefreshDomain, 'container-logs'>,
+    scope: string,
+    streaming: StreamingRegistration,
+    runtime: ClusterRefreshRuntime,
+    options: DomainFetchOptions
+  ): Promise<boolean> {
+    const finishJob = resourceStreamManager.fence(domain, scope, options.correlationId);
+    // Attach the reserved watch to the runtime so pause and last release
+    // retire the job even before its first result.
+    await this.startStreamingScope(domain, scope, streaming, options.correlationId);
+    if (options.signal?.aborted) {
+      return false;
+    }
+    try {
+      if (!isResourceStreamDomain(domain) && runtime.claimManualJob(domain, scope)) {
+        await waitForManualRefresh(domain, scope, options.signal, options.correlationId);
+      }
+    } catch (error) {
+      finishJob(isSnapshotPermissionDenied(error) ? 'denied' : 'renew');
+      if (!options.signal?.aborted) {
+        this.commitError(domain, { scope, runtime }, options, error);
+      }
+      return false;
+    }
+    finishJob();
+    return !options.signal?.aborted;
   }
 
   private canFetchScope(
@@ -1249,12 +1233,6 @@ class RefreshOrchestrator {
     scope: string,
     options: DomainFetchOptions
   ): boolean {
-    if (
-      !isUserIntent(options) &&
-      !this.getRuntimeForScope(scope).canRetryReconciliation(domain, scope)
-    ) {
-      return false;
-    }
     if (options.signal?.aborted) {
       return false;
     }
@@ -1279,14 +1257,9 @@ class RefreshOrchestrator {
     if (!currentInFlight) {
       return true;
     }
-    if (isUserIntent(options) && !options.coalesce) {
+    if (currentInFlight.controller.signal.aborted || isUserIntent(options)) {
       this.teardownInFlight(runtime, makeInFlightKey(domain, scope), currentInFlight);
       return true;
-    }
-    if (isSignalIntent(options) || options.coalesce) {
-      // Coalesce doorbells arriving during the request into one trailing
-      // refetch. Aborting here can starve a busy scope indefinitely.
-      runtime.latchTrailingStreamSignal(domain, scope);
     }
     return false;
   }
@@ -1299,9 +1272,10 @@ class RefreshOrchestrator {
     previousState: DomainSnapshotState<DomainPayloadMap[K]>,
     contextVersion: number
   ): ScopedFetchExecution<K> | null {
+    const initialStatus = options.finiteDelivery ? 'initialising' : 'loading';
     setScopedDomainState(domain, scope, (previous) => ({
       ...previous,
-      status: previousState.data ? 'updating' : 'loading',
+      status: previousState.data ? 'updating' : initialStatus,
       error: null,
       isManual: isUserIntent(options),
       scope,
@@ -1313,15 +1287,9 @@ class RefreshOrchestrator {
     }
     const cleanup = this.forwardAbortSignal(options.signal, controller);
     const requestId = ++this.requestCounter;
-    let complete!: () => void;
-    const completion = new Promise<void>((resolve) => {
-      complete = resolve;
-    });
     const request: InFlightRequest = {
-      completion,
       controller,
       intent: options.intent,
-      coalesce: options.coalesce,
       requestId,
       cleanup,
       contextVersion,
@@ -1330,7 +1298,7 @@ class RefreshOrchestrator {
     };
     runtime.setInFlight(request);
     markPendingRequest(1);
-    return { runtime, scope, previousState, controller, requestId, contextVersion, complete };
+    return { runtime, scope, previousState, controller, requestId, contextVersion };
   }
 
   private forwardAbortSignal(
@@ -1349,25 +1317,6 @@ class RefreshOrchestrator {
     return !execution.controller.signal.aborted && execution.contextVersion === this.contextVersion;
   }
 
-  // The failure a settled read records, or null to drop it. A read its owner
-  // cancelled (release, context change, activation) is dropped; a read whose
-  // deadline expired failed, while its scope is still current.
-  private recordableFailure<K extends RefreshDomain>(
-    domain: K,
-    execution: ScopedFetchExecution<K>,
-    error: unknown
-  ): { error: unknown } | null {
-    if (this.fetchCanCommit(execution)) {
-      return { error };
-    }
-    const { reason } = execution.controller.signal;
-    const deadlineExpired =
-      reason instanceof RefreshDeadlineError &&
-      execution.contextVersion === this.contextVersion &&
-      this.isScopedDomainEnabledInternal(domain, execution.scope);
-    return deadlineExpired ? { error: reason } : null;
-  }
-
   private applyFetchResult<K extends RefreshDomain>(
     domain: K,
     execution: ScopedFetchExecution<K>,
@@ -1379,7 +1328,6 @@ class RefreshOrchestrator {
     }
   ): void {
     const { scope } = execution;
-    execution.runtime.markReconciled(domain, scope);
     if (result.notModified || !result.snapshot) {
       if (!this.isScopedDomainEnabledInternal(domain, scope)) {
         return;
@@ -1389,6 +1337,7 @@ class RefreshOrchestrator {
         ...previous,
         status: previous.data ? 'ready' : 'idle',
         isManual: isUserIntent(options),
+        lastManualRefresh: isUserIntent(options) ? Date.now() : previous.lastManualRefresh,
         lastAutoRefresh: isUserIntent(options) ? previous.lastAutoRefresh : Date.now(),
       }));
       this.clearRefreshError(domain, scope);
@@ -1398,24 +1347,17 @@ class RefreshOrchestrator {
     this.applySnapshot(domain, result.snapshot, result.etag, isUserIntent(options), scope);
   }
 
-  private handleFetchFailure<K extends RefreshDomain>(
-    domain: K,
-    execution: ScopedFetchExecution<K>,
+  private commitError(
+    domain: RefreshDomain,
+    execution: { scope: string; runtime: ClusterRefreshRuntime },
     options: DomainFetchOptions,
-    settledError: unknown
-  ): void {
-    const recordable = this.recordableFailure(domain, execution, settledError);
-    if (!recordable) {
-      return;
-    }
-
-    const { error } = recordable;
+    error: unknown
+  ) {
     const message = error instanceof Error ? error.message : String(error);
     if (isSnapshotPermissionDenied(error)) {
       // A typed 403 is a settled answer and bypasses startup network-error
       // suppression so automatic retries stop for this scope.
       execution.runtime.markPermissionDenied(domain, execution.scope);
-      execution.runtime.markReconciled(domain, execution.scope);
       setScopedDomainState(domain, execution.scope, (previous) => ({
         ...previous,
         // Drop the payload and its validators together. A conditional retry
@@ -1436,14 +1378,14 @@ class RefreshOrchestrator {
       this.notifyRefreshError(domain, execution.scope, message, error, options.correlationId);
       return;
     }
-    if (errorStatusOf(error)?.reason === 'ClusterNotReady') {
-      // Warm-up, not failure: the retry delay would drop the change that says the
-      // cluster is back.
-      execution.runtime.markReconciliationPending(domain, execution.scope);
-    } else {
-      execution.runtime.markReconciliationFailed(domain, execution.scope);
-    }
-    if (this.errorNotifier.shouldSuppressStartupError(error)) {
+
+    // A watch can replace a transient startup error. A finite read has
+    // exhausted its retries and must settle the view even when toasts are muted.
+    if (
+      !options.finiteDelivery &&
+      this.shouldStreamScope(domain, execution.scope) &&
+      this.errorNotifier.shouldSuppressStartupError(error)
+    ) {
       setScopedDomainState(domain, execution.scope, (previous) => ({
         ...previous,
         status: previous.data ? 'ready' : previous.status,
@@ -1457,11 +1399,13 @@ class RefreshOrchestrator {
       ...previous,
       status: 'error',
       error: refreshFailureOf(error),
+      // A retry can replace a denial with a transient failure. Keeping the
+      // old stamp would hide this error and stop finite delivery retries.
+      permissionDenied: false,
       isManual: isUserIntent(options),
     }));
     this.notifyRefreshError(domain, execution.scope, message, error, options.correlationId, {
       intent: options.intent,
-      ...(options.coalesce ? { coalesce: true } : {}),
     });
   }
 
@@ -1480,8 +1424,6 @@ class RefreshOrchestrator {
         // A selection change overtook this read, so its answer was dropped. The
         // scope is still leased, and nothing else may ever ask for it again.
         repeat = this.performFetch(domain, scope, options);
-      } else if (tracked.trailingStreamSignal) {
-        void this.performFetch(domain, scope, { intent: 'stream-signal' });
       }
     }
     markPendingRequest(-1);
@@ -1505,9 +1447,6 @@ class RefreshOrchestrator {
       return;
     }
     if (!this.intentRuns(options.intent)) {
-      if (isSignalIntent(options)) {
-        this.getRuntimeForScope(normalizedScope).markReconciliationPending(domain, normalizedScope);
-      }
       return;
     }
     if (!this.canFetchScope(domain, normalizedScope, options)) {
@@ -1516,14 +1455,6 @@ class RefreshOrchestrator {
 
     const runtime = this.getRuntimeForScope(normalizedScope);
     if (!this.claimFetchSlot(domain, normalizedScope, options, runtime)) {
-      if (!options.coalesce) {
-        return;
-      }
-      const current = runtime.getInFlight(domain, normalizedScope);
-      await current?.completion;
-      // A signal arriving during a read requires its one trailing snapshot.
-      // Wait for that read, without following an unbounded chain of later signals.
-      await runtime.getInFlight(domain, normalizedScope)?.completion;
       return;
     }
 
@@ -1564,19 +1495,55 @@ class RefreshOrchestrator {
         scope,
         signal: execution.controller.signal,
         ifNoneMatch: previousState.sourceVersion ?? previousState.etag,
-        manual: isUserIntent(options) && !isResourceStreamDomain(domain),
+        manual:
+          isUserIntent(options) &&
+          !options.finiteDelivery &&
+          !isResourceStreamDomain(domain) &&
+          execution.runtime.claimManualJob(domain, scope),
+        fresh: isUserIntent(options),
+        retryStartupError: (error) => this.errorNotifier.shouldSuppressStartupError(error),
         correlationId: options.correlationId,
       });
       if (this.fetchCanCommit(execution)) {
         this.applyFetchResult(domain, execution, options, result);
+        if (domain === 'catalog') {
+          this.finishPausedCatalogRead(execution.runtime, scope);
+        }
       }
     } catch (error) {
-      this.handleFetchFailure(domain, execution, options, error);
+      if (this.fetchCanCommit(execution)) {
+        this.commitError(domain, execution, options, error);
+      }
     } finally {
       const repeat = this.finishFetch(domain, execution, options);
-      execution.complete();
       await repeat;
     }
+  }
+
+  // A paused catalog has no watch to finish its first read. Pages, facets
+  // and discovery share one retry per leased address until caches are ready.
+  private finishPausedCatalogRead(runtime: ClusterRefreshRuntime, scope: string): void {
+    const page = getScopedDomainState('catalog', scope);
+    if (
+      getPreference('autoRefreshEnabled') ||
+      !runtime.hasScopedDemand('catalog', scope, 'snapshot') ||
+      !page.data?.loading
+    ) {
+      return;
+    }
+    const timer = globalThis.setTimeout(() => {
+      runtime.setCatalogWarmup(scope);
+      if (getPreference('autoRefreshEnabled') || getScopedDomainState('catalog', scope) !== page) {
+        return;
+      }
+      this.replayDeferredRequest(runtime.clusterId, {
+        domain: 'catalog',
+        scope,
+        intents: [page.isManual ? 'user' : 'foreground'],
+        manualJobSubmitted: page.isManual,
+      });
+    }, CATALOG_WARMUP_RETRY_MS);
+    runtime.setCatalogWarmup(scope, timer);
   }
 
   private applySnapshot<K extends RefreshDomain>(
@@ -1727,107 +1694,7 @@ class RefreshOrchestrator {
     }
   }
 
-  private blockStreamingScope(domain: RefreshDomain, scope: string): boolean {
-    if (!this.getRuntimeForScope(scope).blockStreaming(domain, scope)) {
-      return false;
-    }
-    const streaming = this.configs.get(domain)?.streaming;
-    if (streaming) {
-      this.stopStreamingScope(domain, scope, streaming, false);
-    }
-    return true;
-  }
-
-  private readonly handleResourceStreamPermissionDenied = (
-    payload: AppEvents['refresh:resource-stream-permission-denied']
-  ): void => {
-    const scope = payload.scope.trim();
-    if (!scope) {
-      return;
-    }
-    // A settled denial: block the scope's streaming (cleared on scope change
-    // or auth recovery) so it does not resync-loop against a 403 forever.
-    const domain = payload.domain;
-    if (!this.blockStreamingScope(domain, scope)) {
-      return;
-    }
-    const { text, cluster } = describeScopeForLog(scope);
-    logWarning(
-      `[refresh] stream permission denied — streaming blocked domain=${domain} scope=${text} reason=${payload.reason}`,
-      cluster
-    );
-    // Settle the scope's snapshot state NOW: the fetch gets the same typed
-    // 403 instantly and stamps permissionDenied, so anything gated on this
-    // scope's initial load (the typed-query tables) resolves immediately
-    // instead of waiting out stream teardown timing.
-    void this.performFetch(domain, scope, { intent: 'user' }).catch(() => {
-      // The stamp lands via the fetch's own error path; nothing to add here.
-    });
-  };
-
-  private readonly handleResourceStreamDrift = (
-    payload: AppEvents['refresh:resource-stream-drift']
-  ): void => {
-    const scope = payload.scope.trim();
-    if (!scope) {
-      return;
-    }
-    // Disable streaming for drifted scopes so snapshots remain the source of truth.
-    const domain = payload.domain;
-    if (!this.blockStreamingScope(domain, scope)) {
-      return;
-    }
-
-    const { text, cluster } = describeScopeForLog(scope);
-    logWarning(
-      `[refresh] resource stream drift detected domain=${domain} scope=${text} reason=${payload.reason}`,
-      cluster
-    );
-  };
-
-  // A doorbell rang for a scope: its snapshot leases refetch it once. Query
-  // pages refetch through their own consumers (useQueryStreamSignal).
-  private readonly handleStreamSignal = ({
-    domain,
-    scope,
-  }: AppEvents['refresh:stream-signal']): void => {
-    const runtime = this.getExistingRuntimeForScope(scope);
-    if (
-      !runtime ||
-      !this.configs.has(domain) ||
-      !runtime.hasScopedDemand(domain, scope, 'snapshot')
-    ) {
-      return;
-    }
-    void this.fetchScopedDomain(domain, scope, { intent: 'stream-signal' }).catch((error) => {
-      const { text, cluster } = describeScopeForLog(scope);
-      logWarning(
-        `[refresh] ${domain} signal refetch failed (${text}): ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        cluster
-      );
-    });
-  };
-
-  private readonly handleResourceStreamHealth = (
-    payload: AppEvents['refresh:resource-stream-health']
-  ): void => {
-    const scope = payload.scope.trim();
-    if (!scope) {
-      return;
-    }
-    const domain = payload.domain;
-    const previous = this.getRuntimeForScope(scope).setStreamHealth(domain, scope, payload);
-    if (payload.status === 'healthy' && previous?.status !== 'healthy') {
-      setScopedDomainState(domain, scope, (state) => ({
-        ...state,
-        streamAcknowledgedVersion: (state.streamAcknowledgedVersion ?? 0) + 1,
-      }));
-    }
-  };
-
-  private readonly handleClusterAuthFailed = (payload: { clusterId: string }) => {
+  private readonly handleClusterAuthUnavailable = (payload: { clusterId: string }) => {
     const clusterId = payload.clusterId.trim();
     if (!clusterId) {
       return;
@@ -1836,12 +1703,9 @@ class RefreshOrchestrator {
     if (!runtime.markAuthFailed()) {
       return;
     }
-    logInfo('[refresh] pausing cluster — auth failed', { clusterId });
+    logInfo('[refresh] pausing cluster — auth unavailable', { clusterId });
 
-    this.stopRuntimeStreaming(runtime, false);
-    runtime.forEachInFlight((details, key) => {
-      this.teardownInFlight(runtime, key, details);
-    });
+    this.suspendClusterReads(clusterId);
     // Clear async streaming bookkeeping so stale entries from in-progress
     // connections don't block restart when auth recovers.
     runtime.clearAsyncStreamingBookkeeping();
@@ -1858,15 +1722,11 @@ class RefreshOrchestrator {
     }
 
     logInfo('[refresh] resuming cluster — auth recovered', { clusterId });
-    runtime.clearBlockedStreaming();
-    runtime.clearAllStreamHealth();
     this.resetRuntimePermissionEpoch(runtime);
     runtime.forEachScopedDomain((domain, scope) => {
       this.errorNotifier.clear(domain, scope);
     });
-    // Re-evaluate enabled scopes. The affected cluster remains behind its
-    // lifecycle serviceability gate until the backend rebuild is ready.
-    this.handleStreamingScopeChanges();
+    this.handleClusterBecameServiceable(clusterId);
   };
 
   private readonly handleClusterScopeChanged = (payload: { clusterId: string }) => {
@@ -1874,34 +1734,32 @@ class RefreshOrchestrator {
     if (!clusterId) {
       return;
     }
+    resetClusterSnapshots((id) => id === clusterId);
     const runtime = this.clusterRuntimes.get(clusterId);
-    // Namespace lists feed both the sidebar and the local inventory tables.
-    // A retained list belongs to the old scope until its replacement arrives.
-    resetScopedDomainState('namespaces', buildClusterRefreshScope('namespaces', clusterId));
-    resetPermissionDeniedScopedDomainStates(clusterId);
     if (!runtime) {
       return;
     }
     logInfo('[refresh] access changed — restarting cluster streams', { clusterId });
     this.stopRuntimeStreaming(runtime, false);
+    runtime.discardPendingReads();
+    runtime.cancelQueries();
     runtime.forEachInFlight((details, key) => this.teardownInFlight(runtime, key, details));
     runtime.clearAsyncStreamingBookkeeping();
-    runtime.clearBlockedStreaming();
-    runtime.clearAllStreamHealth();
-    this.resetRuntimePermissionEpoch(runtime);
+    runtime.resetPermissionEpoch();
     runtime.forEachScopedDomain((domain, scope) => {
       this.errorNotifier.clear(domain, scope);
-      runtime.markReconciliationFailed(domain, scope);
     });
     this.handleStreamingScopeChanges([runtime]);
+    // Let page owners release invalid cursors and start their own rechecks.
+    // A surviving lease at the same address still needs a new answer.
+    queueMicrotask(() => this.reconcilePausedReads(runtime, 'access'));
   };
 
   private readonly handleResetViews = () => {
     this.incrementContextVersion();
     this.stopAllStreaming(true);
     this.abortAllInFlight();
-    this.clearAllBlockedStreaming();
-    this.clearAllStreamHealth();
+    this.forEachRuntime((runtime) => runtime.resetPermissionEpoch());
     this.configs.forEach((_, domain) => {
       this.resetDomain(domain);
     });
@@ -1914,10 +1772,8 @@ class RefreshOrchestrator {
     this.errorNotifier.clearAll();
     this.incrementContextVersion();
     this.stopAllStreaming(true);
-    this.forEachRuntime((runtime) => this.cancelRuntimePolls(runtime));
+
     this.abortAllInFlight();
-    this.clearAllBlockedStreaming();
-    this.clearAllStreamHealth();
     this.configs.forEach((_config, domain) => {
       this.disableDomain(domain);
       this.resetDomain(domain);
@@ -1951,7 +1807,7 @@ class RefreshOrchestrator {
     const runtime = this.getRuntimeForScope(scope);
     const alreadyStreaming = runtime.isStreamingStartingOrActive(domain, scope);
     if (this.shouldStreamScope(domain, scope)) {
-      if (!alreadyStreaming) {
+      if (!alreadyStreaming && !runtime.hasManualWatch(domain, scope)) {
         this.scheduleStreamingStart(domain, scope, streaming);
       }
       return;
@@ -1967,8 +1823,6 @@ class RefreshOrchestrator {
   private readonly handleKubeconfigChanged = () => {
     this.incrementContextVersion();
     this.errorNotifier.suppressNetworkErrors(6000);
-    this.clearAllBlockedStreaming();
-    this.clearAllStreamHealth();
     this.handleStreamingScopeChanges();
   };
 
@@ -1976,15 +1830,45 @@ class RefreshOrchestrator {
     // The service route is stable while the backend atomically replaces its handler.
     this.incrementContextVersion();
     this.errorNotifier.suppressNetworkErrors(6000);
-    this.clearAllBlockedStreaming();
-    this.clearAllStreamHealth();
     this.handleStreamingScopeChanges();
   };
 
   private readonly handleAutoRefreshChanged = () => {
     this.handleStreamingScopeChanges();
-    this.reschedulePolls();
+    this.forEachRuntime((runtime) => this.reconcilePausedReads(runtime, 'pause'));
   };
+
+  private reconcilePausedReads(runtime: ClusterRefreshRuntime, reason: 'pause' | 'access') {
+    if (getPreference('autoRefreshEnabled') || !this.isRuntimeCurrent(runtime)) {
+      return;
+    }
+    for (const { domain, scope } of runtime.getLeasedScopes()) {
+      if (
+        domain === 'container-logs' ||
+        !runtime.hasScopedDemand(domain, scope, 'snapshot') ||
+        runtime.hasManualWatch(domain, scope)
+      ) {
+        continue;
+      }
+      const needsRead =
+        reason === 'access'
+          ? getScopedDomainState(domain, scope).status === 'idle'
+          : this.pausedBeforeFirstAnswer(domain, scope);
+      if (needsRead) {
+        this.replayDeferredRequest(runtime.clusterId, { domain, scope, intents: ['foreground'] });
+      }
+    }
+  }
+
+  private pausedBeforeFirstAnswer(domain: RefreshDomain, scope: string) {
+    // Requests held for readiness keep their original intent. Only a read
+    // already admitted before the pause needs a finite replacement.
+    return (
+      this.isScopeClusterServiceable(scope) &&
+      (getScopedDomainState(domain, scope).status === 'initialising' ||
+        (domain === 'catalog' && getScopedDomainState('catalog', scope).data?.loading))
+    );
+  }
 
   private readonly handleDocumentHidden = () => {
     this.setDocumentHidden(true);
@@ -1994,7 +1878,7 @@ class RefreshOrchestrator {
     this.setDocumentHidden(false);
   };
 
-  // A hidden document pauses polls; its stream managers suspend themselves.
+  // Visibility changes withdraw passive demand from this window.
   // Window roots republish the current state when they mount, so an unchanged
   // state must not re-arm, and so delay, every pending poll.
   private setDocumentHidden(hidden: boolean): void {
@@ -2002,7 +1886,7 @@ class RefreshOrchestrator {
       return;
     }
     this.documentHidden = hidden;
-    this.reschedulePolls();
+    this.handleStreamingScopeChanges();
   }
 }
 

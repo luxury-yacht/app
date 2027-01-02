@@ -69,38 +69,27 @@ export const structuralShareResourceRows = <T extends CanonicalResourceRow>(
     const key = canonicalRefKey(row.ref);
     previousByKey.set(key, previousByKey.has(key) ? null : row);
   });
-  const consumedKeys = new Set<string>();
-  if (mode === 'ref-only') {
-    incoming.forEach((row) => {
-      const key = canonicalRefKey(row.ref);
-      const candidate = consumedKeys.has(key) ? null : previousByKey.get(key);
-      consumedKeys.add(key);
-      if (candidate && canonicalRefsEqual(candidate.ref, row.ref)) {
-        row.ref = candidate.ref;
-      }
-    });
-    return incoming;
-  }
-
   let sameOrder = previous.length === incoming.length;
   const shared = incoming.map((row, index) => {
     const key = canonicalRefKey(row.ref);
-    const candidate = consumedKeys.has(key) ? null : previousByKey.get(key);
-    consumedKeys.add(key);
+    const candidate = previousByKey.get(key);
+    previousByKey.delete(key);
     if (!candidate || !canonicalRefsEqual(candidate.ref, row.ref)) {
       sameOrder = false;
       return row;
     }
 
-    row.ref = candidate.ref;
-    if (enumerableValuesEqual(candidate, row)) {
+    // Other viewers can hold the same published page. Share references in
+    // this viewer's result without mutating any row of the incoming page.
+    const sharedRow = row.ref === candidate.ref ? row : { ...row, ref: candidate.ref };
+    if (mode === 'row-and-ref' && enumerableValuesEqual(candidate, sharedRow)) {
       if (previous[index] !== candidate) {
         sameOrder = false;
       }
       return candidate;
     }
     sameOrder = false;
-    return row;
+    return sharedRow;
   });
 
   return sameOrder ? (previous as T[]) : shared;

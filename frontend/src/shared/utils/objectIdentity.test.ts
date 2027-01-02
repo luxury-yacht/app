@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import type * as readers from '@core/data-access';
+import type { ResourceRef } from '@core/refresh/types';
+import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
+import type { ObjectActionRequest } from '@shared/actions/objectActionClient';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import type { KubernetesObjectReference } from '@/types/view-state';
 import {
@@ -271,7 +275,38 @@ describe('objectIdentity', () => {
 });
 
 describe('ClusterObjectReference', () => {
-  it('requires clusterId in the type; the strict builder provides it', () => {
+  // Checked by tsc. Assert the actual boundary types independently of the
+  // shared wire type, so making a field optional there fails this contract.
+  it('requires cluster and GVK at read, action and panel boundaries', () => {
+    type KindIdentity = { clusterId: string; group: string; version: string; kind: string };
+    type ObjectReader =
+      | typeof readers.readPodContainers
+      | typeof readers.readTargetPortsForRef
+      | typeof readers.readContainerDirectory
+      | typeof readers.readCatalogObjectMatchForRef
+      | typeof readers.readNodeCostEstimate
+      | typeof readers.readNodeLogDiscovery
+      | typeof readers.readNodeLogs
+      | typeof readers.readRevisionHistoryForRef
+      | typeof readers.readWorkloadHPAManagedForRef;
+    type Target =
+      | Parameters<ObjectReader>[0]
+      | readers.CustomCatalogHydrationRow
+      | ObjectActionRequest['target']
+      | ObjectPanelRef;
+    type SchemaTarget = Parameters<typeof readers.readKindSchema | typeof readers.readKindField>[0];
+    type KindTarget = ResourceRef | SchemaTarget | Target;
+    expectTypeOf<KindTarget>().toMatchTypeOf<KindIdentity>();
+    expectTypeOf<SchemaTarget>().toMatchTypeOf<{ resource: string }>();
+    expectTypeOf<Target>().toMatchTypeOf<KindIdentity & { name: string }>();
+    // An any-typed field is assignable to string but loses the guarantee.
+    expectTypeOf<KindTarget[keyof KindIdentity]>().toEqualTypeOf<string>();
+    expectTypeOf<Target['name']>().toEqualTypeOf<string>();
+    // Scope is optional for cluster-wide kinds. Every boundary must still
+    // carry it for a namespaced object. An optional field alone accepts Omit.
+    expectTypeOf<string>().toMatchTypeOf<Target['namespace']>();
+    expectTypeOf<NonNullable<Target['namespace']>>().toEqualTypeOf<string>();
+
     const ref: ClusterObjectReference = buildRequiredObjectReference({
       kind: 'Pod',
       name: 'api',
@@ -289,9 +324,8 @@ describe('ClusterObjectReference', () => {
       kind: 'Pod',
       name: 'api',
     });
-    // @ts-expect-error a reference without required clusterId is not a ClusterObjectReference
-    const incomplete: ClusterObjectReference = resolved;
-    expect(incomplete.kind).toBe('Pod');
+    expectTypeOf<ResolvedObjectReference>().not.toMatchTypeOf<ClusterObjectReference>();
+    expect(() => assertObjectRefHasRequiredIdentity(resolved)).toThrow(/clusterId/);
   });
 });
 

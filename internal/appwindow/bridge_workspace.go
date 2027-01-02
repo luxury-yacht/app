@@ -62,12 +62,12 @@ func (bridge *Bridge) RequestPanelView(windowName, clusterID, panelID string, re
 	return registry.RequestPanelView(windowName, clusterID, panelID, request)
 }
 
-func (bridge *Bridge) PublishDockedPanels(windowName string, groups []panelwindow.WorkspaceGroup) error {
+func (bridge *Bridge) ApplyWorkspaceCommand(windowName string, edit panelwindow.WorkspaceEdit) (uint64, error) {
 	registry, err := bridge.registryOrError()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return registry.PublishDockedPanels(windowName, groups)
+	return registry.ApplyWorkspaceCommand(windowName, edit)
 }
 
 func (bridge *Bridge) RequestClusterTabTransfer(windowName string, request panelwindow.ClusterTabTransferRequest) error {
@@ -102,12 +102,12 @@ func (bridge *Bridge) FailClusterTabTransfer(windowName, transferID string) erro
 	return registry.FailClusterTabTransfer(windowName, transferID)
 }
 
-func (bridge *Bridge) CloseClusterView(ctx context.Context, windowName, clusterID string) (bool, error) {
+func (bridge *Bridge) CloseClusterView(ctx context.Context, windowName, clusterID string, page int64) (bool, error) {
 	registry, err := bridge.registryOrError()
 	if err != nil {
 		return false, err
 	}
-	return registry.CloseClusterView(ctx, windowName, clusterID)
+	return registry.CloseClusterView(ctx, windowName, clusterID, page)
 }
 
 func (bridge *Bridge) AcknowledgeClusterPanelClose(windowName, transactionID string, allowed bool) error {

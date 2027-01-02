@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useOptionalClusterLifecycle } from '@/core/contexts/ClusterLifecycleContext';
 import { isClusterOperationalState } from '@/core/contexts/clusterLifecycleState';
 import { eventBus } from '@/core/events';
+import { usePreference } from '@/core/settings/usePreference';
 import { useStableSelectedValue } from '@/shared/hooks/useStableSelectedValue';
 import {
   capabilityStateFromError,
@@ -21,6 +22,7 @@ import {
   getPermissionKey,
   getPermissionQueryDiagnosticsSnapshot,
   getUserPermissionMap,
+  queryPermissionChecks,
   subscribeDiagnostics,
   subscribeUserPermissions,
 } from './permissionStore';
@@ -43,6 +45,7 @@ import { normalizeDescriptor } from './utils';
 export interface UseCapabilitiesOptions {
   enabled?: boolean;
   refreshKey?: unknown;
+  foreground?: boolean;
 }
 
 export interface UseCapabilitiesResult {
@@ -92,6 +95,17 @@ export const useUserPermission = (
 const namedCapabilityKey = (descriptor: NormalizedCapabilityDescriptor): string =>
   JSON.stringify(descriptor);
 
+const descriptorPermissionKey = (descriptor: NormalizedCapabilityDescriptor): string =>
+  getPermissionKey(
+    descriptor.resourceKind,
+    descriptor.verb,
+    descriptor.namespace ?? null,
+    descriptor.subresource ?? null,
+    descriptor.clusterId ?? null,
+    descriptor.group ?? null,
+    descriptor.version ?? null
+  );
+
 // Missing cluster identity is a producer error; never send an unscoped query.
 const buildNamedPermissionPayload = (
   descriptors: NormalizedCapabilityDescriptor[]
@@ -126,13 +140,15 @@ const buildNamedPermissionPayload = (
  *
  * Descriptors with a `name` field are queried directly via the QueryPermissions
  * RPC and stored hook-locally. Descriptors without `name` are resolved from the
- * global permission map (populated by queryNamespacePermissions elsewhere).
+ * global permission map, normally filled by namespace and cluster prefetch.
  */
 export const useCapabilities = (
   descriptors: CapabilityDescriptor[],
   options: UseCapabilitiesOptions = {}
 ): UseCapabilitiesResult => {
   const enabled = options.enabled ?? true;
+  const autoRefresh = usePreference('autoRefreshEnabled');
+  const namedReason = options.foreground ? 'foreground' : autoRefresh && 'startup';
   const { refreshKey } = options;
   const permissionMap = useUserPermissions();
   const clusterLifecycle = useOptionalClusterLifecycle();
@@ -149,6 +165,35 @@ export const useCapabilities = (
         .filter((descriptor) => descriptor.id && descriptor.verb && descriptor.resourceKind),
     [descriptors]
   );
+
+  // With namespace prefetch paused, ask only for the visible panel's missing
+  // checks. The permission map also loses these answers on an account change.
+  useEffect(() => {
+    if (!enabled || !options.foreground || autoRefresh) {
+      return;
+    }
+    const missing = normalizedDescriptors.flatMap((descriptor) => {
+      const { clusterId, name } = descriptor;
+      if (name || !clusterId || permissionMap.has(descriptorPermissionKey(descriptor))) {
+        return [];
+      }
+      if (
+        clusterLifecycle &&
+        !isClusterOperationalState(clusterLifecycle.getClusterState(clusterId))
+      ) {
+        return [];
+      }
+      return [{ ...descriptor, clusterId }];
+    });
+    queryPermissionChecks(missing);
+  }, [
+    autoRefresh,
+    clusterLifecycle,
+    enabled,
+    normalizedDescriptors,
+    options.foreground,
+    permissionMap,
+  ]);
 
   // Partition descriptors: named ones need a direct RPC, unnamed use the global map.
   const namedDescriptors = useMemo(
@@ -192,6 +237,8 @@ export const useCapabilities = (
 
   useEffect(() => {
     if (!enabled || namedDescriptors.length === 0) {
+      // Without a subscription, this panel would miss account changes.
+      namedResultsRef.current.clear();
       return;
     }
 
@@ -209,9 +256,17 @@ export const useCapabilities = (
         setRetryVersion((version) => version + 1);
       }
     });
-    // A ready cluster can start to use another account without leaving that state.
+    // A ready cluster can switch accounts. Retire that account's answers
+    // immediately, even if a background panel must wait to recheck them.
     const unsubscribePermissions = eventBus.on('cluster:permissions-changed', (payload) => {
       if (clusterIds.has(payload.clusterId)) {
+        updateNamedResults((results) => {
+          for (const descriptor of namedDescriptors) {
+            if (descriptor.clusterId === payload.clusterId) {
+              results.delete(namedCapabilityKey(descriptor));
+            }
+          }
+        });
         setRetryVersion((version) => version + 1);
       }
     });
@@ -221,7 +276,7 @@ export const useCapabilities = (
       unsubscribeLifecycle();
       unsubscribePermissions();
     };
-  }, [enabled, namedDescriptors]);
+  }, [enabled, namedDescriptors, updateNamedResults]);
 
   useEffect(() => {
     if (!enabled || waitingForReadyNamedDescriptors.length === 0) {
@@ -244,7 +299,7 @@ export const useCapabilities = (
   useEffect(() => {
     void refreshKey;
     void retryVersion;
-    if (!enabled || queryableNamedDescriptors.length === 0) {
+    if (!enabled || !namedReason || queryableNamedDescriptors.length === 0) {
       return;
     }
 
@@ -268,7 +323,7 @@ export const useCapabilities = (
     });
 
     let cancelled = false;
-    queryPermissions(payload)
+    queryPermissions(payload, namedReason)
       .then((response) => {
         if (cancelled) {
           return;
@@ -297,7 +352,14 @@ export const useCapabilities = (
     return () => {
       cancelled = true;
     };
-  }, [enabled, queryableNamedDescriptors, refreshKey, retryVersion, updateNamedResults]);
+  }, [
+    enabled,
+    namedReason,
+    queryableNamedDescriptors,
+    refreshKey,
+    retryVersion,
+    updateNamedResults,
+  ]);
 
   // Build the unified state map from both sources.
   const stateById = useMemo(() => {
@@ -307,26 +369,18 @@ export const useCapabilities = (
       return map;
     }
 
-    // Process all descriptors, checking namedResultsRef first, then the global permission map.
     normalizedDescriptors.forEach((descriptor) => {
-      // Check hook-local named results first.
-      const namedState = namedResultsRef.current.get(namedCapabilityKey(descriptor));
-      if (namedState) {
-        map.set(descriptor.id, namedState);
+      // A kind-level decision cannot stand in for a pending named check.
+      if (descriptor.name) {
+        const namedState = namedResultsRef.current.get(namedCapabilityKey(descriptor));
+        map.set(descriptor.id, namedState ?? capabilityStateFromPermission(undefined));
         return;
       }
 
-      // Fall back to the global permission map for unnamed descriptors.
-      const permissionKey = getPermissionKey(
-        descriptor.resourceKind,
-        descriptor.verb,
-        descriptor.namespace ?? null,
-        descriptor.subresource ?? null,
-        descriptor.clusterId ?? null,
-        descriptor.group ?? null,
-        descriptor.version ?? null
+      map.set(
+        descriptor.id,
+        capabilityStateFromPermission(permissionMap.get(descriptorPermissionKey(descriptor)))
       );
-      map.set(descriptor.id, capabilityStateFromPermission(permissionMap.get(permissionKey)));
     });
 
     return map;

@@ -13,10 +13,11 @@
 import type React from 'react';
 import { useCallback } from 'react';
 import './MapTab.css';
-import { isMapSnapshotLoading } from '@modules/object-map/mapSnapshotStatus';
+import { useMapSnapshotStatus } from '@modules/object-map/mapSnapshotStatus';
 import ObjectMap from '@modules/object-map/ObjectMap';
 import { useObjectMapNavigation } from '@modules/object-map/objectMapNavigation';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
+import ClusterDataPausedState from '@shared/components/ClusterDataPausedState';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import { useNavigateToView } from '@shared/hooks/useNavigateToView';
 import { useRefreshDomainHandle } from '@/core/data-access';
@@ -42,19 +43,22 @@ const MapTab: React.FC<MapTabProps> = ({ objectData, isActive, mapScope }) => {
       source: 'object-map-fetch',
     });
   }, []);
+  const enabled = Boolean(isActive && objectData && mapScope);
   const { state: snapshot } = useRefreshDomainHandle({
     domain: 'object-map',
     scope: mapScope,
-    enabled: Boolean(isActive && objectData && mapScope),
+    enabled,
     preserveState: true,
-    fetchOnEnable: isActive && objectData && mapScope ? 'startup' : false,
+    fetchOnEnable: enabled ? 'startup' : false,
     onFetchError: handleFetchError,
   });
 
   const payload = snapshot.data as ObjectMapSnapshotPayload | null;
-  const loading =
-    Boolean(isActive && objectData && mapScope && isMapSnapshotLoading(snapshot.status)) &&
-    !payload;
+  const { loading, showPausedEmptyState } = useMapSnapshotStatus(
+    snapshot.status,
+    enabled,
+    Boolean(payload)
+  );
 
   const { handleOpenPanel, handleNavigateView, handleOpenObjectMap } = useObjectMapNavigation(
     openWithObject,
@@ -79,7 +83,9 @@ const MapTab: React.FC<MapTabProps> = ({ objectData, isActive, mapScope }) => {
           />
         )}
         {!loading && !payload && !snapshot.error && (
-          <div className="map-tab__message">No data yet.</div>
+          <div className="map-tab__message">
+            {showPausedEmptyState ? <ClusterDataPausedState /> : 'No data yet.'}
+          </div>
         )}
       </div>
     </div>

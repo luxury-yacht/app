@@ -1,70 +1,86 @@
 engine biome(1.0)
 language js(typescript, jsx)
 
-// Keep the combined workspace RPC and its Wails state events behind the one
-// clusterWorkspaceStore owner. Feature code consumes selectors/facades instead
-// of creating another cluster-keyed cache or subscription plane.
+// The renderer has one workspace store. The event bus republishes changes
+// after updating that store, so subscribing to eventBus.on remains valid.
+pattern workspaceEvent() {
+  r"^['\"`]cluster:(?:lifecycle|auth:(?:failed|recovering|recovered|progress)|health:(?:healthy|degraded)|(?:scope|pause|permissions):changed)['\"`]$"
+}
+
+pattern nativeSubscription() {
+  or {
+    r"^(?:onEvent|onBroadcastEvent)$",
+    subscript_expression(index=$key) where {
+      $key <: r"^['\"`](?:onEvent|onBroadcastEvent|On|Once|OnMultiple)['\"`]$"
+    },
+    member_expression(object=$receiver, property=$name) where {
+      $name <: r"^(?:onEvent|onBroadcastEvent|On|Once|OnMultiple)$",
+      $program <: not contains `const $receiver = { $name: $local }` where {
+        $local <: not contains r"^(?:onEvent|onBroadcastEvent|On|Once|OnMultiple)$"
+      }
+    }
+  }
+}
+
 or {
-  `$receiver.GetClusterWorkspaceState($...)` as $call where {
+  or {
+    identifier() as $method,
+    member_expression(property=$method),
+    subscript_expression(index=$method),
+    or {
+      `const $method = $source`,
+      `let $method = $source`
+    } where { $method <: r"(?s)^\{.*" },
+    `import { $method } from $module`,
+    `export { $method } from $module` where { $module <: r".*/(?:backend-api|clusterWorkspaceStore)(?:/index)?(?:\.[jt]s)?['\"]$" }
+  } as $reference where {
+    $method <: contains $name where {
+      $name <: r"^['\"]?(?:GetClusterWorkspaceStateForWindow|ClusterWorkspaceStore)['\"]?$"
+    },
     register_diagnostic(
-      span = $call,
-      message = "Read cluster workspace state through clusterWorkspaceStore.",
+      span = $reference,
+      message = "Read the current window's workspace through clusterWorkspaceStore or useClusterWorkspace. Do not create a second store.",
       severity = "error"
     )
   },
-  `GetClusterWorkspaceState($...)` as $call where {
+  or {
+    or {
+      `$subscribe($event, $...)`,
+      `$subscribe<$type>($event, $...)`,
+      `$subscribe?.($event, $...)`
+    } as $call where { $event <: workspaceEvent() },
+    // Search for consumers only after finding a workspace topic. Looking up
+    // every identifier passed to every call would rescan whole source files.
+    or { `const $event = $topic`, `const $event: $type = $topic` } where {
+      $topic <: or { workspaceEvent(), `$literal as const` where { $literal <: workspaceEvent() } },
+      $program <: contains or {
+        `$subscribe($event, $...)`,
+        `$subscribe<$type>($event, $...)`,
+        `$subscribe?.($event, $...)`
+      } as $call
+    }
+  } where {
+    or {
+      $subscribe <: nativeSubscription(),
+      $program <: contains `const $subscribe = $subscription` where {
+        $subscription <: nativeSubscription()
+      },
+      $program <: contains `const $bindings = $runtime` where {
+        $bindings <: r"(?s)^\{.*",
+        $bindings <: contains or {
+          r"^(On|Once|OnMultiple)$"($subscribe),
+          r"^(?:onEvent|onBroadcastEvent|On|Once|OnMultiple)\s*:\s*(\w+)$"($subscribe)
+        }
+      },
+      $program <: contains `import { $imports } from $module` where {
+        $module <: r".*/desktop-runtime(?:/index)?(?:\.[jt]s)?['\"]$",
+        $imports <: contains or { `onEvent as $subscribe`, `onBroadcastEvent as $subscribe` }
+      }
+    },
     register_diagnostic(
       span = $call,
-      message = "Read cluster workspace state through clusterWorkspaceStore.",
+      message = "Subscribe to cluster workspace state through clusterWorkspaceStore.",
       severity = "error"
     )
-  },
-  `$receiver.onEvent("cluster:lifecycle", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `$receiver.onEvent("cluster:auth:failed", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `$receiver.onEvent("cluster:auth:recovering", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `$receiver.onEvent("cluster:auth:recovered", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `$receiver.onEvent("cluster:auth:progress", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `$receiver.onEvent("cluster:health:healthy", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `$receiver.onEvent("cluster:health:degraded", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `$receiver.onEvent("cluster:scope:changed", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `onEvent("cluster:lifecycle", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `onEvent("cluster:auth:failed", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `onEvent("cluster:auth:recovering", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `onEvent("cluster:auth:recovered", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `onEvent("cluster:auth:progress", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `onEvent("cluster:health:healthy", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `onEvent("cluster:health:degraded", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
-  },
-  `onEvent("cluster:scope:changed", $...)` as $call where {
-    register_diagnostic(span = $call, message = "Subscribe to cluster workspace state through clusterWorkspaceStore.", severity = "error")
   }
 }

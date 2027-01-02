@@ -29,6 +29,7 @@ import {
   type ObjectActionPolicy,
   resolveObjectActionPolicy,
 } from '@shared/actions/objectActionPolicy';
+import { runningActionKey } from '@shared/actions/runningActionKey';
 import {
   CordonIcon,
   DeleteIcon,
@@ -60,6 +61,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { queryPermissionChecks, useUserPermissions } from '@/core/capabilities';
 import { useClusterNameResolver } from '@/core/cluster-workspace/useClusterWorkspace';
+import { usePanelMutationGuard } from '@/core/panel-windows/usePanelMutationGuard';
 import type { ErrorStatus, ErrorStatusReason } from '@/core/refresh/types';
 import { errorHandler } from '@/utils/errorHandler';
 import { errorStatusOf } from '@/utils/errorStatus';
@@ -186,6 +188,7 @@ interface BatchEntry {
 
 interface BatchRun {
   definition: BatchActionDefinition;
+  executeMutation: ReturnType<typeof usePanelMutationGuard>['executeMutation'];
   entries: BatchEntry[];
   skipped: number;
   replicas: number;
@@ -370,8 +373,18 @@ const runEntry = async (run: BatchRun, entry: BatchEntry): Promise<BatchFailure 
     // Bound to the object the user selected: if something else now holds its
     // name, the API server refuses the write.
     target = actionTargetFor(object, action);
-    await definition.run(target, run);
-    return null;
+    const ref = target;
+    const started = await run.executeMutation(
+      () => definition.run(ref, run),
+      runningActionKey(definition.id, object)
+    );
+    return started
+      ? null
+      : {
+          entry,
+          reason: 'An action of this kind is already running for this object.',
+          outcome: 'not-started',
+        };
   } catch (error) {
     const status = errorStatusOf(error);
     // Already gone is what a delete asked for. A replacement answers Conflict.
@@ -523,6 +536,7 @@ export function useBatchObjectActions<T>({
 } {
   const permissionMap = useUserPermissions();
   const resolveClusterName = useClusterNameResolver();
+  const { executeMutation } = usePanelMutationGuard(null);
   const [stored, setStored] = useState(() => initialBatchState(scopeKey));
   const [dialog, setDialog] = useState<BatchDialog | null>(null);
   // Reset while rendering so the old scope's selection is never painted under the
@@ -620,6 +634,7 @@ export function useBatchObjectActions<T>({
         }
         const run: BatchRun = {
           definition,
+          executeMutation,
           entries: entries.map(({ key, object }) => ({ key, object })),
           skipped: rows.length - entries.length,
           replicas: 1,
@@ -635,7 +650,7 @@ export function useBatchObjectActions<T>({
         ];
       });
     },
-    [allowedActions, getObject, permissionMap]
+    [allowedActions, executeMutation, getObject, permissionMap]
   );
 
   // A selection is of the object the user checked, not of whatever holds its

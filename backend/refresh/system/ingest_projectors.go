@@ -1,11 +1,11 @@
 /*
  * backend/refresh/system/ingest_projectors.go
  *
- * Registers each streamed kind's Catalog-half and ObjectMap-half
+ * Registers each streamed kind's Catalog-half and relationship
  * projectors with the IngestManager before it starts, so one reflector intake feeds
  * the maintained store (Table half, the descriptor's StreamRow — already wired by the
  * manager), the object catalog (Catalog half, the kind's catalog Summary), and the
- * object map (ObjectMap half, the kind's graph node). The loop is generic over the
+ * object map (relationship node, the kind's graph node). The loop is generic over the
  * kind registry; it names no kind.
  */
 
@@ -34,7 +34,7 @@ func registerIngestProjectors(mgr *ingest.IngestManager, clusterID string) {
 		// A bespoke-reflector kind (Stream == nil: Pod, the workload kinds,
 		// ReplicaSet, Service, EndpointSlice, Node, Namespace, Event,
 		// CustomResourceDefinition) carries its own
-		// ProjectFunc that builds every bundle half, so the generic Catalog/ObjectMap
+		// ProjectFunc that builds every bundle half, so the generic catalog and relationship
 		// projectors here do not apply: the manager has no generic StreamRow entry
 		// to attach them to. The system wires each bespoke reflector separately.
 		if d.Stream == nil {
@@ -48,7 +48,7 @@ func registerIngestProjectors(mgr *ingest.IngestManager, clusterID string) {
 	}
 }
 
-// ingestObjectMapProjector builds a kind's ObjectMap-half projector from its registry
+// ingestObjectMapProjector builds a kind's relationship projector from its registry
 // collector (graph-node status + action facts) and edge builder, or nil when the kind
 // has no object-map collector (it contributes no graph node — e.g. ResourceQuota and
 // LimitRange, which have no objectmapnode.Collector). The projector returns the
@@ -60,39 +60,15 @@ func ingestObjectMapProjector(clusterID string, d kindspec.Descriptor) ingest.Ob
 	collector := d.Collector
 	edges := d.Edges
 	nodeProjector := objectmapnode.NewNodeProjector(collector.Status, collector.ActionFacts, edges)
-	return func(obj metav1.Object) interface{} {
+	return func(obj metav1.Object) objectmapnode.Node {
 		return nodeProjector(clusterID, obj)
 	}
 }
 
-// registerPodReflector wires the bespoke pod reflector onto the manager. Pods has no
-// streamspec.Descriptor, so the manager's generic StreamDescriptors loop never builds
-// it; this registers a reflector + projecting store whose ProjectFunc is the four-half
-// pod bundle projector (Table = zeroed-metrics PodSummary, Aggregate = PodAggregate,
-// Catalog = catalog Summary, ObjectMap = pod graph node). The projector resolves the
-// pod's ReplicaSet->Deployment and Job->CronJob owners through owner indexes fed by
-// those kinds' reflectors. It must run before the hub starts so the pod reflector
-// launches with the rest and its initial relist is sync-gated.
-func registerPodReflector(
-	mgr *ingest.IngestManager,
-	meta snapshot.ClusterMeta,
-	rsOwnerLookup func(namespace, name string) (metav1.OwnerReference, bool),
-	jobOwnerLookup func(namespace, jobName string) (snapshot.JobControllerOwner, bool),
-) {
-	if mgr == nil {
-		return
-	}
-	// retainTable=true: the pod standalone-synthesis (pod_aggregate_source) and the owner
-	// heals (resourcestream/owner_heals.go) read the STORED Table half (PodSummary), so it
-	// must not be dropped. Every other reflector below passes false — its Table half lives only in the
-	// columnar maintained store after being fanned to the BundleSink.
-	mgr.RegisterReflector(snapshot.PodGVR, snapshot.PodGVK, snapshot.NewPodIngestProjector(meta, snapshot.PodOwnerSources{
-		ReplicaSetOwner:    rsOwnerLookup,
-		JobControllerOwner: jobOwnerLookup,
-	}), true)
-	// The owner-key index serves the all-namespaces workload pod join
-	// (pod_aggregate_source.go) and the owner heals (resourcestream/owner_heals.go).
-	// It is a no-op when the cluster cannot serve pods.
+// Pods retain their table for standalone workload rows and controller joins.
+// Other kinds release it once their maintained table has received the update.
+func registerPodReflector(mgr *ingest.IngestManager, meta snapshot.ClusterMeta) {
+	mgr.RegisterReflector(snapshot.PodGVR, snapshot.PodGVK, snapshot.NewPodIngestProjector(meta), true)
 	mgr.AddIndex(snapshot.PodGVR, snapshot.PodOwnerKeyIndexName, snapshot.PodOwnerKeyIndexValues)
 }
 
@@ -106,15 +82,8 @@ func registerReplicaSetReflector(mgr *ingest.IngestManager, meta snapshot.Cluste
 	return nil
 }
 
-// registerWorkloadReflectors wires the five bespoke workload reflectors onto the manager.
-// Deployment/StatefulSet/DaemonSet/Job/CronJob have no streamspec.Descriptor (the workloads
-// table is the bespoke cross-kind WorkloadSummary), so the manager's generic
-// StreamDescriptors loop never builds them; this registers a reflector + projecting store per
-// kind whose ProjectFunc is the kind's three-half bundle projector (Table = workload-own
-// WorkloadSummary, Catalog = catalog Summary, ObjectMap = graph node). Each projection reads
-// only the workload's own typed object — no lister needed (unlike pods, which resolve the RS
-// owner). It must run before the hub starts so the workload reflectors launch with the rest
-// and their initial relists are sync-gated.
+// Workloads share a table. Their individual reflectors project each
+// object's own fields and template checks before the serving joins.
 func registerWorkloadReflectors(mgr *ingest.IngestManager, meta snapshot.ClusterMeta) error {
 	if mgr == nil {
 		return fmt.Errorf("register workload reflectors: ingest manager is nil")
@@ -137,14 +106,7 @@ func registerWorkloadReflectors(mgr *ingest.IngestManager, meta snapshot.Cluster
 	return nil
 }
 
-// registerNodeReflector wires the bespoke node reflector onto the manager. Node has no
-// streamspec.Descriptor (the nodes table is the bespoke NodeSummary whose row joins per-node
-// pod aggregates + metrics), so the manager's generic StreamDescriptors loop never builds it;
-// this registers a reflector + projecting store whose ProjectFunc is the node's four-half
-// bundle projector (Table = OWN-fields NodeSummary, Aggregate = node-overview fact, Catalog =
-// catalog Summary, ObjectMap = node graph node). The projection reads only the node's own typed
-// object — no lister needed (unlike pods, which resolve the RS owner). It must run before the
-// hub starts so the node reflector launches with the rest and its initial relist is sync-gated.
+// The node projection excludes Pod aggregates and metrics. Both join at serve.
 func registerNodeReflector(mgr *ingest.IngestManager, meta snapshot.ClusterMeta) {
 	if mgr == nil {
 		return

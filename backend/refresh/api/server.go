@@ -16,6 +16,7 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/livequery"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 )
 
@@ -87,7 +88,11 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requestContext := applog.ContextWithOperationID(r.Context(), correlationID)
-	ctx, cancel := context.WithCancel(requestContext)
+	// A finite replacement for WATCH fresh must also retire older query builds.
+	if r.URL.Query().Get("fresh") == "true" {
+		requestContext = refresh.WithCacheBypass(requestContext)
+	}
+	ctx, cancel := context.WithCancel(livequery.WithReadTimeout(requestContext, domainName))
 	defer cancel()
 
 	snapshot, err := s.snapshots.Build(ctx, domainName, scope)

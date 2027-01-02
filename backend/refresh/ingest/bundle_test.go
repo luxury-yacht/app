@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/refresh/ingest/ingesttest"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -306,45 +308,45 @@ func TestIngestManagerBuildsBundleAndFeedsSink(t *testing.T) {
 	}
 }
 
+var testAggregate = observation.Declare[aggregateRow]()
+var testString = observation.Declare[string]()
+
 // aggregateRow is the fourth bundle half a test projects: a distinct type so the test
-// proves AggregateRows pulls the Aggregate half, not the Table/Catalog/ObjectMap half.
+// proves FactRows pulls the retained fact, not the Table/Catalog/relationship node.
 type aggregateRow struct {
 	Key string
 }
 
-// TestProjectingStoreAggregateRowsSplitsHalf proves AggregateRows returns only the
-// Aggregate half of every stored bundle, and omits a nil Aggregate half. This is the
-// pod-aggregation consumer's read path: the pod bundle carries a PodAggregate the
-// overview/nodes/workloads domains read alongside the Table-half PodSummary.
-func TestProjectingStoreAggregateRowsSplitsHalf(t *testing.T) {
+// Only objects with retained facts contribute to the aggregate input.
+func TestProjectingStoreFactRowsSkipsMissingObservations(t *testing.T) {
 	project := func(obj interface{}) (interface{}, error) {
 		cmObj, ok := obj.(*corev1.ConfigMap)
 		if !ok {
 			return nil, fmt.Errorf("unexpected type %T", obj)
 		}
 		return Bundle{
-			Table:     tableRow{NS: cmObj.Namespace, Name: cmObj.Name},
-			Aggregate: aggregateRow{Key: cmObj.Namespace + "/" + cmObj.Name},
+			Table: tableRow{NS: cmObj.Namespace, Name: cmObj.Name},
+			Facts: testAggregate.Store(aggregateRow{Key: cmObj.Namespace + "/" + cmObj.Name}),
 		}, nil
 	}
 	store := NewProjectingStore(project)
 	if err := store.Add(cm("default", "a")); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	aggregates := store.AggregateRows()
+	aggregates := store.FactRows()
 	if len(aggregates) != 1 {
-		t.Fatalf("AggregateRows len = %d, want 1", len(aggregates))
+		t.Fatalf("FactRows len = %d, want 1", len(aggregates))
 	}
-	if got, ok := aggregates[0].(aggregateRow); !ok || got.Key != "default/a" {
-		t.Fatalf("AggregateRows[0] = %#v, want aggregateRow{default/a}", aggregates[0])
+	if got, ok := testAggregate.Read(aggregates[0]); !ok || got.Key != "default/a" {
+		t.Fatalf("FactRows[0] = %#v, want aggregateRow{default/a}", aggregates[0])
 	}
-	// A table-only projection (no Aggregate half) contributes no aggregate rows.
+	// A table-only projection (no retained fact) contributes no aggregate rows.
 	tableOnly := NewProjectingStore(bundleProject(false, true))
 	if err := tableOnly.Add(cm("default", "b")); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if got := len(tableOnly.AggregateRows()); got != 0 {
-		t.Fatalf("AggregateRows len = %d, want 0 when aggregate half is nil", got)
+	if got := len(tableOnly.FactRows()); got != 0 {
+		t.Fatalf("FactRows len = %d, want 0 when aggregate half is nil", got)
 	}
 }
 
@@ -358,14 +360,14 @@ func TestProjectingStoreRowsByIndexTracksDerivedIndexValues(t *testing.T) {
 			return nil, fmt.Errorf("unexpected type %T", obj)
 		}
 		return Bundle{
-			Table:     tableRow{NS: cmObj.Namespace, Name: cmObj.Name},
-			Aggregate: cmObj.Labels["owner"],
+			Table: tableRow{NS: cmObj.Namespace, Name: cmObj.Name},
+			Facts: testString.Store(cmObj.Labels["owner"]),
 		}, nil
 	}
 	store := NewProjectingStore(project)
 	store.SetRetainTable(true)
 	store.AddIndex("owner", func(b Bundle) []string {
-		owner, _ := b.Aggregate.(string)
+		owner, _ := testString.Read(b.Facts)
 		return []string{owner}
 	})
 	alphaA := cm("default", "a")
@@ -435,14 +437,8 @@ func TestProjectingStoreAddIndexCoversRowsAlreadyStored(t *testing.T) {
 	}
 }
 
-// objectMapRow is the third bundle half a test projects: a distinct type so the test
-// proves ObjectMapRows pulls the ObjectMap half, not the Table or Catalog half.
-type objectMapRow struct {
-	Key string
-}
-
 // TestIngestManagerBuildsObjectMapHalf proves the third bundle half end-to-end: a
-// registered object-map projector makes ObjectMapRows populate alongside TableRows
+// registered object-map projector makes RelationshipRows populate alongside TableRows
 // from one reflector ingestion — exactly how the quotas cutover feeds the object map.
 func TestIngestManagerBuildsObjectMapHalf(t *testing.T) {
 	server := ingesttest.NewAPIServer(t)
@@ -450,8 +446,8 @@ func TestIngestManagerBuildsObjectMapHalf(t *testing.T) {
 	kube := server.Client(t)
 
 	mgr := NewIngestManager(testMeta, kube, nil, nil)
-	if ok := mgr.RegisterObjectMapProjector(configMapGVR, func(o metav1.Object) interface{} {
-		return objectMapRow{Key: o.GetNamespace() + "/" + o.GetName()}
+	if ok := mgr.RegisterObjectMapProjector(configMapGVR, func(o metav1.Object) objectmapnode.Node {
+		return objectmapnode.Node{Namespace: o.GetNamespace(), Name: o.GetName()}
 	}); !ok {
 		t.Fatal("RegisterObjectMapProjector found no configmap entry")
 	}
@@ -466,12 +462,12 @@ func TestIngestManagerBuildsObjectMapHalf(t *testing.T) {
 		t.Fatalf("configmap names = %v", got)
 	}
 
-	nodes := mgr.ObjectMapRows(configMapGVR)
+	nodes := mgr.RelationshipRows(configMapGVR)
 	if len(nodes) != 1 {
-		t.Fatalf("ObjectMapRows = %d, want 1", len(nodes))
+		t.Fatalf("RelationshipRows = %d, want 1", len(nodes))
 	}
-	if got, ok := nodes[0].(objectMapRow); !ok || got.Key != "default/seed-cm" {
-		t.Fatalf("ObjectMapRows[0] = %#v, want objectMapRow{default/seed-cm}", nodes[0])
+	if got := nodes[0]; got == nil || got.Namespace != "default" || got.Name != "seed-cm" {
+		t.Fatalf("RelationshipRows[0] = %#v, want objectMapRow{default/seed-cm}", nodes[0])
 	}
 }
 
@@ -548,7 +544,7 @@ func tableCatalogProject(obj interface{}) (interface{}, error) {
 // dropped from the STORED bundle (the maintained store already holds it columnar) while
 // the Table half STILL reaches the sinks on upsert and the Catalog half stays retained for
 // the catalog-keyed delete. This is the project-to-column-tuple change: stored bundles keep
-// the Catalog/ObjectMap/Aggregate halves, not the Table half.
+// the catalog and relationship/facts, not the Table half.
 func TestProjectingStoreDropsStoredTableHalfByDefault(t *testing.T) {
 	store := NewProjectingStore(tableCatalogProject)
 	sink := &recordingBundleSink{}

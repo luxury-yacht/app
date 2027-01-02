@@ -3,7 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
-	"sync"
+	"strings"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
 )
@@ -11,9 +11,10 @@ import (
 // clusterOperationCoordinator enforces one in-flight operation per cluster ID.
 // Foreground operations cancel older work; queued callbacks preserve their producer.
 type clusterOperationCoordinator struct {
-	mu    sync.Mutex
-	slots map[string]*clusterOperationSlot
+	sessions *clusterSessions
 }
+
+var errOperationRequiresCluster = errors.New("cluster work requires a cluster ID")
 
 type clusterOperationSlot struct {
 	// running holds a value while an operation runs. It is a channel and not a mutex, so that
@@ -41,12 +42,6 @@ const (
 	clusterOperationQueue
 )
 
-func newClusterOperationCoordinator() *clusterOperationCoordinator {
-	return &clusterOperationCoordinator{
-		slots: make(map[string]*clusterOperationSlot),
-	}
-}
-
 // run gives foreground operations priority over older work for the same cluster.
 func (c *clusterOperationCoordinator) run(parent context.Context, clusterID string, fn func(context.Context) error) error {
 	return c.runWithAdmission(parent, clusterID, fn, clusterOperationSupersede)
@@ -61,18 +56,18 @@ func (c *clusterOperationCoordinator) runWithAdmission(parent context.Context, c
 	if fn == nil {
 		return nil
 	}
-	if clusterID == "" {
-		return fn(parent)
+	if strings.TrimSpace(clusterID) == "" {
+		return errOperationRequiresCluster
 	}
 	if parent == nil {
 		parent = context.Background()
 	}
 
-	slot, token, opCtx, cancel := c.begin(parent, clusterID, admission)
+	slot, token, opCtx, cancel := c.sessions.acquireOperation(parent, clusterID, admission)
 	if slot == nil {
 		return parent.Err()
 	}
-	defer c.end(clusterID, slot, token, cancel)
+	defer c.sessions.releaseOperation(clusterID, slot, token, cancel)
 
 	select {
 	case slot.running <- struct{}{}:
@@ -88,75 +83,11 @@ func (c *clusterOperationCoordinator) runWithAdmission(parent context.Context, c
 	return fn(opCtx)
 }
 
-func (c *clusterOperationCoordinator) begin(
-	parent context.Context,
-	clusterID string,
-	admission clusterOperationAdmission,
-) (*clusterOperationSlot, uint64, context.Context, context.CancelFunc) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	// Work that is cancelled already must not end the work that replaced it.
-	if parent.Err() != nil {
-		return nil, 0, nil, nil
-	}
-	slot := c.slots[clusterID]
-	if slot == nil {
-		slot = &clusterOperationSlot{running: make(chan struct{}, 1), cancels: make(map[uint64]clusterOperationCancellation)}
-		c.slots[clusterID] = slot
-	}
-
-	if len(slot.cancels) > 0 && admission == clusterOperationSkipBusy {
-		return nil, 0, nil, nil
-	}
-	if admission == clusterOperationSupersede {
-		for _, operation := range slot.cancels {
-			if operation.admission != clusterOperationQueue {
-				operation.cancel()
-			}
-		}
-	}
-
-	slot.token++
-	token := slot.token
-	opCtx, cancel := context.WithCancel(parent)
-	slot.cancels[token] = clusterOperationCancellation{cancel: cancel, admission: admission}
-	return slot, token, opCtx, cancel
-}
-
-// endAll cancels everything that runs or waits for the cluster, queued work too.
-func (c *clusterOperationCoordinator) endAll(clusterID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if slot := c.slots[clusterID]; slot != nil {
-		for _, operation := range slot.cancels {
-			operation.cancel()
-		}
-	}
-}
-
-func (c *clusterOperationCoordinator) end(
-	clusterID string,
-	slot *clusterOperationSlot,
-	token uint64,
-	cancel context.CancelFunc,
-) {
-	cancel()
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.slots[clusterID] != slot {
-		return
-	}
-	delete(slot.cancels, token)
-}
-
 // endClusterOperations ends the work for a closed tab. Reopening it would otherwise
 // wait for work that no longer has a use.
 func (m *ClusterRuntimeManager) endClusterOperations(clusterID string) {
 	if m != nil && m.clusterOps != nil {
-		m.clusterOps.endAll(clusterID)
+		m.sessions.cancelOperations(clusterID)
 	}
 }
 
@@ -180,14 +111,14 @@ func (m *ClusterRuntimeManager) runQueuedClusterOperation(ctx context.Context, c
 	return m.runClusterOperationWithAdmission(ctx, clusterID, fn, clusterOperationQueue)
 }
 
-type untimedOperationKey struct{}
+type operationCancellationKey struct{}
 
 // clusterOperationCancelled reports whether closing the tab, or newer work for the
 // cluster, has ended the operation. A context keeps its first error, so once the time
 // of the operation is up its own no longer tells.
 func clusterOperationCancelled(ctx context.Context) bool {
-	if untimed, ok := ctx.Value(untimedOperationKey{}).(context.Context); ok {
-		ctx = untimed
+	if cancelled, ok := ctx.Value(operationCancellationKey{}).(func() bool); ok {
+		return cancelled()
 	}
 	return errors.Is(ctx.Err(), context.Canceled)
 }
@@ -202,9 +133,14 @@ func (m *ClusterRuntimeManager) runClusterOperationWithAdmission(ctx context.Con
 	// The limit covers the work, not the wait for another operation on the
 	// cluster: queued work that expired while waiting would never run.
 	limited := func(opCtx context.Context) error {
-		opCtx, cancel := context.WithTimeout(context.WithValue(opCtx, untimedOperationKey{}, opCtx), config.ClusterOperationTimeout)
+		// A selection's cancellation signal closes synchronously, but Go can
+		// relay it to opCtx later. Check both owners when committing work.
+		cancelled := func() bool {
+			return errors.Is(ctx.Err(), context.Canceled) || errors.Is(opCtx.Err(), context.Canceled)
+		}
+		timed, cancel := context.WithTimeout(context.WithValue(opCtx, operationCancellationKey{}, cancelled), config.ClusterOperationTimeout)
 		defer cancel()
-		return fn(opCtx)
+		return fn(timed)
 	}
 
 	var err error

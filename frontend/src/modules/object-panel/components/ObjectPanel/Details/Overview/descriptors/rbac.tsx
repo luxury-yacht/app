@@ -257,6 +257,7 @@ export const serviceAccountDescriptor: OverviewDescriptor<ServiceAccountDetails>
       {
         field: 'automountServiceAccountToken',
         label: 'Automount Token',
+        hidden: (d) => typeof d.automountServiceAccountToken !== 'boolean',
         render: (d) => (d.automountServiceAccountToken ? 'Yes' : 'No'),
       },
       {

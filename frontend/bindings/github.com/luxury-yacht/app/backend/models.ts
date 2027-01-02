@@ -421,6 +421,7 @@ export interface ClusterWorkspaceClusterState {
 }
 
 export interface ClusterWorkspaceCommand {
+    "page"?: number;
     "windowId": string;
     "selectedKubeconfigs": string[] | null;
     "updateSelectedKubeconfigs": boolean;
@@ -1509,6 +1510,11 @@ export type ShellSessionRequest = types$0.ShellSessionRequest;
  * PodDetailInfo, CustomResourceDefinitionDetails).
  */
 export type ShellStatusEvent = types$0.ShellStatusEvent;
+
+export interface TableLayoutReset {
+    "revision": number;
+    "removed": number;
+}
 
 /**
  * Per-kind detail DTOs are no longer re-exported here. The generated

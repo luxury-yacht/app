@@ -4,7 +4,9 @@ import (
 	"strconv"
 
 	"github.com/luxury-yacht/app/backend/kind/kindregistry"
+	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
+	endpointslice "github.com/luxury-yacht/app/backend/resources/endpointslice"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -12,13 +14,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// fakeNetworkIngestSource is a test networkIngestSource: it projects the supplied typed
+// fakeNetworkIngestSource is a test networkSource: it projects the supplied typed
 // network objects through the SAME per-kind ingest projectors the reflector uses, then
 // serves the resulting Bundles keyed by GVR — so a namespace-network domain unit test
 // feeds the builder exactly the projected rows ingest would supply (Service OWN-rows,
 // EndpointSlice rows + join facts, Ingress/NetworkPolicy rows). It also serves a per-GVR
 // resourceVersion for the version watermark.
 type fakeNetworkIngestSource struct {
+	*ingest.CountView
 	bundles map[schema.GroupVersionResource][]ingest.Bundle
 	rv      map[schema.GroupVersionResource]string
 }
@@ -31,7 +34,8 @@ func (s fakeNetworkIngestSource) Rows(gvr schema.GroupVersionResource) []interfa
 	return out
 }
 
-func (s fakeNetworkIngestSource) StoreRevision(gvr schema.GroupVersionResource) uint64 {
+func (s fakeNetworkIngestSource) ReadPublication(gvr schema.GroupVersionResource, copySinks func()) uint64 {
+	copySinks()
 	return parseSnapshotResourceVersion(s.rv[gvr])
 }
 
@@ -42,8 +46,9 @@ func (s fakeNetworkIngestSource) StoreRevision(gvr schema.GroupVersionResource) 
 // rows' cluster identity.
 func newFakeNetworkIngestSource(meta ClusterMeta, objects ...metav1.Object) fakeNetworkIngestSource {
 	src := fakeNetworkIngestSource{
-		bundles: map[schema.GroupVersionResource][]ingest.Bundle{},
-		rv:      map[schema.GroupVersionResource]string{},
+		CountView: ingest.NewCountView(sourceIdentity(meta.ClusterID, endpointslice.Identity), streamrows.EndpointSliceObservation, readyAddresses),
+		bundles:   map[schema.GroupVersionResource][]ingest.Bundle{},
+		rv:        map[schema.GroupVersionResource]string{},
 	}
 	svcProj := NewServiceIngestProjector(meta)
 	epsProj := NewEndpointSliceIngestProjector(meta)
@@ -52,6 +57,9 @@ func newFakeNetworkIngestSource(meta ClusterMeta, objects ...metav1.Object) fake
 	// projects them via the same descriptor StreamRow to mirror what the ingest store holds.
 	add := func(gvr schema.GroupVersionResource, bundle ingest.Bundle, obj metav1.Object) {
 		src.bundles[gvr] = append(src.bundles[gvr], bundle)
+		if gvr == EndpointSliceGVR {
+			src.UpsertBundle(bundle)
+		}
 		if rv, err := strconv.ParseUint(obj.GetResourceVersion(), 10, 64); err == nil {
 			if cur, _ := strconv.ParseUint(src.rv[gvr], 10, 64); rv > cur {
 				src.rv[gvr] = strconv.FormatUint(rv, 10)

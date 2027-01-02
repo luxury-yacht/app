@@ -13,7 +13,6 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/nodes"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // NodeCostEstimateStatus is the outcome of a node's hourly price lookup.
@@ -171,17 +170,4 @@ func costPricingIssue(err error) CostPricingIssue {
 	default:
 		return CostPricingIssueRequestFailed
 	}
-}
-
-func (g *ResourceGateway) nodeForPricing(ctx context.Context, ref resourcemodel.ResourceRef) (*corev1.Node, error) {
-	deps, _, err := g.resolveClusterDependencies(ref.ClusterID)
-	if err != nil {
-		return nil, err
-	}
-	if err := requireResourcePermission(ctx, deps, resourcePermissionCheck{
-		Version: ref.Version, Kind: ref.Kind, Name: ref.Name, Verb: "get",
-	}); err != nil {
-		return nil, err
-	}
-	return deps.KubernetesClient.CoreV1().Nodes().Get(ctx, ref.Name, metav1.GetOptions{})
 }

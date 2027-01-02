@@ -44,6 +44,8 @@ export type ContainerLogsStreamPhase =
 
 export interface ContainerLogsSnapshotPayload {
   entries: ContainerLogsEntry[];
+  // Scrollback from a different access decision must not outlive this buffer.
+  accessRevision: number;
   sequence: number;
   generatedAt: number;
   resetCount: number;

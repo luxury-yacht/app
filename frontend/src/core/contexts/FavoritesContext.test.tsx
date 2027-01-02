@@ -16,7 +16,9 @@
 import { act, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '@/core/backend-api/models';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
 import type { Favorite } from '@/core/persistence/favorites';
+import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { NamespaceSummary } from '@/core/refresh/types';
 import {
   installAppStateHarness,
@@ -177,6 +179,30 @@ describe('favorites', () => {
     expect(view.owners().namespace.selectedNamespace).toBe('team-a');
   });
 
+  it('skips a favorite for a missing configured namespace but opens one with a forbidden Namespace read', async () => {
+    alpha = app.cluster({ name: 'dev', context: 'alpha' });
+    app.namespaces(alpha, ['team-a', 'team-b']);
+    app.snapshots.serve('namespaces', buildClusterRefreshScope('namespaces', alpha.clusterId), {
+      clusterId: alpha.clusterId,
+      clusterName: alpha.clusterName,
+      namespaces: [
+        { ...namespaceSummary(alpha, 'team-a'), scopeStatus: 'not-found' },
+        { ...namespaceSummary(alpha, 'team-b'), scopeStatus: 'no-access' },
+      ],
+    });
+    view = await app.render(null);
+    await view.show(<Probe />);
+
+    await activate(favorite());
+    expect(navigation().viewType).toBe('overview');
+    expect(view.owners().namespace.selectedNamespace).toBeUndefined();
+    expect(current().pendingFavorite).toBeNull();
+
+    await activate(favorite({ namespace: 'team-b' }));
+    expect(navigation().viewType).toBe('namespace');
+    expect(view.owners().namespace.selectedNamespace).toBe('team-b');
+  });
+
   it('opens the scope’s default view for an unrecognized saved view', async () => {
     // A favorite saved before a view rename (or corrupted) must not set a bogus
     // tab; navigation still happens.
@@ -218,6 +244,40 @@ describe('favorites', () => {
     expect(view.owners().namespace.selectedNamespace).toBe('team-a');
   });
 
+  it('cancels a generic favorite when switching tabs while waiting for namespaces', async () => {
+    const release = holdNamespaceList();
+    await start();
+    await activate(favorite());
+    expect(navigation().viewType).toBe('overview');
+    await view.selectCluster(beta);
+    await release();
+    expect(navigation().viewType).toBe('overview');
+    expect(view.owners().namespace.selectedNamespace).toBeUndefined();
+
+    await view.selectCluster(alpha);
+    expect(navigation().viewType).toBe('overview');
+    expect(current().pendingFavorite).toBeNull();
+  });
+
+  it('releases a canceled Global favorite before its cluster can serve a namespace lookup', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start(backend.ClusterLifecycleState.ClusterStateConnecting);
+    await act(async () => navigation().navigateToGlobal());
+    await activate(favorite());
+    expect(current().pendingFavorite).not.toBeNull();
+    await activate(null);
+    await app.setClusterState(alpha, {
+      lifecycle: backend.ClusterLifecycleState.ClusterStateReady,
+    });
+    await app.settle();
+    expect(navigation().viewType).toBe('global');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(0);
+    await act(async () => navigation().activateClusterWorkspace());
+    await app.settle();
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(view.owners().namespace.selectedNamespace).toBeUndefined();
+  });
+
   it('opens a cluster favorite without waiting for the namespace list', async () => {
     alpha = app.cluster({ name: 'dev', context: 'alpha' });
     const releaseNamespaces = holdNamespaceList();
@@ -252,7 +312,7 @@ describe('favorites', () => {
     );
     expect(navigation().viewType).toBe('global');
     expect(navigation().activeGlobalTab).toBe('global-namespaces');
-    expect(navigation().getClusterNavigationState(alpha.clusterId).viewType).toBe('overview');
+    expect(workspaceViews.getNavigation(alpha.clusterId).viewType).toBe('overview');
 
     await activate(null);
     await activate(favorite({ id: 'global', viewType: 'global', view: 'fleet', namespace: '' }));
@@ -270,7 +330,7 @@ describe('favorites', () => {
 
     expect(navigation().viewType).toBe('cluster');
     expect(navigation().activeClusterTab).toBe('nodes');
-    expect(navigation().getClusterNavigationState(alpha.clusterId).viewType).toBe('overview');
+    expect(workspaceViews.getNavigation(alpha.clusterId).viewType).toBe('overview');
   });
 
   it.each(['cluster', 'lifecycle', 'namespace list'] as const)(

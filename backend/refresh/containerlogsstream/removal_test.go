@@ -75,6 +75,6 @@ func TestSentLinesForgetARemovedPod(t *testing.T) {
 	})
 	require.True(t, sent.floor().Equal(resumeOrigin.Add(2*time.Second)))
 
-	sent.dropPod("web-1")
+	sent.drop(func(target logTarget) bool { return target.pod == "web-1" })
 	require.True(t, sent.floor().IsZero(), "one line held in a two-line buffer leaves room")
 }

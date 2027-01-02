@@ -52,11 +52,19 @@ export interface ClusterTabTransferRequest {
     "dropPosition"?: WindowPoint | null;
 }
 
+export interface ClusterView {
+    "clusterId": string;
+    "namespace"?: string;
+    "navigation": TabNavigation;
+    "sidebar": ViewSelection | null;
+}
+
 /**
  * ClusterViewSnapshot is the source view's navigation state. Its docked panels
  * are not part of it: the directory moves the panels it places in that view.
  */
 export interface ClusterViewSnapshot {
+    "tableRevision"?: number;
     "schemaVersion": number;
     "viewState": string;
 }
@@ -94,14 +102,6 @@ export interface NamedWorkspaceAppView {
     "dockedGroups"?: NamedWorkspaceDockedGroup[] | null;
 }
 
-export interface NamedWorkspaceAppWindow {
-    "geometry": NamedWorkspaceGeometry;
-    "selectedClusterId"?: string;
-    "clusterTabs": NamedWorkspaceClusterTab[] | null;
-    "globalView"?: NamedWorkspaceGlobalView | null;
-    "dockedGroups"?: NamedWorkspaceDockedGroup[] | null;
-}
-
 export interface NamedWorkspaceCaptureRequest {
     "id": string;
     "windowName": string;
@@ -127,21 +127,6 @@ export interface NamedWorkspaceEntry {
     "revision": string;
 }
 
-/**
- * NamedWorkspaceGeometry is where a window sits in its normal state, and the
- * state it was saved in. Minimized combines with either of the others; a
- * fullscreen window is not also recorded as maximized.
- */
-export interface NamedWorkspaceGeometry {
-    "x": number;
-    "y": number;
-    "width": number;
-    "height": number;
-    "maximized": boolean;
-    "fullscreen": boolean;
-    "minimized": boolean;
-}
-
 export interface NamedWorkspaceGlobalView {
     "view": string;
     "tables"?: { [_ in string]?: json$0.RawMessage } | null;
@@ -149,7 +134,8 @@ export interface NamedWorkspaceGlobalView {
 
 export interface NamedWorkspaceRestoreRequest {
     "windowName": string;
-    "window": NamedWorkspaceAppWindow;
+    "clusterIds": string[] | null;
+    "dockedGroups"?: NamedWorkspaceDockedGroup[] | null;
 }
 
 /**
@@ -280,6 +266,13 @@ export enum TabKind {
     TabKindAPIResource = "api-resource",
 };
 
+export interface TabNavigation {
+    "viewType": string;
+    "previousView": string;
+    "activeNamespaceView": string;
+    "activeClusterView": string | null;
+}
+
 export interface TabSnapshot {
     "kind": TabKind;
     "panelId": string;
@@ -331,6 +324,11 @@ export enum TabTransferTarget {
     TabTransferTargetNewWindow = "new-window",
 };
 
+export interface ViewSelection {
+    "type": string;
+    "value": string;
+}
+
 export interface WindowBounds {
     "x": number;
     "y": number;
@@ -350,6 +348,7 @@ export interface WindowClosedEvent {
 }
 
 export interface WindowDescriptor {
+    "tableRevision"?: number;
     "windowName": string;
     "clusterId": string;
     "groupId": string;
@@ -413,8 +412,35 @@ export interface WorkspaceCloseRequestedEvent {
     "windowName": string;
 }
 
+/**
+ * A capture is valid until the same window changes page or publishes a later edit.
+ * A flush in a different window must not invalidate this window's reply.
+ */
+export interface WorkspaceCursor {
+    "tableRevision"?: number;
+    "page": number;
+    "sequence": number;
+}
+
 export interface WorkspaceDescriptor {
+    "namedRestore"?: boolean;
+    "state"?: WorkspaceRevision | null;
     "windowName": string;
+}
+
+/**
+ * A workspace edit is the complete change from one gesture. Absent fields
+ * leave other owners' state alone. Page and sequence fence a replaced writer.
+ */
+export interface WorkspaceEdit {
+    "tableRevision"?: number;
+    "globalTables"?: string;
+    "page": number;
+    "sequence": number;
+    "views"?: WorkspaceViews | null;
+    "docked"?: WorkspaceGroup[] | null;
+    "order"?: string[] | null;
+    "tables"?: WorkspaceTables[] | null;
 }
 
 export interface WorkspaceFocusRequestedEvent {
@@ -436,7 +462,41 @@ export interface WorkspacePanel {
     "transfer"?: PanelTransfer;
 }
 
+export interface WorkspaceRevision {
+    "tableRevision"?: number;
+    "openedClusterId"?: string;
+    "globalTables"?: string;
+    "revision": number;
+    "clusterIds": string[] | null;
+    "views"?: WorkspaceViews | null;
+    "panels": WorkspacePanel[] | null;
+    "tables"?: WorkspaceTables[] | null;
+}
+
 export interface WorkspaceSnapshot {
     "revision": number;
     "panels": WorkspacePanel[] | null;
+}
+
+export interface WorkspaceTables {
+    "clusterId": string;
+
+    /**
+     * The table codec validates the versioned, cluster-hashed keys on restore.
+     */
+    "entries": string;
+}
+
+/**
+ * WorkspaceViews is the route projection of a window. Its local revision tracks
+ * navigation changes. The directory assigns the revision of the whole window,
+ * including membership, layouts and panel placements.
+ */
+export interface WorkspaceViews {
+    "schemaVersion": number;
+    "revision": number;
+    "workspace": string;
+    "activeClusterId"?: string;
+    "activeGlobalView": string;
+    "clusters": ClusterView[] | null;
 }

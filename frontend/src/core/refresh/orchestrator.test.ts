@@ -106,9 +106,6 @@ const heldRead = (signal: AbortSignal | null) => {
   return { response, finish: (answer: Response) => finish(answer) };
 };
 
-/** Lets a rung doorbell through the stream's signal coalescing. */
-const afterSignal = () => advance(500);
-
 const failWith = (reason: Parameters<typeof makeErrorStatus>[0], message: string) => () =>
   statusResponse(makeErrorStatus(reason, message));
 
@@ -250,14 +247,12 @@ describe('cluster readiness', () => {
     });
   });
 
-  // Background polls are not replayed: the scheduler and the restarted
-  // streams reconcile the cluster once it serves. Streamed domains are left
-  // out because their restarted stream reads them by design.
-  it('drops passive reads that arrive during foreground activation', async () => {
+  it('subscribes once after activation even when passive intent arrived during the hold', async () => {
     const clusterId = 'gate-passive';
-    const polledOnly = SNAPSHOT_REFRESH_DOMAINS.filter(
-      (domain) => !refreshOrchestrator.isStreamingDomain(domain)
-    );
+    const polledOnly = refreshDomainContract.domains
+      .filter(({ timing, sourceClocks }) => timing.periodic && !sourceClocks?.length)
+      .map(({ domain }) => domain);
+    expect(polledOnly.length).toBeGreaterThan(0);
     markClusterReady(clusterId);
     clusterReadiness.beginForegroundActivation(clusterId);
     polledOnly.forEach((domain) => {
@@ -274,7 +269,9 @@ describe('cluster readiness', () => {
     clusterReadiness.endForegroundActivation(clusterId);
     await settle();
 
-    expect(reads()).toEqual([]);
+    expect(reads().sort()).toEqual(
+      polledOnly.map((d) => `${d} ${exampleScopeFor(d, clusterId)}`).sort()
+    );
     polledOnly.forEach((domain) => {
       refreshOrchestrator.releaseScopedDomainLease(domain, exampleScopeFor(domain, clusterId));
     });
@@ -371,7 +368,7 @@ describe('cluster readiness', () => {
     });
 
     app.streams.ring('cluster-config', scope, 'object', 'v1');
-    await afterSignal();
+    await settle();
     expect(readsOf('cluster-config', scope)).toBe(1);
 
     clusterReadiness.beginForegroundActivation(clusterId);
@@ -478,7 +475,8 @@ describe('permission denial', () => {
     expect(previous.data).toEqual(payload);
     expect(previous.etag).toBeTruthy();
     forbidden = true;
-    await refreshOrchestrator.fetchScopedDomain('namespaces', scope, { intent: 'background' });
+    app.streams.ring('namespaces', scope, 'object', 'changed');
+    await settle();
     expect(getScopedDomainState('namespaces', scope)).toMatchObject({
       permissionDenied: true,
       data: null,
@@ -522,10 +520,7 @@ describe('permission denial', () => {
     refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
   });
 
-  // Starting the scope's stream resets it to initialising without an error.
-  // The denial must outlive that: reads stay blocked, so a lost denial leaves
-  // the view loading forever (the restricted namespaces sidebar).
-  it('keeps a denied scope denied when its stream starts', async () => {
+  it('does not open a watch for a finite denial when automatic refresh resumes', async () => {
     const scope = baseScope('deny-stream');
     markClusterReady('deny-stream');
     setAutoRefresh(false);
@@ -537,10 +532,76 @@ describe('permission denial', () => {
     setAutoRefresh(true);
     await settle();
 
-    expect(app.streams.active()).toContain(streamKey('cluster-config', scope));
-    expect(getScopedDomainState('cluster-config', scope).permissionDenied).toBe(true);
+    expect(app.streams.active()).not.toContain(streamKey('cluster-config', scope));
+    expect(getScopedDomainState('cluster-config', scope)).toMatchObject({
+      status: 'error',
+      permissionDenied: true,
+    });
     expect(readsOf('cluster-config', scope)).toBe(1);
     refreshOrchestrator.releaseScopedDomainLease('cluster-config', scope);
+  });
+
+  it('does not retry a forbidden result when another page reconnects', async () => {
+    const clusterId = 'deny-reconnect';
+    const denied = yamlScope(clusterId);
+    const other = baseScope(clusterId);
+    markClusterReady(clusterId);
+    app.snapshots.respond((request) =>
+      request.scope === denied ? statusResponse(makeErrorStatus('Forbidden')) : answerRead(request)
+    );
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', denied);
+    await leaseHealthy('cluster-config', other);
+    expect(getScopedDomainState('object-yaml', denied).permissionDenied).toBe(true);
+    app.streams.disconnect();
+    await advance(2500);
+    expect(readsOf('cluster-config', other)).toBe(2);
+    expect(readsOf('object-yaml', denied)).toBe(1);
+    expect(getScopedDomainState('object-yaml', denied).status).toBe('error');
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', denied);
+    refreshOrchestrator.releaseScopedDomainLease('cluster-config', other);
+  });
+
+  it('restores the settled denial on reacquisition and reopens the page only on manual refresh', async () => {
+    const clusterId = 'deny-reacquire';
+    const scope = yamlScope(clusterId);
+    markClusterReady(clusterId);
+    app.snapshots.respond(failWith('Forbidden', 'access denied'));
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
+    await settle();
+    const denied = getScopedDomainState('object-yaml', scope);
+    expect(denied.permissionDenied).toBe(true);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
+    answerReads();
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
+    await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'foreground' });
+    expect(readsOf('object-yaml', scope)).toBe(1);
+    expect(getScopedDomainState('object-yaml', scope)).toEqual(denied);
+    await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'user' });
+    expect(readsOf('object-yaml', scope)).toBe(2);
+    expect(getScopedDomainState('object-yaml', scope)).toMatchObject({
+      status: 'ready',
+      permissionDenied: false,
+    });
+    app.streams.ring('object-yaml', scope, 'object', 'updated');
+    await settle();
+    expect(readsOf('object-yaml', scope)).toBe(3);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
+  });
+
+  it('keeps the refusal available after closing a panel that requested eviction', async () => {
+    const clusterId = 'deny-panel';
+    const scope = yamlScope(clusterId);
+    markClusterReady(clusterId);
+    app.snapshots.respond(failWith('Forbidden', 'access denied'));
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
+    await settle();
+    refreshOrchestrator.resetScopedDomain('object-yaml', scope);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
+    await settle();
+    expect(readsOf('object-yaml', scope)).toBe(1);
+    expect(isPermissionDenied(getScopedDomainState('object-yaml', scope).error)).toBe(true);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
   });
 
   // Opening or closing any tab replaces the backend's services, so an answer
@@ -571,7 +632,10 @@ describe('permission denial', () => {
       } else {
         eventBus.emit(event);
       }
-      // The view asks too, but one read per scope is already running.
+      // The engine completes a watch when its serving generation is replaced.
+      app.streams.retire('namespaces', scope);
+      await advance(1100);
+      // Reissuing the view intent must join this replacement.
       await refreshOrchestrator.fetchScopedDomain('namespaces', scope, { intent: 'startup' });
       overtaken.finish(forbidden());
       await read;
@@ -593,10 +657,10 @@ describe('permission denial', () => {
     expect(isPermissionDenied(getScopedDomainState('object-yaml', scope).error)).toBe(true);
 
     eventBus.emit('cluster:auth:failed', { clusterId });
-    eventBus.emit('cluster:auth:recovered', { clusterId });
-    await settle();
     answerReads();
     app.snapshots.clearReads();
+    eventBus.emit('cluster:auth:recovered', { clusterId });
+    await settle();
     await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'startup' });
 
     expect(readsOf('object-yaml', scope)).toBe(1);
@@ -687,16 +751,16 @@ describe('reads while another read is in flight', () => {
     });
 
     app.streams.ring('cluster-config', scope, 'object', 'v1');
-    await afterSignal();
+    await settle();
     app.streams.ring('cluster-config', scope, 'object', 'v2');
-    await afterSignal();
+    await settle();
     app.streams.ring('cluster-config', scope, 'object', 'v3');
-    await afterSignal();
+    await settle();
     expect(readsOf('cluster-config', scope)).toBe(1);
     expect((firstSignal as AbortSignal | null)?.aborted).toBe(false);
 
     finishFirst();
-    await afterSignal();
+    await settle();
 
     expect(readsOf('cluster-config', scope)).toBe(2);
     expect(getScopedDomainState('cluster-config', scope).version).toBe(102);
@@ -755,19 +819,17 @@ describe('reads while another read is in flight', () => {
       pending[0].finish(1);
       await firstRead;
       await settle();
-      expect(pending).toHaveLength(2);
-      expect(settled).toBe(false);
-      pending[1].finish(2);
+      expect(pending).toHaveLength(1);
       const result = await secondRead;
 
       expect(pending[0].signal?.aborted).toBe(false);
-      expect(result.data?.data).toEqual(expect.objectContaining({ marker: 'page-2' }));
+      expect(result.data?.data).toEqual(expect.objectContaining({ marker: 'page-1' }));
     }
   );
 });
 
 describe('manual refresh', () => {
-  it('applies a manual read as a manual update with its ETag', async () => {
+  it('records the replacement as a manual update with its validator', async () => {
     const clusterId = 'manual-apply';
     const scope = yamlScope(clusterId);
     markClusterReady(clusterId);
@@ -783,7 +845,7 @@ describe('manual refresh', () => {
     expect(getScopedDomainState('object-yaml', scope)).toMatchObject({
       status: 'ready',
       data: payload,
-      etag: answer().headers.get('ETag'),
+      etag: 'checksum-7',
       isManual: true,
     });
     expect(getRefreshState().pendingRequests).toBe(0);
@@ -794,6 +856,7 @@ describe('manual refresh', () => {
     const clusterId = 'not-modified';
     const scope = yamlScope(clusterId);
     markClusterReady(clusterId);
+    setAutoRefresh(false);
     serveOnly();
     app.snapshots.serve('object-yaml', scope, yamlPayload(clusterId, 'kind: Gold'));
     const conditional: Array<string | null> = [];
@@ -805,7 +868,7 @@ describe('manual refresh', () => {
     await refreshOrchestrator.refreshCluster(clusterId);
     const applied = getScopedDomainState('object-yaml', scope);
 
-    await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'background' });
+    await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'foreground' });
 
     // A manual read skips the conditional header; a passive one sends the ETag.
     expect(conditional).toEqual([null, applied.etag]);
@@ -944,7 +1007,73 @@ describe('manual refresh', () => {
 });
 
 describe('manual refresh of a streamed scope', () => {
-  it('resynchronizes a resource table stream instead of reading a snapshot', async () => {
+  it('does not reopen a watch when its manual rebuild job is itself forbidden', async () => {
+    const clusterId = 'manual-forbidden';
+    const scope = baseScope(clusterId);
+    markClusterReady(clusterId);
+    await leaseHealthy('catalog', scope);
+    const harnessFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) =>
+      String(input instanceof Request ? input.url : input).includes('/api/v2/refresh/catalog')
+        ? statusResponse(makeErrorStatus('Forbidden'))
+        : harnessFetch(input, init);
+    await refreshOrchestrator.fetchScopedDomain('catalog', scope, { intent: 'user' });
+    await settle();
+    expect(getScopedDomainState('catalog', scope)).toMatchObject({
+      data: null,
+      permissionDenied: true,
+    });
+    expect(readsOf('catalog', scope)).toBe(1);
+    expect(app.streams.active()).not.toContain(streamKey('catalog', scope));
+    globalThis.fetch = harnessFetch;
+    await refreshOrchestrator.fetchScopedDomain('catalog', scope, { intent: 'user' });
+    expect(getScopedDomainState('catalog', scope).permissionDenied).toBe(false);
+    expect(readsOf('catalog', scope)).toBe(2);
+    refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
+  });
+
+  it('keeps the live lease when a manual rebuild fails before the first watch', async () => {
+    const clusterId = 'first-manual';
+    const scope = baseScope(clusterId);
+    markClusterReady(clusterId);
+    const harnessFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) =>
+      String(input instanceof Request ? input.url : input).includes('/api/v2/refresh/catalog')
+        ? new Response(null, { status: 500 })
+        : harnessFetch(input, init);
+    refreshOrchestrator.acquireScopedDomainLease('catalog', scope);
+    await refreshOrchestrator.fetchScopedDomain('catalog', scope, { intent: 'user' });
+    await settle();
+    expect(app.streams.active()).toContain(streamKey('catalog', scope));
+    expect(getScopedDomainState('catalog', scope).data).toBeTruthy();
+    refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
+    app.errors.take(() => true);
+  });
+
+  it('ignores a failed first rebuild after the lease was released and acquired anew', async () => {
+    const clusterId = 'reopened-manual';
+    const scope = baseScope(clusterId);
+    markClusterReady(clusterId);
+    const job = heldRead(null);
+    const harnessFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) =>
+      String(input instanceof Request ? input.url : input).includes('/api/v2/refresh/catalog')
+        ? job.response
+        : harnessFetch(input, init);
+    refreshOrchestrator.acquireScopedDomainLease('catalog', scope);
+    const refresh = refreshOrchestrator.fetchScopedDomain('catalog', scope, { intent: 'user' });
+    await settle();
+    refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
+    await leaseHealthy('catalog', scope);
+    expect(getScopedDomainState('catalog', scope).status).toBe('ready');
+    job.finish(new Response(null, { status: 500 }));
+    await refresh;
+    await settle();
+    expect(getScopedDomainState('catalog', scope).status).toBe('ready');
+    refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
+  });
+
+  it('renews a resource table watch for a fresh page', async () => {
     const clusterId = 'manual-stream';
     const scope = namespaceScope(clusterId);
     markClusterReady(clusterId);
@@ -955,9 +1084,9 @@ describe('manual refresh of a streamed scope', () => {
     await refreshOrchestrator.fetchScopedDomain('pods', scope, { intent: 'user' });
     await settle();
 
-    expect(readsOf('pods', scope)).toBe(0);
+    expect(readsOf('pods', scope)).toBe(1);
     expect(app.streams.requests().slice(subscribed)).toEqual([
-      expect.objectContaining({ type: 'REQUEST', domain: 'pods', clusterId }),
+      expect.objectContaining({ type: 'WATCH', domain: 'pods', clusterId }),
     ]);
     refreshOrchestrator.releaseScopedDomainLease('pods', scope);
   });
@@ -974,11 +1103,82 @@ describe('manual refresh of a streamed scope', () => {
 
     expect(readsOf('catalog', scope)).toBe(1);
     expect(app.snapshots.requests()).toContain('POST /api/v2/refresh/catalog');
-    expect(app.streams.requests()).toHaveLength(subscribed);
+    expect(app.streams.requests()).toHaveLength(subscribed + 1);
     refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
   });
 
-  it('reads a snapshot for a one-shot read of a streamed base scope', async () => {
+  it('replays interrupted and newly requested export pages once after activation', async () => {
+    const clusterId = 'export-activation';
+    const scope = testScope(clusterId, '?limit=1000');
+    const next = testScope(clusterId, '?limit=1000&after=next');
+    markClusterReady(clusterId);
+    const args = { domain: 'cluster-config', scope, reason: 'user' } as const;
+    app.snapshots.respond(({ signal }) => heldRead(signal).response);
+    const first = requestRefreshDomainState(args);
+    await settle();
+    expect(readsOf(args.domain, scope)).toBe(1);
+    clusterReadiness.beginForegroundActivation(clusterId);
+    const second = requestRefreshDomainState({ ...args, scope: next });
+    await settle();
+    expect(readsOf(args.domain, next)).toBe(0);
+    app.snapshots.respond(({ domain, scope: address }) =>
+      snapshotResponse({ domain, scope: address, version: 2, payload: { clusterId } })
+    );
+    clusterReadiness.endForegroundActivation(clusterId);
+    expect((await first).data?.status).toBe('ready');
+    expect((await second).data?.status).toBe('ready');
+    expect(readsOf(args.domain, scope)).toBe(2);
+    expect(readsOf(args.domain, next)).toBe(1);
+  });
+
+  it.each(['permission', 'auth', 'removal'])(
+    'retires a held export on %s before activation ends',
+    async (cause) => {
+      const clusterId = 'export-retirement';
+      const scope = testScope(clusterId, '?limit=1000');
+      markClusterReady(clusterId);
+      const args = { domain: 'cluster-config', scope, reason: 'user' } as const;
+      app.snapshots.respond(({ signal }) => heldRead(signal).response);
+      const page = requestRefreshDomainState(args);
+      await settle();
+      clusterReadiness.beginForegroundActivation(clusterId);
+      await settle();
+      if (cause === 'permission') {
+        eventBus.emit('cluster:permissions-changed', { clusterId });
+      }
+      if (cause === 'auth') {
+        eventBus.emit('cluster:auth:failed', { clusterId });
+      }
+      if (cause === 'removal') {
+        refreshOrchestrator.setConnectedClusters([]);
+      }
+      expect((await page).data?.status).toBe('error');
+      clusterReadiness.endForegroundActivation(clusterId);
+      await settle();
+      expect(readsOf(args.domain, scope)).toBe(1);
+    }
+  );
+
+  it('invalidates an export on access change and allows a new read of the same page', async () => {
+    const clusterId = 'export-access';
+    const scope = testScope(clusterId, '?limit=1000');
+    markClusterReady(clusterId);
+    const args = { domain: 'cluster-config', scope, reason: 'user' } as const;
+    app.snapshots.respond(({ signal }) => heldRead(signal).response);
+    const pending = requestRefreshDomainState(args);
+    await settle();
+    expect(readsOf(args.domain, scope)).toBe(1);
+    eventBus.emit('cluster:permissions-changed', { clusterId });
+    app.snapshots.respond(({ domain }) =>
+      snapshotResponse({ domain, scope, version: 2, payload: { clusterId } })
+    );
+    const retry = requestRefreshDomainState(args);
+    expect((await pending).data?.status).toBe('error');
+    expect((await retry).data?.status).toBe('ready');
+    expect(readsOf(args.domain, scope)).toBe(2);
+  });
+
+  it('reads once for an export without replacing or rebuilding a watched base scope', async () => {
     const clusterId = 'oneshot-base';
     const scope = baseScope(clusterId);
     markClusterReady(clusterId);
@@ -986,19 +1186,24 @@ describe('manual refresh of a streamed scope', () => {
     app.snapshots.clearReads();
     const subscribed = app.streams.requests().length;
 
-    await requestRefreshDomainState({ domain: 'cluster-config', scope, reason: 'user' });
+    const visible = getScopedDomainState('cluster-config', scope);
+    const answer = await requestRefreshDomainState({
+      domain: 'cluster-config',
+      scope,
+      reason: 'user',
+    });
 
     expect(readsOf('cluster-config', scope)).toBe(1);
+    expect(answer.data?.data).toBeTruthy();
+    expect(getScopedDomainState('cluster-config', scope)).toBe(visible);
+    expect(app.snapshots.requests()).not.toContain('POST /api/v2/refresh/cluster-config');
     expect(app.streams.requests()).toHaveLength(subscribed);
     refreshOrchestrator.releaseScopedDomainLease('cluster-config', scope);
   });
 });
 
-describe('stream health and polling fallback', () => {
-  // One cluster's healthy stream must not suppress the fallback read for
-  // another cluster's stream that is not delivering, and that read must not
-  // touch the healthy cluster's rows.
-  it('reads a snapshot only for the cluster whose stream is not healthy', async () => {
+describe('independent query results', () => {
+  it('replaces the affected cluster’s page and leaves the other cluster’s rows alone', async () => {
     const podA = makePodSnapshotEntry({
       clusterId: 'health-a',
       namespace: 'default',
@@ -1047,8 +1252,8 @@ describe('stream health and polling fallback', () => {
     );
     app.snapshots.clearReads();
 
-    await refreshOrchestrator.fetchScopedDomain('pods', scopeA, { intent: 'startup' });
-    await refreshOrchestrator.fetchScopedDomain('pods', scopeB, { intent: 'startup' });
+    app.streams.ring('pods', scopeB, 'metric', 'next');
+    await settle();
 
     expect(reads('pods')).toEqual([`pods ${scopeB}`]);
     expect(getScopedDomainState('pods', scopeA).data?.rows?.[0]).toBe(shownA);
@@ -1058,55 +1263,31 @@ describe('stream health and polling fallback', () => {
       memoryUsageBytes: 45 * 1024 ** 2,
     });
     // Diagnostics count the poll the stream should have made unnecessary.
-    const telemetry = resourceStreamManager.getTelemetrySummaryByClusterDomain();
-    expect(telemetry['health-b::pods']?.fallbackCount).toBe(1);
-    expect(telemetry['health-a::pods']?.fallbackCount ?? 0).toBe(0);
     refreshOrchestrator.releaseScopedDomainLease('pods', scopeA);
     refreshOrchestrator.releaseScopedDomainLease('pods', scopeB);
   });
 
-  it('asks a query-only consumer to refetch its page when its stream is not delivering', async () => {
-    const clusterId = 'query-poll';
-    const scope = baseScope(clusterId);
-    markClusterReady(clusterId);
-    refreshOrchestrator.acquireScopedDomainLease('cluster-config', scope, { demand: 'query' });
+  it('keeps independent windows of the same selector current without requesting the base', async () => {
+    const id = 'two-pages';
+    markClusterReady(id);
+    const pages = ['?limit=25', '?limit=50'].map((tail) => testScope(id, tail));
+    for (const page of pages) {
+      refreshOrchestrator.acquireScopedDomainLease('nodes', page);
+    }
     await settle();
+    expect(app.streams.active()).toEqual(pages.map((page) => streamKey('nodes', page)));
     app.snapshots.clearReads();
-
-    await advance(10_000);
-
-    expect(readsOf('cluster-config', scope)).toBe(0);
-    expect(getScopedDomainState('cluster-config', scope).queryReconcileVersion).toBe(1);
-    expect(
-      resourceStreamManager.getTelemetrySummaryByClusterDomain()[`${clusterId}::cluster-config`]
-        ?.fallbackCount
-    ).toBe(1);
-    refreshOrchestrator.releaseScopedDomainLease('cluster-config', scope, { demand: 'query' });
+    app.streams.ring('nodes', baseScope(id), 'object', 'nodes-v2');
+    await settle();
+    expect(reads()).toEqual(pages.map((page) => streamKey('nodes', page)));
+    refreshOrchestrator.releaseScopedDomainLease('nodes', pages[0]);
+    app.snapshots.clearReads();
+    app.streams.ring('nodes', baseScope(id), 'object', 'nodes-v3');
+    await settle();
+    expect(reads()).toEqual([streamKey('nodes', pages[1])]);
+    refreshOrchestrator.releaseScopedDomainLease('nodes', pages[1]);
   });
 
-  it('leaves a query-only consumer alone while its stream is healthy', async () => {
-    const clusterId = 'query-healthy';
-    const scope = baseScope(clusterId);
-    markClusterReady(clusterId);
-    refreshOrchestrator.acquireScopedDomainLease('cluster-config', scope, { demand: 'query' });
-    await settle();
-    app.streams.acknowledge('cluster-config', scope);
-    await settle();
-    app.snapshots.clearReads();
-
-    await advance(10_000);
-
-    expect(readsOf('cluster-config', scope)).toBe(0);
-    expect(getScopedDomainState('cluster-config', scope).queryReconcileVersion).toBeUndefined();
-    expect(
-      resourceStreamManager.getTelemetrySummaryByClusterDomain()[`${clusterId}::cluster-config`]
-        ?.fallbackCount ?? 0
-    ).toBe(0);
-    refreshOrchestrator.releaseScopedDomainLease('cluster-config', scope, { demand: 'query' });
-  });
-
-  // A healthy stream signals changes; it does not deliver a new query's first
-  // page, so a new filter reads one, once: the query does not join the stream.
   it('reads the first page of a new catalog query once while the catalog stream is healthy', async () => {
     const clusterId = 'catalog-filter';
     const live = baseScope(clusterId);
@@ -1121,37 +1302,10 @@ describe('stream health and polling fallback', () => {
     await settle();
 
     expect(readsOf('catalog', page)).toBe(1);
-    expect(app.streams.requests()).toHaveLength(subscribed);
+    expect(app.streams.requests()).toHaveLength(subscribed + 1);
     expect(getScopedDomainState('catalog', page).data).toBeTruthy();
     refreshOrchestrator.releaseScopedDomainLease('catalog', page);
     refreshOrchestrator.releaseScopedDomainLease('catalog', live);
-  });
-
-  it('blocks a drifted stream only in its own cluster', async () => {
-    const scopeA = baseScope('drift-a');
-    const scopeB = baseScope('drift-b');
-    markClusterReady('drift-a');
-    markClusterReady('drift-b');
-    refreshOrchestrator.acquireScopedDomainLease('cluster-config', scopeA);
-    refreshOrchestrator.acquireScopedDomainLease('cluster-config', scopeB);
-    await settle();
-
-    eventBus.emit('refresh:resource-stream-drift', {
-      domain: 'cluster-config',
-      scope: scopeA,
-      reason: 'key mismatch',
-      streamCount: 2,
-      snapshotCount: 1,
-      missingKeys: 1,
-      extraKeys: 0,
-    });
-    await advance(1_000);
-
-    expect(refreshOrchestrator.isStreamingBlocked('cluster-config', scopeA)).toBe(true);
-    expect(refreshOrchestrator.isStreamingBlocked('cluster-config', scopeB)).toBe(false);
-    expect(app.streams.active()).toEqual([streamKey('cluster-config', scopeB)]);
-    refreshOrchestrator.releaseScopedDomainLease('cluster-config', scopeA);
-    refreshOrchestrator.releaseScopedDomainLease('cluster-config', scopeB);
   });
 });
 
@@ -1184,8 +1338,8 @@ describe('leases and scopes', () => {
       await settle();
 
       expect(getScopedDomainState(domain, first).data).toBe(shown);
-      expect(refreshOrchestrator.getPollingStatus(domain, first).state).toBe('scheduled');
-      expect(refreshOrchestrator.getPollingStatus(domain, second).state).toBe('scheduled');
+      expect(app.streams.active()).toContain(streamKey(domain, first));
+      expect(app.streams.active()).toContain(streamKey(domain, second));
       refreshOrchestrator.releaseScopedDomainLease(domain, first);
       refreshOrchestrator.releaseScopedDomainLease(domain, second);
     }
@@ -1229,7 +1383,7 @@ describe('leases and scopes', () => {
     refreshOrchestrator.releaseScopedDomainLease('cluster-attention', query);
     await settle();
 
-    expect(refreshOrchestrator.getPollingStatus('cluster-attention', base).state).toBe('scheduled');
+    expect(refreshOrchestrator.getPollingStatus('cluster-attention', base).state).toBe('off');
     expect(app.streams.active()).toEqual([streamKey('cluster-attention', base)]);
     expect(getScopedDomainState('cluster-attention', base).data?.severityCounts).toEqual(
       severityCounts
@@ -1310,16 +1464,16 @@ describe('leases and scopes', () => {
     expect(reads('pods')).toEqual([`pods ${scope}`]);
     expect(getScopedDomainState('pods', scope).status).toBe('ready');
     expect(app.streams.requests()).toContainEqual(
-      expect.objectContaining({ type: 'REQUEST', domain: 'pods', clusterId })
+      expect.objectContaining({ type: 'WATCH', domain: 'pods', clusterId })
     );
-    expect(refreshOrchestrator.getPollingStatus('pods', scope).state).toBe('scheduled');
+    expect(refreshOrchestrator.getPollingStatus('pods', scope).state).toBe('off');
     refreshOrchestrator.releaseScopedDomainLease('pods', scope);
   });
 
   // Typed events queries share the singleton named stream with the base
   // scope; streaming their one-shot scopes churned that connection. Catalog
   // queries share the cluster's catalog stream the same way.
-  it('reads one-shot query scopes as snapshots and never streams them', async () => {
+  it('isolates exact table and catalog addresses on the same connection', async () => {
     const clusterId = 'query-scopes';
     markClusterReady(clusterId);
     const pods = testScope(clusterId, 'namespace:all?limit=50&sort=name&sortDirection=asc');
@@ -1339,14 +1493,19 @@ describe('leases and scopes', () => {
       })
     );
     leased.forEach(({ domain, scope }) => {
+      if (domain !== 'pods') {
+        app.snapshots.answer((r) => (r.domain === domain ? {} : undefined));
+      }
       refreshOrchestrator.acquireScopedDomainLease(domain, scope);
     });
 
     await refreshOrchestrator.fetchScopedDomain('pods', pods, { intent: 'user' });
     await settle();
 
-    expect(app.streams.requests()).toEqual([]);
-    expect(reads()).toEqual([`pods ${pods}`]);
+    expect(app.streams.active().sort()).toEqual(
+      leased.map(({ domain, scope }) => streamKey(domain, scope)).sort()
+    );
+    expect(readsOf('pods', pods)).toBe(1);
     expect(app.snapshots.requests()).not.toContain('POST /api/v2/refresh/pods');
     expect(getScopedDomainState('pods', pods).data?.rows).toHaveLength(1);
     leased.forEach(({ domain, scope }) => {
@@ -1386,6 +1545,60 @@ describe('leases and scopes', () => {
 });
 
 describe('auto-refresh pause and scope changes', () => {
+  it('does not let a finite read made while paused overwrite a newer live answer', async () => {
+    const clusterId = 'resumed';
+    const scope = baseScope(clusterId);
+    const domain = 'cluster-config';
+    markClusterReady(clusterId);
+    setAutoRefresh(false);
+    refreshOrchestrator.acquireScopedDomainLease(domain, scope);
+    const slow = heldRead(null);
+    app.snapshots.respond(() => slow.response);
+    const request = refreshOrchestrator.fetchScopedDomain(domain, scope, { intent: 'foreground' });
+    await settle();
+    expect(readsOf(domain, scope)).toBe(1);
+    answerReads();
+    setAutoRefresh(true);
+    await settle();
+    const live = getScopedDomainState(domain, scope).data;
+    expect(live).toBeTruthy();
+    slow.finish(
+      snapshotResponse({ domain, scope, version: 1, payload: { stale: true }, itemCount: 0 })
+    );
+    await request;
+    expect(getScopedDomainState(domain, scope).data).toBe(live);
+    refreshOrchestrator.releaseScopedDomainLease(domain, scope);
+  });
+
+  it('evicts previously authorized data and rechecks only the affected paused leases', async () => {
+    const clusterId = 'rechecked';
+    const other = 'unchanged';
+    markClusterReady(clusterId);
+    markClusterReady(other);
+    await leaseHealthy('object-yaml', yamlScope(clusterId));
+    await leaseHealthy('object-yaml', yamlScope(other));
+    setAutoRefresh(false);
+    const data = (id: string) => getScopedDomainState('object-yaml', yamlScope(id)).data;
+    expect(data(clusterId)).toBeTruthy();
+    const peer = data(other);
+    expect(peer).toBeTruthy();
+    app.snapshots.clearReads();
+    const updated = yamlPayload(clusterId, 'kind: Service');
+    app.snapshots.respond(({ domain, scope }) =>
+      snapshotResponse({ domain, scope, version: 10, payload: updated })
+    );
+    eventBus.emit('cluster:permissions-changed', { clusterId });
+    expect(data(clusterId)).toBeNull();
+    expect(data(other)).toBe(peer);
+    await settle();
+    expect(data(clusterId)).toEqual(updated);
+    expect(readsOf('object-yaml', yamlScope(clusterId))).toBe(1);
+    expect(readsOf('object-yaml', yamlScope(other))).toBe(0);
+    expect(app.streams.active()).toEqual([]);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', yamlScope(clusterId));
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', yamlScope(other));
+  });
+
   it('streams a scope only while auto-refresh is on and keeps its rows across a pause', async () => {
     const clusterId = 'pause-stream';
     const scope = baseScope(clusterId);
@@ -1517,11 +1730,12 @@ describe('failures and error reports', () => {
     const clusterId = 'browser-failure';
     const scope = yamlScope(clusterId);
     markClusterReady(clusterId);
+    setAutoRefresh(false);
     refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
     app.snapshots.respond(() => Promise.reject(new TypeError('Failed to fetch')));
 
     const read = refreshOrchestrator.fetchScopedDomain('object-yaml', scope, {
-      intent: 'startup',
+      intent: 'foreground',
     });
     await advance(1_000);
     await read;
@@ -1533,7 +1747,7 @@ describe('failures and error reports', () => {
     expect(takeToasts()).toHaveLength(1);
 
     answerReads();
-    await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'startup' });
+    await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'foreground' });
 
     expect(getScopedDomainState('object-yaml', scope)).toMatchObject({
       status: 'ready',
@@ -1552,11 +1766,12 @@ describe('failures and error reports', () => {
     const failRead = async (clusterId: string, answer: () => Response | Promise<Response>) => {
       const scope = yamlScope(clusterId);
       markClusterReady(clusterId);
+      setAutoRefresh(false);
       refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
       eventBus.emit('kubeconfig:changed', '');
       app.snapshots.respond(answer);
       const read = refreshOrchestrator.fetchScopedDomain('object-yaml', scope, {
-        intent: 'startup',
+        intent: 'foreground',
       });
       await advance(1_000);
       await read;
@@ -1565,25 +1780,43 @@ describe('failures and error reports', () => {
       return state;
     };
 
-    // The backend is republishing its refresh service and cluster handlers;
-    // these answers are start-up, not failures.
+    // A paused view has no stream to finish a read that overlapped startup.
     it.each([
       ['RefreshUnavailable', 'refresh subsystem not initialised'],
       ['ClusterNotReady', 'no active clusters available (requested: [cluster-a])'],
-    ] as const)('does not report a %s answer', async (reason, message) => {
-      const state = await failRead(`startup-${reason}`, failWith(reason, message));
+    ] as const)(
+      'finishes a paused read after transient %s without a toast',
+      async (reason, message) => {
+        const clusterId = `startup-${reason}`;
+        const payload = yamlPayload(clusterId);
+        let starting = true;
+        const state = await failRead(clusterId, () => {
+          if (starting) {
+            starting = false;
+            return failWith(reason, message)();
+          }
+          return snapshotResponse({
+            domain: 'object-yaml',
+            scope: yamlScope(clusterId),
+            version: 1,
+            payload,
+          });
+        });
 
-      expect(app.errors.records()).toEqual([]);
-      expect(state.status).not.toBe('error');
-    });
+        expect(app.errors.records()).toEqual([]);
+        expect(state.status).toBe('ready');
+        expect(state.data).toEqual(payload);
+      }
+    );
 
-    it('does not report a browser fetch failure', async () => {
+    it('settles an exhausted browser retry inline without a startup toast', async () => {
       const state = await failRead('startup-browser', () =>
         Promise.reject(new TypeError('Failed to fetch'))
       );
 
       expect(app.errors.records()).toEqual([]);
-      expect(state.status).not.toBe('error');
+      expect(state.status).toBe('error');
+      expect(state.error?.kind).toBe('local');
     });
 
     it('still reports a real failure', async () => {
@@ -1614,6 +1847,7 @@ describe('failures and error reports', () => {
     await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'startup' });
     expect(app.errors.records()).toEqual([]);
 
+    app.streams.poll('object-yaml', scope);
     eventBus.emit('cluster:lifecycle', { clusterId, state: 'connecting' });
     eventBus.emit('cluster:lifecycle', { clusterId, state: 'ready' });
     await settle();
@@ -1862,7 +2096,7 @@ describe('cluster auth', () => {
     });
     app.streams.ring('cluster-config', failingScope, 'object', 'v1');
     app.streams.ring('cluster-config', healthyScope, 'object', 'v1');
-    await afterSignal();
+    await settle();
     expect(signals.size).toBe(2);
 
     eventBus.emit('cluster:auth:failed', { clusterId: failing });
@@ -1906,7 +2140,7 @@ describe('view reset', () => {
       return stalledRead(signal);
     });
     app.streams.ring('cluster-config', scope, 'object', 'v1');
-    await afterSignal();
+    await settle();
     expect(signals).toHaveLength(1);
 
     eventBus.emit('view:reset');

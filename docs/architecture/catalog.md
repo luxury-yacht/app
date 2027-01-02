@@ -154,8 +154,9 @@ Rules for every family:
   All GVK/GVR and scope lookups go through its resolver (`identity.go`); add no
   second table and no kind-only fallback.
 - `backend/refresh/snapshot/catalog.go` serves Browse, and
-  `frontend/src/modules/browse/hooks/useBrowseCatalog.ts` reads it. Its one doorbell
-  signals changes; page and facet queries never subscribe.
+  `frontend/src/modules/browse/hooks/useBrowseCatalog.ts` watches the active page
+  and any separate facet query. The engine shares the catalog observation
+  and delivers each result at its own address.
 - A watch change needs the
   [freshness evidence](data-freshness.md#required-evidence-for-resource-source-changes).
   Prove a restricted identity through the production subsystem: permission tests

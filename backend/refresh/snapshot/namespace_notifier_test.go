@@ -14,6 +14,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/kind/objectmap"
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
@@ -73,14 +74,14 @@ func (f *fakeNamespaceIngest) CatalogRows(gvr schema.GroupVersionResource) []int
 	}
 	return rows
 }
-func (f *fakeNamespaceIngest) AggregateRows(gvr schema.GroupVersionResource) []interface{} {
+func (f *fakeNamespaceIngest) FactRows(gvr schema.GroupVersionResource) []observation.Value {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if gvr == PodGVR {
 		f.workloadReads++
-		rows := make([]interface{}, 0, len(f.podRows))
+		rows := make([]observation.Value, 0, len(f.podRows))
 		for _, row := range f.podRows {
-			rows = append(rows, row)
+			rows = append(rows, streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: row}))
 		}
 		return rows
 	}
@@ -88,22 +89,22 @@ func (f *fakeNamespaceIngest) AggregateRows(gvr schema.GroupVersionResource) []i
 		return nil
 	}
 	f.quotaReads++
-	rows := make([]interface{}, 0, len(f.quotaRows))
+	rows := make([]observation.Value, 0, len(f.quotaRows))
 	for _, row := range f.quotaRows {
-		rows = append(rows, row)
+		rows = append(rows, streamrows.QuotaObservation.Store(row))
 	}
 	return rows
 }
-func (f *fakeNamespaceIngest) ObjectMapRows(gvr schema.GroupVersionResource) []interface{} {
+func (f *fakeNamespaceIngest) RelationshipRows(gvr schema.GroupVersionResource) []*objectmapnode.Node {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.workloadReads++
 	if gvr != DeploymentGVR {
 		return nil
 	}
-	rows := make([]interface{}, 0, len(f.workloadNS))
+	rows := make([]*objectmapnode.Node, 0, len(f.workloadNS))
 	for _, ns := range f.workloadNS {
-		rows = append(rows, objectmapnode.Node{
+		rows = append(rows, &objectmapnode.Node{
 			Namespace: ns,
 			Name:      "d",
 			Status:    &objectmap.Status{Presentation: f.presentation},

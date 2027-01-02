@@ -35,6 +35,7 @@ export interface TypedQueryPayload {
   previous?: string;
   /** Token addressing THIS page (counted serves) — page-stable live refetch after a jump. */
   self?: string;
+  orderRevision?: string;
   /** Present iff the request carried an anchor. */
   anchor?: ResourceQueryAnchorResult;
   /** Serve-time rank of the page's first row; absent = not computed, 0 = page 1. */
@@ -78,7 +79,6 @@ export interface TypedResourceQueryLifecycleDescriptor extends TypedResourceQuer
   enabled: boolean;
   clusterId?: string | null;
   domain: RefreshDomain;
-  liveDataVersion?: string | null;
 }
 
 const stableTypedQueryList = (values: string[]) =>
@@ -134,13 +134,11 @@ export const typedResourceQueryLifecycleIdentity = ({
   filters,
   sortConfig,
   predicates,
-  liveDataVersion,
 }: TypedResourceQueryLifecycleDescriptor) =>
   JSON.stringify({
     enabled,
     clusterId: clusterId?.trim() ?? '',
     domain,
-    liveDataVersion: liveDataVersion ?? '',
     pageLimit,
     baseSelector,
     query: typedResourceQueryIdentity({ filters, sortConfig, predicates }),

@@ -96,13 +96,25 @@ func TestTableNamesTheKindMissingFromANamespaceItOtherwiseLists(t *testing.T) {
 // When no kind in the table can be read in the same namespace, the namespace
 // itself is missing, however many kinds that is.
 func TestTableReportsAWhollyMissingNamespaceOnce(t *testing.T) {
-	h := newUnevenAccessHarness(t, "pods", "deployments", "statefulsets", "daemonsets", "jobs", "cronjobs")
-
-	workloads := tableEnvelope(t, h, "namespace-workloads", "namespace:all?limit=50")
-	require.NotEmpty(t, workloads.Issues)
-	summaries := map[string]bool{}
-	for _, issue := range workloads.Issues {
-		summaries[issue.Summary] = true
+	denied := []string{"pods", "deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"}
+	for _, resources := range [][]string{denied, append(denied, "replicasets")} {
+		h := newUnevenAccessHarness(t, resources...)
+		workloads := tableEnvelope(t, h, "namespace-workloads", "namespace:all?limit=50")
+		require.NotEmpty(t, workloads.Issues)
+		summaries := map[string]bool{}
+		for _, issue := range workloads.Issues {
+			summaries[issue.Summary] = true
+		}
+		require.Len(t, summaries, 1, "one missing namespace is one gap, not one per kind")
 	}
-	require.Len(t, summaries, 1, "one missing namespace is one gap, not one per kind")
+}
+
+func TestWorkloadsReportMissingReplicaSetsOnlyInAffectedNamespaces(t *testing.T) {
+	h := newUnevenAccessHarness(t, "replicasets")
+	all := tableEnvelope(t, h, "namespace-workloads", "namespace:all?limit=50")
+	require.Len(t, all.Issues, 1)
+	require.Equal(t, "ReplicaSet", all.Issues[0].Kind)
+	require.Contains(t, all.Issues[0].Summary, "1 of 3 namespaces")
+	require.Empty(t, tableEnvelope(t, h, "namespace-workloads", "namespace:team-a?limit=50").Issues)
+	require.Empty(t, tableEnvelope(t, h, "namespace-workloads", "namespace:all?limit=50&kinds=Job").Issues)
 }

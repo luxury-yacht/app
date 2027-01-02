@@ -52,14 +52,12 @@ export interface ErrorHandlerOptions {
 interface ErrorPresentation {
   message: string;
   severity?: ErrorSeverity;
-  retryable?: boolean;
   suggestions?: readonly string[];
 }
 
 const categoryPresentation: Record<ErrorCategory, ErrorPresentation> = {
   NETWORK: {
     message: 'Unable to connect to the Kubernetes cluster. Please check your network connection.',
-    retryable: true,
     suggestions: [
       'Check your internet connection',
       'Verify the Kubernetes API server is accessible',
@@ -98,18 +96,15 @@ const categoryPresentation: Record<ErrorCategory, ErrorPresentation> = {
   },
   TIMEOUT: {
     message: 'The operation timed out. Please try again.',
-    retryable: true,
     suggestions: ['Retry the operation', 'Check if the cluster is under heavy load'],
   },
   RATE_LIMIT: {
     message: 'Too many requests. Please wait a moment before trying again.',
-    retryable: true,
     suggestions: ['Wait a few seconds before retrying', 'Reduce the frequency of requests'],
   },
   SERVER_ERROR: {
     message: 'The server encountered an error. Please try again later.',
     severity: ErrorSeverity.CRITICAL,
-    retryable: true,
   },
   UNKNOWN: { message: 'An unexpected error occurred.' },
 };
@@ -129,22 +124,13 @@ class ErrorHandler {
     };
   }
 
-  /**
-   * The backend status decides the category; an error without one is a
-   * network failure only when the browser could not reach the backend.
-   */
-  private categorizeError(error: unknown): ErrorCategory {
-    const status = errorStatusOf(error);
-    if (status) {
-      return status.category;
-    }
-    return isBrowserFetchFailure(error) ? ErrorCategory.NETWORK : ErrorCategory.UNKNOWN;
-  }
-
   // These categories are only useful with their own message: which
   // credentials, which argument, or what failed.
-  private getUserMessage(category: ErrorCategory, originalMessage: string): string {
-    const { message } = categoryPresentation[category];
+  private getUserMessage(
+    category: ErrorCategory,
+    originalMessage: string,
+    message: string
+  ): string {
     if (
       category === ErrorCategory.AUTHENTICATION ||
       category === ErrorCategory.VALIDATION ||
@@ -177,8 +163,18 @@ class ErrorHandler {
     customMessage?: string
   ): ErrorDetails {
     const errorString = this.getErrorString(error);
-    const category = this.categorizeError(error);
-    const presentation = categoryPresentation[category];
+    const status = errorStatusOf(error);
+    const category =
+      status?.category ??
+      (isBrowserFetchFailure(error) ? ErrorCategory.NETWORK : ErrorCategory.UNKNOWN);
+    // A timed-out write may still have reached the cluster.
+    const presentation: ErrorPresentation =
+      category === ErrorCategory.TIMEOUT && status?.retryable === false
+        ? {
+            message:
+              'The cluster did not answer in time. Check whether the action took effect before repeating it.',
+          }
+        : categoryPresentation[category];
     const severity = presentation.severity || this.options.defaultSeverity || ErrorSeverity.ERROR;
 
     return {
@@ -188,8 +184,9 @@ class ErrorHandler {
       originalError: error,
       context,
       timestamp: new Date(),
-      retryable: presentation.retryable ?? false,
-      userMessage: customMessage || this.getUserMessage(category, errorString),
+      retryable: status?.retryable ?? category === ErrorCategory.NETWORK,
+      userMessage:
+        customMessage || this.getUserMessage(category, errorString, presentation.message),
       technicalMessage: errorString,
       suggestions: [...(presentation.suggestions ?? [])],
     };

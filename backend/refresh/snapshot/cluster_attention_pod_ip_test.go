@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -30,6 +31,38 @@ func TestAttentionShowsPodIPAllocationFailureWhenWarningEventsAreIgnored(t *test
 		if cause.Type == "pod-ip-allocation-failed" {
 			require.Contains(t, cause.Message, pod.Spec.NodeName)
 			require.Contains(t, cause.Message, "StatefulSet argocd-redis-ha-server")
+		}
+	}
+}
+
+func TestAttentionPodFailureOnlyNamesTheControllerReportedByThePod(t *testing.T) {
+	now := time.Now()
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	index, podSink, eventSink := podIPAllocationAttentionFixture(t, meta, now)
+	pod, event := podIPAllocationFailureFixture(now)
+	pod.OwnerReferences[0].Kind, pod.OwnerReferences[0].Name = "ReplicaSet", "replicaset-1"
+	bundle, changed := derivePodController(podIPAllocationPodBundle(t, meta, pod), podController{
+		sourceUID: "workload-uid", apiVersion: "apps/v1", kind: "Deployment", name: "private-deployment",
+	})
+	require.True(t, changed)
+	podSink.UpsertBundle(bundle)
+	eventSink.UpsertBundle(eventBundleOf(t, meta, event))
+
+	// The retained finding must remain useful with just Pod and Event access.
+	builder := ClusterAttentionBuilder{index: index, sources: clusterAttentionSources(ClusterAttentionPermissions{
+		IncludePods: true, IncludeEvents: true,
+	})}
+	ctx := domainpermissions.WithAllowedResources(WithClusterMeta(t.Context(), meta), clusterAttentionDomainName,
+		domainpermissions.AllowedResources{"core/pods": true, "core/events": true})
+	page, err := builder.Build(ctx, "cluster-a|?limit=10")
+	require.NoError(t, err)
+	rows := page.Payload.(ClusterAttentionSnapshot).Rows
+	require.Len(t, rows, 1)
+	require.Contains(t, attentionCauseTypes(rows[0].Causes), string(attentionSignalPodIPAllocationFailed))
+	for _, cause := range rows[0].Causes {
+		if cause.Type == string(attentionSignalPodIPAllocationFailed) {
+			require.NotContains(t, cause.Message, "private-deployment")
+			require.Contains(t, cause.Message, pod.OwnerReferences[0].Name)
 		}
 	}
 }
@@ -165,7 +198,7 @@ func assertPodIPAllocationFailure(t *testing.T, index *clusterAttentionIndex, ac
 
 func podIPAllocationPodBundle(t *testing.T, meta ClusterMeta, pod *corev1.Pod) ingest.Bundle {
 	t.Helper()
-	raw, err := NewPodIngestProjector(meta, PodOwnerSources{})(pod)
+	raw, err := NewPodIngestProjector(meta)(pod)
 	require.NoError(t, err)
 	return raw.(ingest.Bundle)
 }

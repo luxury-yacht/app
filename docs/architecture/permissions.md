@@ -16,11 +16,10 @@ diagnostics. Never use one in place of another.
 - Never authorize a cluster-scoped resource from namespace-only SSRR data.
 - Denied is data. Show it, keep the domain visible in diagnostics, and never present
   missing data as an empty success.
-- A check the cluster did not answer is not a denial. Two exceptions: an `Optional`
-  resource then counts as missing, and a cluster that rejects the review itself has
-  answered. Known gap: refresh and UI checks ignore a review's `evaluationError`, so a
-  "no" that carries one is recorded as a denial. Only mutation checks and the object
-  catalog's list checks treat it as failed.
+- A rejected review is an answer. An unanswered review leaves the source
+  unavailable until the next check. Refresh treats a negative result with
+  `evaluationError` as unanswered, as do mutations and catalog list checks.
+  The UI permission checker still treats it as a denial.
 - Changes to descriptor catalogs, action matrices, or backend checks need parity tests
   for allowed, denied, and failed checks.
 
@@ -30,21 +29,48 @@ Scope matching: [namespace scope](namespace-scope.md#the-source-scope-rule). Fro
 handling of a denial:
 [fail-fast contract](namespace-scope.md#fail-fast-contract-for-denied-domains).
 
-- A single-resource domain is all or nothing. A multi-resource domain degrades to
-  partial data when that is useful, and its builder guards missing listers.
-- A resource a domain reads but does not need is `Optional`: it never denies the domain
-  or joins its readiness. A builder must not check a resource its policy omits, because
-  an unevaluated resource reads as denied.
+- A domain with no readable primary source fails explicitly. A domain with
+  several kinds or namespaces can serve the readable subset.
+  Tables keep readable kinds visible and show pending sources as loading.
+  An observed partial page retries unanswered checks even without a data change.
+- Tables backed by reflectors apply current LIST and WATCH grants to each
+  source and namespace before resolving anchors, rows, totals and facets.
+  This also applies to retained rows during a rebuild. A Helm release
+  inherits access from its storage Secret in that Secret's namespace.
+- An `Optional` source cannot deny the domain. Optional checks share one
+  five-second budget that starts alongside the primary checks for each read.
+  Unconfirmed sources contribute no data. Their grants and partition readiness
+  still reach the builder and partition the cache. A builder must declare each
+  source it checks in its policy.
+- Concurrent readers of the same permission share a review. The checker
+  caches the answer before releasing waiters so a delayed reader can reuse it.
 - `namespaces` fails fast on purpose, with no degraded fallback. A denied build still
   completes the cluster's Ready transition.
 - Resource-stream permissions must match the snapshot runtime contract.
+- A scoped Events query checks the Event's own namespace. This also applies
+  to events about cluster-scoped objects. A denied namespace fails explicitly.
+  Combined tables exclude unreadable rows before counting or paging and
+  report which part of the scope is unavailable.
+  The Object Panel can also read Events directly with LIST alone. It uses
+  retained Events only with current LIST and WATCH grants in the same
+  partition. For a cluster-scoped object, a scoped reader merges stored
+  rows and direct lists from the permitted Event namespaces.
 - Custom-resource streams check list and watch in each exact informer namespace.
 
 ### Revalidation
 
 - Compare allowed and denied decisions against the exact scopes that built the
   generation, so restored grants are found too. A failed review stays unresolved until
-  one succeeds.
+  the authorizer answers. Before the first regular revalidation, retry only
+  unanswered admissions with exponential backoff. A confirmed denial can also
+  replace a pending domain and settle cluster readiness.
+- Revalidation uses current decisions, including for cluster-wide grants. Review
+  independent grants concurrently and stop on the first confirmed change.
+  The cluster's checker enforces the warmup limit on actual API requests
+  after deduplication, including each namespace checked for a single grant.
+  Callers share one review for each grant. Each caller can stop waiting
+  independently. When the last caller leaves, queued or active work is
+  cancelled and its eventual result cannot update the cache.
 - Every reflector needs a current permission before it restores cached rows.
 - The revalidator never stops a subsystem that is still routed. `RefreshCoordinator`
   replaces it, and a failed replacement leaves the old generation serving. After an
@@ -53,8 +79,8 @@ handling of a denial:
 - Background revalidation skips a busy cluster; it never cancels foreground work.
 - An unchanged construction error is reported once per stage and generation. That never
   suppresses the rebuild attempts.
-- `cluster:permissions:changed` clears only that cluster's frontend denials and asks its
-  recorded checks again. An edited kubeconfig sends it too, because its account can be
+- `cluster:permissions:changed` clears that cluster's frontend snapshots and
+  permission decisions and asks its recorded checks again. An edited kubeconfig sends it too, because its account can be
   another one. Never record an answer that was on its way when it arrived.
 - Every window has its own permission store. App and panel windows attach theirs with
   `useActivePermissionCluster`, even before the cluster connects, or they hear of no
@@ -64,6 +90,16 @@ handling of a denial:
 
 - `QueryPermissions` is the only backend query. Components use capability descriptors,
   never their own permission calls.
+- A window can reuse a complete cluster permission batch for two minutes from
+  its answer. Selecting a tab never extends that interval. An activation replay
+  wakes permission consumers only if the window missed a lifecycle transition.
+  A real recovery or account change requires new answers. Closing a cluster
+  retires its scheduled checks and pending responses, even across an immediate
+  reopen. These answers govern UI visibility only. The backend still checks
+  each action.
+- While auto-refresh is off, defer background permission checks until resume.
+  Menus and object panels can still request the checks needed to show actions.
+  A deferred check supplies no permission decision and cannot extend a grant.
 - An SSRR cache lasts as long as the client that filled it, because a new client can
   belong to another account.
 - The gateway reads its injected `PermissionFetchPolicy`. It never reads settings or
@@ -71,11 +107,15 @@ handling of a denial:
 - A Helm release names no API resource. It is checked as its storage (core/v1 Secrets
   in the release namespace), and a mutation checks the storage verbs it writes. A
   release delete also accepts delete on ConfigMaps.
-- `useCapabilities` queries only descriptors with a `name`. Any other needs its check in
-  a static spec list **and** a consumer that queries that namespace with the list
-  (`queryNamespacesPermissions`). Otherwise it stays unresolved and its control stays
-  hidden. The object panel queries its object's namespace. A node's panel also queries the
-  debug-pod namespace, and the Pods tab queries each visible pod's.
+- `useCapabilities` queries named descriptors directly. The shared permission map answers
+  unnamed descriptors. While auto-refresh is paused, a visible panel asks for its missing
+  checks on demand through `queryPermissionChecks`, just as menus do. For background
+  refresh, each check needs a static spec list and a consumer that queries that namespace
+  with the list (`queryNamespacesPermissions`). The object panel queries its object's
+  namespace. A node's panel also queries the debug-pod namespace, and the Pods tab queries
+  each visible pod's.
+  On a permission change, discard named answers for that cluster immediately.
+  A kind-wide answer cannot stand in for a pending named check.
 - Specs and diagnostics use `PERMISSION_FEATURES` keys, never labels. One cached
   permission can serve several features, so one feature's query must not hide a shared
   grant from another.
@@ -96,6 +136,12 @@ handling of a denial:
   The panel supplies only lifecycle callbacks and the Node cordon and drain openers. Rejected
   for its menu: a panel-local action reducer, a prop per action through `DetailsTab`, and
   copies of the controller's dialogs.
+- A window shares pending confirmations between its tables and panels. The mutation
+  guard admits one request at a time for the same confirmed action, cluster and object.
+  Every route to scale shares that guard, including Resume from 0 and each object in a batch.
+  Only the panel that started the action blocks disposal. Scale
+  identifies the target cluster. Setting replicas to zero by any input
+  route requires the same confirmation as the Scale to 0 shortcut.
 - `RunObjectAction` is the only execution path, and the generated catalog replaces none
   of its checks. An action that succeeds but leaves work undone says so in `warning`.
 - **Tabs and dialogs:** Copy Files, Edit YAML, Open Logs, Open Events, and Open Shell

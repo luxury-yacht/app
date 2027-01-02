@@ -363,7 +363,7 @@ func TestCatalogDiscoveryFallsBackToTheExistingClusterClient(t *testing.T) {
 // crdBundle is the CRD's ingest bundle half the discovery hook reads, as the
 // CRD reflector projects it.
 func crdBundle(crd *apiextensionsv1.CustomResourceDefinition) ingest.Bundle {
-	return ingest.Bundle{Aggregate: apiextensions.BuildDefinition(crd)}
+	return ingest.Bundle{Facts: apiextensions.DefinitionObservation.Store(apiextensions.BuildDefinition(crd))}
 }
 
 // definitionIngest is an API server serving CustomResourceDefinitions and an

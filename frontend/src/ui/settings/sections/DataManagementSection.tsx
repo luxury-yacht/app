@@ -14,6 +14,7 @@ import {
   setErrorReportingEnabled,
 } from '@/core/settings/appPreferences';
 import { usePreference } from '@/core/settings/usePreference';
+import { reportSettingsError } from './reportSettingsError';
 import { SettingRow } from './SettingsControls';
 
 const dataManagementOperations = {
@@ -77,7 +78,7 @@ function DataManagementSection() {
       }
       setStatus(success);
     } catch (error) {
-      errorHandler.handle(error, { action });
+      reportSettingsError(error, action);
     } finally {
       setOperation(null);
     }

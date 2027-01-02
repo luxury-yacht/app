@@ -8,6 +8,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/bestpractices"
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
@@ -42,33 +43,6 @@ var (
 	CronJobGVK     = schema.GroupVersionKind{Group: cronjob.Identity.Group, Version: cronjob.Identity.Version, Kind: cronjob.Identity.Kind}
 )
 
-// JobControllerOwner is the complete identity of a Job's controlling CronJob,
-// retained as the Job bundle's aggregate half so Pod projection can resolve
-// Job->CronJob without a second typed Job cache.
-type JobControllerOwner struct {
-	Job        resourcemodel.ResourceRef
-	Controller resourcemodel.ResourceRef
-}
-
-func projectJobControllerOwner(meta ClusterMeta, job *batchv1.Job) JobControllerOwner {
-	if job == nil {
-		return JobControllerOwner{}
-	}
-	result := JobControllerOwner{Job: resourcemodel.NewResourceRef(resourcemodel.ResourceRef{ClusterID: meta.ClusterID, Group: jobres.Identity.Group, Version: jobres.Identity.Version, Kind: jobres.Identity.Kind, Resource: jobres.Identity.Resource, Namespace: job.Namespace, Name: job.Name, UID: string(job.UID)})}
-	for _, owner := range job.OwnerReferences {
-		if owner.Controller != nil && *owner.Controller && owner.Kind == cronjob.Identity.Kind && owner.Name != "" {
-			gv, err := schema.ParseGroupVersion(owner.APIVersion)
-			if err != nil {
-				return result
-			}
-			result.Controller = resourcemodel.NewResourceRef(resourcemodel.ResourceRef{ClusterID: meta.ClusterID, Group: gv.Group, Version: gv.Version, Kind: owner.Kind, Resource: cronjob.Identity.Resource, Namespace: job.Namespace, Name: owner.Name, UID: string(owner.UID)})
-
-			return result
-		}
-	}
-	return result
-}
-
 // workloadProjectionError is the typed guard error a workload projector returns when the
 // reflector decodes the wrong object type into its store; the ProjectingStore logs it
 // once and skips the object, matching the per-kind type guard every projection applies.
@@ -77,7 +51,7 @@ type workloadProjectionError string
 func (e workloadProjectionError) Error() string { return string(e) }
 
 // NewDeploymentIngestProjector returns the ProjectFunc that projects a reflector-decoded
-// Deployment into the three-half Bundle every deployment consumer reads. The Table half is
+// Deployment into the projected Bundle every deployment consumer reads. The Table half is
 // workload own fields, with cluster identity stamped from meta.
 func NewDeploymentIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 	catalogProject := objectcatalog.SummaryProjector(meta.ClusterID, deployment.Identity)
@@ -90,10 +64,10 @@ func NewDeploymentIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 		summary := buildDeploymentOwnSummary(meta.ClusterID, deploy)
 		var metaObj metav1.Object = deploy
 		return ingest.Bundle{
-			Table:     summary,
-			Catalog:   catalogProject(metaObj),
-			ObjectMap: nodeProject(meta.ClusterID, metaObj),
-			Practices: checkedPractices(deploy),
+			Table:         summary,
+			Catalog:       catalogProject(metaObj),
+			Relationships: new(nodeProject(meta.ClusterID, metaObj)),
+			Facts:         workloadObservation.Store(checkedPractices(deploy)),
 		}, nil
 	}
 }
@@ -110,10 +84,10 @@ func NewStatefulSetIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 		summary := buildStatefulSetOwnSummary(meta.ClusterID, sts)
 		var metaObj metav1.Object = sts
 		return ingest.Bundle{
-			Table:     summary,
-			Catalog:   catalogProject(metaObj),
-			ObjectMap: nodeProject(meta.ClusterID, metaObj),
-			Practices: checkedPractices(sts),
+			Table:         summary,
+			Catalog:       catalogProject(metaObj),
+			Relationships: new(nodeProject(meta.ClusterID, metaObj)),
+			Facts:         workloadObservation.Store(checkedPractices(sts)),
 		}, nil
 	}
 }
@@ -130,10 +104,10 @@ func NewDaemonSetIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 		summary := buildDaemonSetOwnSummary(meta.ClusterID, ds)
 		var metaObj metav1.Object = ds
 		return ingest.Bundle{
-			Table:     summary,
-			Catalog:   catalogProject(metaObj),
-			ObjectMap: nodeProject(meta.ClusterID, metaObj),
-			Practices: checkedPractices(ds),
+			Table:         summary,
+			Catalog:       catalogProject(metaObj),
+			Relationships: new(nodeProject(meta.ClusterID, metaObj)),
+			Facts:         workloadObservation.Store(checkedPractices(ds)),
 		}, nil
 	}
 }
@@ -150,11 +124,10 @@ func NewJobIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 		summary := buildJobOwnSummary(meta.ClusterID, job)
 		var metaObj metav1.Object = job
 		return ingest.Bundle{
-			Table:     summary,
-			Aggregate: projectJobControllerOwner(meta, job),
-			Catalog:   catalogProject(metaObj),
-			ObjectMap: nodeProject(meta.ClusterID, metaObj),
-			Practices: checkedPractices(job),
+			Table:         summary,
+			Catalog:       catalogProject(metaObj),
+			Relationships: new(nodeProject(meta.ClusterID, metaObj)),
+			Facts:         workloadObservation.Store(checkedPractices(job)),
 		}, nil
 	}
 }
@@ -171,10 +144,10 @@ func NewCronJobIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 		summary := buildCronJobOwnSummary(meta.ClusterID, cron)
 		var metaObj metav1.Object = cron
 		return ingest.Bundle{
-			Table:     summary,
-			Catalog:   catalogProject(metaObj),
-			ObjectMap: nodeProject(meta.ClusterID, metaObj),
-			Practices: checkedPractices(cron),
+			Table:         summary,
+			Catalog:       catalogProject(metaObj),
+			Relationships: new(nodeProject(meta.ClusterID, metaObj)),
+			Facts:         workloadObservation.Store(checkedPractices(cron)),
 		}, nil
 	}
 }
@@ -237,8 +210,9 @@ func buildCronJobOwnSummary(clusterID string, cron *batchv1.CronJob) WorkloadSum
 	return summary
 }
 
-// checkedPractices is the Practices half: the shared check every intake path
-// and live Details run.
+var workloadObservation = observation.Declare[bestpractices.Result]()
+
+// Intake and live details run the same checks on the Pod or template.
 func checkedPractices(obj runtime.Object) bestpractices.Result {
 	result, _ := bestpractices.CheckObject(obj)
 	return result

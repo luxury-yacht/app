@@ -61,13 +61,15 @@ func streamedPodNames(t *testing.T, client *fake.Clientset, scope string) []stri
 // canonical scope reaches the same pods on both paths.
 func TestFetchAndStreamResolveTheSameScopeThroughOneTargetTable(t *testing.T) {
 	selector := &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}
-	cronJobOwner := []metav1.OwnerReference{{Kind: "CronJob", Name: "nightly"}}
+	cron := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: "team-a", UID: "nightly-uid"}}
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "nightly-1", UID: "job-uid", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(cron, batchv1.SchemeGroupVersion.WithKind("CronJob"))}}}
+	pod := teamPod("nightly-1-a", map[string]string{"job-name": "nightly-1"})
+	pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}
 	client := fake.NewClientset(
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "web"}, Spec: appsv1.DeploymentSpec{Selector: selector}},
 		teamPod("web-1", map[string]string{"app": "web"}),
 		teamPod("other-1", map[string]string{"app": "other"}),
-		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "nightly-1", OwnerReferences: cronJobOwner}},
-		teamPod("nightly-1-a", map[string]string{"job-name": "nightly-1"}),
+		job, pod,
 	)
 
 	for scope, want := range map[string][]string{

@@ -20,8 +20,8 @@ import (
 func (m *ClusterRuntimeManager) resourceDependenciesForSelection(selection kubeconfigSelection, clients *clusterClients, clusterID string) common.Dependencies {
 	// Ensure nil pointer metrics clients don't get wrapped in non-nil interfaces.
 	var metricsClient metricsclient.Interface
-	if clients != nil && clients.metricsClient != nil {
-		metricsClient = clients.metricsClient
+	if metrics := clients.metrics(); metrics != nil {
+		metricsClient = metrics
 	}
 
 	deps := common.Dependencies{
@@ -54,7 +54,7 @@ func (m *ClusterRuntimeManager) resourceDependenciesForSelection(selection kubec
 	deps.GatewayAPIPresence = clients.gatewayAPIPresence
 	deps.DynamicClient = clients.dynamicClient
 	deps.APIExtensionsClient = clients.apiextensionsClient
-	deps.RestConfig = clients.restConfig
+	deps.RestConfig = clients.requestConfig()
 	deps.EnsureClient = func(resourceKind string) error {
 		if deps.KubernetesClient == nil {
 			applog.Error(deps.Logger, fmt.Sprintf("Kubernetes client not initialized for %s fetch", resourceKind), logsources.ResourceLoader)
@@ -69,18 +69,7 @@ func (m *ClusterRuntimeManager) resourceDependenciesForSelection(selection kubec
 		}
 		return nil
 	}
-	deps.SetMetricsClient = func(mc metricsclient.Interface) {
-		clientset, ok := mc.(*metricsclient.Clientset)
-		if !ok {
-			return
-		}
-		m.clusterClientsMu.Lock()
-		defer m.clusterClientsMu.Unlock()
-		entry := m.clusterClients[clusterID]
-		if entry != nil {
-			entry.metricsClient = clientset
-		}
-	}
+	deps.SetMetricsClient = clients.setMetrics
 
 	return deps
 }

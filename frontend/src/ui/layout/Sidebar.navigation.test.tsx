@@ -99,11 +99,15 @@ const refOf = ({ resource, ...identity }: Target) => ({
 });
 
 /** The visible cluster's discovery and catalog pages, listing `target` (backend/objectcatalog). */
-const catalogPage = (target: Target): CatalogSnapshotPayload =>
+const catalogPage = (target: Target, scope = ''): CatalogSnapshotPayload =>
   makeCatalogSnapshotPayload({
     clusterId: dev.clusterId,
     clusterName: dev.clusterName,
     resourceFamilies: { cluster: ['karpenter'], namespaced: ['argocd'] },
+    anchor:
+      new URLSearchParams(scope.slice(scope.indexOf('|') + 1)).get('anchor.name') === target.name
+        ? { found: true, rank: 0 }
+        : undefined,
     items: [
       {
         ref: refOf(target),
@@ -120,7 +124,9 @@ const catalogPage = (target: Target): CatalogSnapshotPayload =>
 const serveReveal = (target: Target) => {
   app.namespaces(dev, ['default', 'other']);
   app.startScreen(dev);
-  app.snapshots.answer(({ domain }) => (domain === 'catalog' ? catalogPage(target) : undefined));
+  app.snapshots.answer(({ domain, scope }) =>
+    domain === 'catalog' ? catalogPage(target, scope) : undefined
+  );
   const configMap: NamespaceConfigSummary = { ref: refOf(target), data: 1, age: '1d' };
   app.serveTable(dev, 'namespace-config', {
     rows: target.kind === 'ConfigMap' ? [configMap] : [],

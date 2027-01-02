@@ -1,37 +1,57 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseSync } from 'vite';
+
+// A help string or example is not an instruction to Biome. Inspect each
+// actual comment, including several directives sharing one source line.
+function suppressionComments(file, content) {
+  if (!content.includes('biome-ignore')) {
+    return [];
+  }
+  if (/\.[cm]?[jt]sx?$/.test(file)) {
+    return parseSync(file, content).comments;
+  }
+  return [{ value: content, start: 0 }];
+}
+
+const validateDirective = (errors, location, directive) => {
+  const [ruleText, ...reason] = directive.split(':');
+  const rationale = reason.join(':').trim();
+  for (const rule of ruleText.split(/\s+/).filter(Boolean)) {
+    if (rule === 'lint/style/noRestrictedImports') {
+      errors.push(`${location} Suppressing ${rule} is prohibited. Use the approved facade.`);
+    }
+    if (rule.split('/').length < 3) {
+      errors.push(`${location} Biome suppression must name an exact rule: ${rule}`);
+    }
+    if (!rationale) {
+      errors.push(`${location} Biome suppression requires a rationale: ${rule}`);
+    }
+  }
+};
 
 export const collectSuppressionErrors = (sources) => {
   const errors = [];
   for (const { file, content } of sources) {
-    content.split('\n').forEach((line, index) => {
-      const markerMatch = line.match(/biome-ignore(?:-all|-start|-end)?\s/);
-      if (markerMatch?.index === undefined) {
-        return;
-      }
-      const suppressionForm = markerMatch[0].trim();
-      if (suppressionForm !== 'biome-ignore') {
-        errors.push(
-          `${file}:${index + 1} Biome suppression form ${suppressionForm} is prohibited; use an exact inline biome-ignore directive`
-        );
-        return;
-      }
-      const directive = line.slice(markerMatch.index + markerMatch[0].length);
-      const rationaleSeparator = directive.indexOf(':');
-      const ruleText =
-        rationaleSeparator < 0 ? directive.trim() : directive.slice(0, rationaleSeparator).trim();
-      const rationale =
-        rationaleSeparator < 0 ? '' : directive.slice(rationaleSeparator + 1).trim();
-      for (const rule of ruleText.split(/\s+/).filter(Boolean)) {
-        if (rule.split('/').length < 3) {
-          errors.push(`${file}:${index + 1} Biome suppression must name an exact rule: ${rule}`);
+    for (const { value, start } of suppressionComments(file, content)) {
+      const firstLine = content.slice(0, start).split('\n').length;
+      value.split('\n').forEach((line, index) => {
+        const markerMatch = line.match(/biome-ignore(?:-all|-start|-end)?\s/);
+        if (markerMatch?.index === undefined) {
+          return;
         }
-        if (!rationale) {
-          errors.push(`${file}:${index + 1} Biome suppression requires a rationale: ${rule}`);
+        const location = `${file}:${firstLine + index}`;
+        const suppressionForm = markerMatch[0].trim();
+        if (suppressionForm !== 'biome-ignore') {
+          errors.push(
+            `${location} Biome suppression form ${suppressionForm} is prohibited; use an exact inline biome-ignore directive`
+          );
+          return;
         }
-      }
-    });
+        validateDirective(errors, location, line.slice(markerMatch.index + markerMatch[0].length));
+      });
+    }
   }
   return errors;
 };
@@ -43,12 +63,14 @@ const sourceExtensions = new Set([
   '.tsx',
   '.mjs',
   '.cjs',
+  '.mts',
+  '.cts',
   '.css',
   '.html',
   '.json',
   '.jsonc',
 ]);
-const excludedDirectories = new Set(['node_modules', 'dist', 'bindings', 'coverage']);
+const generatedDirectories = new Set(['dist', 'bindings', 'coverage']);
 const excludedFiles = new Set([
   'package-lock.json',
   'src/core/refresh/types.generated.ts',
@@ -56,8 +78,6 @@ const excludedFiles = new Set([
   'src/shared/kinds/kindFacets.generated.ts',
   'src/core/settings/appPreferences.generated.ts',
   'src/core/settings/appPreferences.parity.generated.json',
-  'scripts/check-biome-suppressions.mjs',
-  'scripts/check-biome-suppressions.test.mjs',
 ]);
 
 export const readSourceFiles = (projectRoot) => {
@@ -69,7 +89,11 @@ export const readSourceFiles = (projectRoot) => {
     const stat = fs.statSync(entryPath);
     if (stat.isDirectory()) {
       fs.readdirSync(entryPath)
-        .filter((entry) => !excludedDirectories.has(entry))
+        .filter(
+          (entry) =>
+            entry !== 'node_modules' &&
+            (entryPath !== projectRoot || !generatedDirectories.has(entry))
+        )
         .forEach((entry) => {
           visit(path.join(entryPath, entry));
         });

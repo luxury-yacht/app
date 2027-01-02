@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -148,19 +149,44 @@ func TestResolveJobListsPodsByJobName(t *testing.T) {
 	require.Equal(t, "job-name=migrate", resolution.Watch.LabelSelector)
 }
 
-func TestResolveCronJobBatchesOwnedJobsAndWatchesOwnership(t *testing.T) {
-	ownedBy := func(cronJob string) []metav1.OwnerReference {
-		return []metav1.OwnerReference{{Kind: "CronJob", Name: cronJob}}
-	}
-	client := fake.NewClientset(
-		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "nightly-1", OwnerReferences: ownedBy("nightly")}},
-		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "nightly-2", OwnerReferences: ownedBy("nightly")}},
-		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "hourly-1", OwnerReferences: ownedBy("hourly")}},
-		labeledPod("nightly-1-a", map[string]string{"job-name": "nightly-1"}),
-		labeledPod("nightly-2-a", map[string]string{"job-name": "nightly-2"}),
-		labeledPod("hourly-1-a", map[string]string{"job-name": "hourly-1"}),
-	)
+func cronJobRun(name, owner string) *batchv1.Job {
+	cron := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: owner, Namespace: "default", UID: types.UID(owner + "-uid")}}
+	return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: cron.Namespace, UID: types.UID(name + "-uid"), OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(cron, batchv1.SchemeGroupVersion.WithKind("CronJob"))}}}
+}
 
+func cronJobPod(name string, job *batchv1.Job) *corev1.Pod {
+	pod := labeledPod(name, map[string]string{"job-name": job.Name})
+	pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}
+	return pod
+}
+
+func TestCronJobLogsDoNotFollowRecreatedJobs(t *testing.T) {
+	job := cronJobRun("nightly-1", "nightly")
+	old := job.DeepCopy()
+	old.UID = "old"
+	stale := cronJobPod("stale", old)
+	current := cronJobPod("current", job)
+	client := fake.NewClientset(job, stale, current, labeledPod("label-only", map[string]string{"job-name": job.Name}))
+	resolved, err := containerlogs.Resolve(t.Context(), client, logTargets, logTarget("batch", "CronJob", "nightly"), containerlogs.ScopeSelection{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"current"}, podNames(resolved.Pods))
+	for _, pod := range []*corev1.Pod{current, stale} {
+		owned, err := resolved.Watch.Owns(t.Context(), pod)
+		require.NoError(t, err)
+		require.Equal(t, pod == current, owned, pod.Name)
+	}
+	replacement := cronJobRun(job.Name, "hourly")
+	replacement.UID = "new"
+	_, err = client.BatchV1().Jobs("default").Update(t.Context(), replacement, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	owned, err := resolved.Watch.Owns(t.Context(), cronJobPod("different-parent", replacement))
+	require.NoError(t, err)
+	require.False(t, owned)
+}
+
+func TestResolveCronJobBatchesOwnedJobsAndWatchesOwnership(t *testing.T) {
+	first, second, hourly := cronJobRun("nightly-1", "nightly"), cronJobRun("nightly-2", "nightly"), cronJobRun("hourly-1", "hourly")
+	client := fake.NewClientset(first, second, hourly, cronJobPod("nightly-1-a", first), cronJobPod("nightly-2-a", second), cronJobPod("hourly-1-a", hourly))
 	resolution, err := containerlogs.Resolve(context.Background(), client, logTargets, logTarget("batch", "CronJob", "nightly"), containerlogs.ScopeSelection{})
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"nightly-1-a", "nightly-2-a"}, podNames(resolution.Pods))
@@ -171,15 +197,14 @@ func TestResolveCronJobBatchesOwnedJobsAndWatchesOwnership(t *testing.T) {
 	watch := resolution.Watch
 	require.NotNil(t, watch)
 	require.Equal(t, "job-name", watch.LabelSelector)
-	require.NoError(t, client.Tracker().Add(&batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "nightly-3", OwnerReferences: ownedBy("nightly")},
-	}))
+	future := cronJobRun("nightly-3", "nightly")
+	require.NoError(t, client.Tracker().Add(future))
 	for _, test := range []struct {
 		pod  *corev1.Pod
 		owns bool
 	}{
-		{pod: labeledPod("nightly-3-a", map[string]string{"job-name": "nightly-3"}), owns: true},
-		{pod: labeledPod("hourly-1-a", map[string]string{"job-name": "hourly-1"}), owns: false},
+		{pod: cronJobPod("nightly-3-a", future), owns: true},
+		{pod: cronJobPod("hourly-1-a", hourly), owns: false},
 		{pod: labeledPod("web-1", map[string]string{"app": "web"}), owns: false},
 	} {
 		owns, err := watch.Owns(context.Background(), test.pod)
@@ -191,10 +216,8 @@ func TestResolveCronJobBatchesOwnedJobsAndWatchesOwnership(t *testing.T) {
 // A failed job lookup must not permanently hide that job's pods; only a job
 // that no longer exists is remembered as not owned.
 func TestCronJobOwnershipRetriesAfterATransientLookupFailure(t *testing.T) {
-	client := fake.NewClientset(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{
-		Namespace: "default", Name: "nightly-9",
-		OwnerReferences: []metav1.OwnerReference{{Kind: "CronJob", Name: "nightly"}},
-	}})
+	job := cronJobRun("nightly-9", "nightly")
+	client := fake.NewClientset(job)
 	resolution, err := containerlogs.Resolve(context.Background(), client, logTargets, logTarget("batch", "CronJob", "nightly"), containerlogs.ScopeSelection{})
 	require.NoError(t, err)
 	failures := 1
@@ -205,7 +228,7 @@ func TestCronJobOwnershipRetriesAfterATransientLookupFailure(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	pod := labeledPod("nightly-9-a", map[string]string{"job-name": "nightly-9"})
+	pod := cronJobPod("nightly-9-a", job)
 
 	_, err = resolution.Watch.Owns(context.Background(), pod)
 	require.Error(t, err)
@@ -236,10 +259,7 @@ func TestResolveReturnsListFailures(t *testing.T) {
 		{name: "cronjob pods", resource: "pods", target: logTarget("batch", "CronJob", "nightly")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client := fake.NewClientset(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{
-				Namespace: "default", Name: "nightly-1",
-				OwnerReferences: []metav1.OwnerReference{{Kind: "CronJob", Name: "nightly"}},
-			}})
+			client := fake.NewClientset(cronJobRun("nightly-1", "nightly"))
 			client.PrependReactor("list", test.resource, func(k8stesting.Action) (bool, runtime.Object, error) {
 				return true, nil, errors.New("list failed")
 			})

@@ -27,7 +27,7 @@ func TestClusterViewTransferKeepsRuntimeSelectionAndMovesOnlySourceView(t *testi
 	require.Equal(t, []string{clusterID}, coordinator.WindowClusterIDs("app-b"))
 	require.Error(t, coordinator.CommitClusterViewTransfer("app-a", "app-b", clusterID, "never-begun"))
 	require.Equal(t, []string{clusterID}, coordinator.WindowClusterIDs("app-a"))
-	_, err = coordinator.PanelWorkspaceDirectory().BeginViewTransfer("view-1", "app-a", "app-b", clusterID)
+	_, err = coordinator.PanelWorkspaceDirectory().BeginViewTransfer("view-1", "app-a", "app-b", clusterID, alreadyOpen)
 	require.NoError(t, err)
 	require.NoError(t, coordinator.CommitClusterViewTransfer("app-a", "app-b", clusterID, "view-1"))
 	require.Empty(t, coordinator.WindowClusterIDs("app-a"))
@@ -68,4 +68,31 @@ func TestPanelOnlyClusterCanSeedAnAppViewWithoutOtherClusters(t *testing.T) {
 	require.False(t, alreadyOpen)
 	require.Equal(t, []string{clusterIDOf("/tmp/config:prod")}, coordinator.WindowClusterIDs("app-new"))
 	require.Error(t, coordinator.CommitClusterViewTransfer("panel-1", "app-new", clusterIDOf("/tmp/config:prod"), "never-begun"))
+}
+
+func TestRendererReloadFencesOldMembershipAndVisibilityBeforeAClusterCanDisconnect(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	coordinator := app.Workspace
+	selection := "/tmp/config:prod"
+	window := "app-a"
+	coordinator.kubeconfigsMu.Lock()
+	coordinator.setSelectedKubeconfigsLocked([]string{selection})
+	coordinator.kubeconfigsMu.Unlock()
+	coordinator.GetClusterWorkspaceStateForWindow(window)
+	directory := coordinator.PanelWorkspaceDirectory()
+	directory.BeginWorkspacePage(window, 1)
+	current := ClusterWorkspaceCommand{WindowID: window, Page: 1, VisibleClusterID: clusterIDOf(selection)}
+	require.Nil(t, coordinator.ApplyClusterWorkspace(current).Error)
+	directory.BeginWorkspacePage(window, 2)
+	stale := ClusterWorkspaceCommand{WindowID: window, Page: 1, UpdateSelectedKubeconfigs: true}
+	require.NotNil(t, coordinator.ApplyClusterWorkspace(stale).Error)
+	stale.UpdateSelectedKubeconfigs = false
+	require.NotNil(t, coordinator.ApplyClusterWorkspace(stale).Error)
+	state := coordinator.GetClusterWorkspaceStateForWindow(window)
+	require.Equal(t, []string{selection}, state.SelectedKubeconfigs)
+	require.Equal(t, clusterIDOf(selection), state.VisibleClusterID)
+	stale.Page = 2
+	require.Nil(t, coordinator.ApplyClusterWorkspace(stale).Error)
+	require.Empty(t, coordinator.GetClusterWorkspaceStateForWindow(window).VisibleClusterID)
 }

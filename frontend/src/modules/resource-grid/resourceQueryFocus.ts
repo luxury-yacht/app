@@ -1,6 +1,10 @@
 import type { GridTableFocusRequest } from '@shared/components/tables/hooks/gridTableFocusRequest';
-import { peekPendingFocusRequest } from '@shared/components/tables/hooks/useGridTableExternalFocus';
+import {
+  peekPendingFocusRequest,
+  setPendingFocusRequest,
+} from '@shared/components/tables/hooks/useGridTableExternalFocus';
 import { errorHandler } from '@utils/errorHandler';
+import { eventBus } from '@/core/events';
 import type {
   RefreshDomain,
   ResourceQueryAnchor,
@@ -12,8 +16,8 @@ export type AnchorableFocusRequest = GridTableFocusRequest & { version: string }
 const hasVersion = (request: GridTableFocusRequest): request is AnchorableFocusRequest =>
   Boolean(request.version);
 
-// Only the destination can issue the anchor. Requests without a version can
-// still match a row on the current page using the normal GridTable behavior.
+// A namespaced jump always opens that namespace. All Namespaces can have
+// the same viewId but must leave the request for the destination to claim.
 export const pendingAnchorRequest = (
   clusterId: string | null | undefined,
   viewId: string | undefined,
@@ -25,7 +29,7 @@ export const pendingAnchorRequest = (
     !viewId ||
     request.clusterId !== clusterId ||
     request.destinationViewId !== viewId ||
-    (namespace !== undefined && request.namespace !== namespace)
+    request.namespace !== namespace
   ) {
     return null;
   }
@@ -41,6 +45,15 @@ export const focusRequestAnchor = (request: AnchorableFocusRequest): ResourceQue
   name: request.name,
   uid: request.uid,
 });
+
+// After the destination commits, the normal row-change effect may already
+// have consumed this request. An unchanged page needs an explicit handoff.
+export function focusConfirmedAnchor(request: GridTableFocusRequest) {
+  if (peekPendingFocusRequest() === request) {
+    setPendingFocusRequest(null);
+    eventBus.emit('gridtable:focus-request', { ...request, requiresAnchor: false });
+  }
+}
 
 const MISSING_FOCUS_TARGET_REASONS: Record<ResourceQueryAnchorReason, string> = {
   filtered: 'is not shown: the current filters exclude it',

@@ -12,11 +12,132 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
+	"github.com/luxury-yacht/app/backend/internal/lifecycle"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
 )
+
+// A selection's signal closes before Go necessarily gets to run the goroutine
+// that propagates its cancellation to a child operation.
+type heldSelectionCancellation struct {
+	context.Context
+	release <-chan struct{}
+}
+
+func (c heldSelectionCancellation) AfterFunc(f func()) func() bool {
+	return context.AfterFunc(c.Context, func() {
+		<-c.release
+		f()
+	})
+}
+
+func TestRemovedSelectionCannotInstallBeforeCancellationReachesClientBuilder(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, "http://127.0.0.1"), Context: "test-context"}
+	task := clusterClientCreateTask{selection: selection, meta: clusterMetaForSelection(selection)}
+	done, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	parent := heldSelectionCancellation{Context: lifecycle.Context(done), release: release}
+	err := runtime.createClusterClient(parent, task, func(opCtx context.Context, _ kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
+		close(done)
+		require.ErrorIs(t, parent.Err(), context.Canceled)
+		require.NoError(t, opCtx.Err())
+		return &clusterClients{meta: meta}, nil
+	})
+	require.NoError(t, err)
+	require.Nil(t, runtime.clusterClientsForID(task.meta.ID))
+}
+
+func TestClosingDuringClientSetupCannotRestoreDiagnostics(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, "http://127.0.0.1:1"), Context: "test-context"}
+	task := clusterClientCreateTask{selection: selection, meta: clusterMetaForSelection(selection)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := runtime.createClusterClient(ctx, task, func(opCtx context.Context, reading kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
+		// Retirement can finish while a kubeconfig read is still in progress.
+		cancel()
+		runtime.retireClusterSession(meta.ID)
+		return runtime.buildClusterClientsWithContext(opCtx, reading, meta)
+	})
+	require.NoError(t, err)
+	diagnostics, err := runtime.GetKubernetesAPIClientDiagnostics()
+	require.NoError(t, err)
+	require.Empty(t, diagnostics)
+	require.Nil(t, runtime.clusterClientsForID(task.meta.ID))
+}
+
+func TestRateLimitsChangedDuringPreflightReachTheConnectingClient(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/version" {
+			runtime.SetKubernetesClientRateLimits(111, 333)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"major":"1","minor":"30"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"}
+	task := clusterClientCreateTask{selection: selection, meta: clusterMetaForSelection(selection)}
+	require.NoError(t, runtime.createClusterClient(t.Context(), task, runtime.buildClusterClientsWithContext))
+	defer runtime.stopAuthRecovery()
+
+	deps, ok := runtime.resourceDependenciesForClusterID(task.meta.ID)
+	require.True(t, ok)
+	require.Equal(t, float32(111), deps.RestConfig.RateLimiter.QPS())
+	rows, err := runtime.GetKubernetesAPIClientDiagnostics()
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, 111, rows[0].ConfiguredQPS)
+	require.Equal(t, 333, rows[0].ConfiguredBurst)
+
+	// A consumer can still be copying the config as a preference changes.
+	runtime.SetKubernetesClientRateLimits(222, 444)
+	require.Equal(t, float32(111), deps.RestConfig.QPS)
+	require.Equal(t, 333, deps.RestConfig.Burst)
+	require.Equal(t, float32(222), deps.RestConfig.RateLimiter.QPS())
+}
+
+func TestAuthFailureDuringGatewayDiscoveryUsesSelectedKubeconfigProbe(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	settled := make(chan authstate.State, 1)
+	manager := authstate.New(authstate.Config{
+		MaxAttempts:     1,
+		BackoffSchedule: []time.Duration{0},
+		OnStateChange: func(state authstate.State, _ authstate.FailureDiagnostic) {
+			if state == authstate.StateInvalid || state == authstate.StateValid {
+				settled <- state
+			}
+		},
+	})
+	defer manager.Shutdown()
+
+	// A concurrent request can fail while the replacement clients are still
+	// discovering resources. Hold discovery open until the first probe settles.
+	observed := make(chan authstate.State, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api" {
+			reportTestAuthFailure(manager, "expired credentials")
+			select {
+			case verdict := <-settled:
+				observed <- verdict
+			case <-time.After(2 * time.Second):
+				t.Error("recovery did not settle during discovery")
+			}
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"}
+	_, err := runtime.buildClusterClientsWithManager(context.Background(), readKubeconfig(selection), clusterMetaForSelection(selection), manager)
+	require.NoError(t, err)
+	require.Len(t, observed, 1)
+	require.Equal(t, authstate.StateInvalid, <-observed)
+}
 
 // writeTestKubeconfig writes a kubeconfig pointing at the given server URL and
 // returns its path. The context is named "test-context".
@@ -88,6 +209,47 @@ func TestBuildClusterClientsWithManagerWiresTransportToProvidedManager(t *testin
 		"transport must report the 401 to the provided manager")
 }
 
+func TestRetiredClientsCannotReportAuthFailureOnTheReplacement(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	manager := authstate.New(authstate.Config{MaxAttempts: 0})
+	defer manager.Shutdown()
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			close(started)
+			<-release
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"major":"1","minor":"30"}`))
+	}))
+	defer server.Close()
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"}
+	meta := clusterMetaForSelection(selection)
+	build := func() *clusterClients {
+		clients, err := runtime.buildClusterClientsWithManager(t.Context(), readKubeconfig(selection), meta, manager)
+		require.NoError(t, err)
+		return clients
+	}
+	old := build()
+	runtime.sessions.seedClient(meta.ID, old)
+	current := build()
+	result := make(chan error, 1)
+	go func() {
+		_, err := old.client.Discovery().RESTClient().Get().AbsPath("/slow").DoRaw(t.Context())
+		result <- err
+	}()
+	<-started
+	replaced := runtime.replaceClusterClient(meta.ID, old, current)
+	close(release)
+	require.True(t, replaced)
+	require.Error(t, <-result)
+	_, err := current.client.Discovery().RESTClient().Get().AbsPath("/version").DoRaw(t.Context())
+	require.NoError(t, err)
+	require.True(t, manager.IsValid())
+}
+
 // TestBuildClusterClientsWithManagerLeavesReusedManagerRunningOnError pins the
 // error-path contract: a build failure must not shut down a manager it does
 // not own — the previous clients still reference it.
@@ -112,7 +274,7 @@ func TestBuildClusterClientsWithManagerLeavesReusedManagerRunningOnError(t *test
 	// The manager's recovery machinery must still be alive: a failure must
 	// recover to valid via the always-succeeding RecoveryTest. A shut-down
 	// manager would stay stuck in recovering.
-	mgr.ReportFailure("test failure")
+	reportTestAuthFailure(mgr, "test failure")
 	require.Eventually(t, func() bool {
 		return mgr.IsValid()
 	}, time.Second, 5*time.Millisecond, "reused manager must not be shut down by a failed build")

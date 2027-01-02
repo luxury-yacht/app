@@ -51,9 +51,9 @@ func TestTerminalSizeQueueKeepsTheLatestSize(t *testing.T) {
 // The stream splits output at any byte, also inside a character.
 func TestShellEventWriterKeepsSplitCharactersWhole(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
-	setTestAppRuntimeReady(t, fixture.runtime.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, fixture.runtime.signals, context.Background())
 	var sent strings.Builder
-	fixture.runtime.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	fixture.runtime.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		if name == shellOutputEventName {
 			data, _ := json.Marshal(args[0].(ShellOutputEvent).Data)
 			var received string
@@ -81,9 +81,9 @@ func TestShellEventWriterEmits(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	events := make([]ShellOutputEvent, 0, 1)
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		if name == shellOutputEventName && len(args) == 1 {
 			if ev, ok := args[0].(ShellOutputEvent); ok {
 				events = append(events, ev)
@@ -111,7 +111,7 @@ func TestShellSessionLifecycleHelpers(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.shellSessions = make(map[string]*shellSession)
 
 	stdinR, stdinW := io.Pipe()
@@ -126,7 +126,7 @@ func TestShellSessionLifecycleHelpers(t *testing.T) {
 	}
 	operations.shellSessions["sess"] = sess
 
-	app.Lifecycle.signalState().eventEmitter = func(context.Context, string, ...interface{}) {}
+	app.signals.eventEmitter = func(context.Context, string, ...interface{}) {}
 
 	readCh := make(chan string, 1)
 	go func() {
@@ -151,7 +151,7 @@ func TestShellSessionLifecycleHelpers(t *testing.T) {
 	}
 
 	events := make([]ShellStatusEvent, 0, 1)
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		if name == shellStatusEventName && len(args) == 1 {
 			if ev, ok := args[0].(ShellStatusEvent); ok {
 				events = append(events, ev)
@@ -175,7 +175,7 @@ func TestTerminateShellWithReasonUnregistersRuntimeOperation(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.shellSessions = make(map[string]*shellSession)
 
 	sess := &shellSession{
@@ -207,12 +207,12 @@ func TestShellSessionLifecycleFinishStreamIsIdempotent(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.shellSessions = make(map[string]*shellSession)
 
 	var statusEvents []ShellStatusEvent
 	listEvents := 0
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		switch name {
 		case shellStatusEventName:
 			if len(args) == 1 {
@@ -266,12 +266,12 @@ func TestShellSessionLifecycleCloseForRuntimeIsIdempotent(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.shellSessions = make(map[string]*shellSession)
 
 	var statusEvents []ShellStatusEvent
 	listEvents := 0
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		switch name {
 		case shellStatusEventName:
 			if len(args) == 1 {
@@ -387,7 +387,7 @@ func TestOperationsCoordinatorStopClusterCleansShellSessions(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.shellSessions = map[string]*shellSession{
 		"s1": {
 			id:        "s1",
@@ -423,7 +423,7 @@ func TestOperationsCoordinatorStopClusterCleansShellSessions(t *testing.T) {
 
 	statusEvents := make([]ShellStatusEvent, 0)
 	listEvents := make([][]ShellSessionInfo, 0)
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		if len(args) != 1 {
 			return
 		}
@@ -499,10 +499,10 @@ func TestEmitShellEventsGuards(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	calls := 0
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {
 		calls++
 	}
 
@@ -572,14 +572,14 @@ func TestStartShellSessionValidation(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	setTestAppRuntimeReady(t, app.signals, context.Background())
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
 			kubeconfigContext: "ctx",
 		},
-	}
+	})
 
 	// missing client should fail fast
 	if _, err := operations.StartShellSession(ShellSessionRequest{}); err == nil {
@@ -589,7 +589,7 @@ func TestStartShellSessionValidation(t *testing.T) {
 	// Per-cluster clients are stored in clusterClients, not in global fields.
 	fakeClient := fake.NewClientset()
 	restConfig := &rest.Config{}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -597,7 +597,7 @@ func TestStartShellSessionValidation(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        restConfig,
 		},
-	}
+	})
 
 	if _, err := operations.StartShellSession(ShellSessionRequest{}); err == nil {
 		t.Fatal("expected namespace validation error")
@@ -611,7 +611,7 @@ func TestStartShellSessionPodValidation(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Per-cluster clients are stored in clusterClients, not in global fields.
 	restConfig := &rest.Config{}
@@ -621,7 +621,7 @@ func TestStartShellSessionPodValidation(t *testing.T) {
 		Spec:       corev1.PodSpec{}, // no containers
 	}
 	fakeClient := fake.NewClientset(pod)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -629,7 +629,7 @@ func TestStartShellSessionPodValidation(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        restConfig,
 		},
-	}
+	})
 
 	_, err := operations.StartShellSession(ShellSessionRequest{Target: shellPodTarget("default", "pod-1")})
 	if err == nil {
@@ -638,7 +638,7 @@ func TestStartShellSessionPodValidation(t *testing.T) {
 
 	pod.Spec.Containers = []corev1.Container{{Name: "main"}}
 	fakeClient = fake.NewClientset(pod)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -646,7 +646,7 @@ func TestStartShellSessionPodValidation(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        restConfig,
 		},
-	}
+	})
 
 	if _, err := operations.StartShellSession(ShellSessionRequest{Target: shellPodTarget("default", "pod-1"), Container: "missing"}); err == nil {
 		t.Fatal("expected error for missing container")
@@ -657,7 +657,7 @@ func TestStartShellSessionRequiresExecPermission(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pod-1"},
@@ -668,7 +668,7 @@ func TestStartShellSessionRequiresExecPermission(t *testing.T) {
 	fakeClient := fake.NewClientset(pod)
 	denySelfSubjectAccessReviews(fakeClient, "exec denied")
 
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -676,7 +676,7 @@ func TestStartShellSessionRequiresExecPermission(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        &rest.Config{},
 		},
-	}
+	})
 
 	_, err := operations.StartShellSession(ShellSessionRequest{
 		Target:    shellPodTarget("default", "pod-1"),
@@ -725,7 +725,7 @@ func TestStartShellSessionPublishesCompletePodTarget(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pod-1"},
@@ -733,7 +733,7 @@ func TestStartShellSessionPublishesCompletePodTarget(t *testing.T) {
 	}
 	fakeClient := fake.NewClientset(pod)
 	allowSelfSubjectAccessReviews(fakeClient)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -741,7 +741,7 @@ func TestStartShellSessionPublishesCompletePodTarget(t *testing.T) {
 			client:            execURLClientset{Clientset: fakeClient},
 			restConfig:        &rest.Config{},
 		},
-	}
+	})
 	operations.websocketExec = func(*rest.Config, string, string) (remotecommand.Executor, error) {
 		return blockingShellExecutor{}, nil
 	}

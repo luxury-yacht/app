@@ -88,7 +88,7 @@ const roleReadLimit = 8
 // change.
 type ServiceAccountPermissions struct {
 	clusterID  string
-	rows       func(schema.GroupVersionResource) []interface{}
+	rows       func(schema.GroupVersionResource) []*objectmapnode.Node
 	partitions func(schema.GroupVersionResource) []ingest.PartitionReadiness
 	// access is the current access decision for the binding sources: the
 	// runtime check of the domain that lists them. Nil restricts nothing.
@@ -114,7 +114,7 @@ func NewServiceAccountPermissions(
 	}
 	permissions := &ServiceAccountPermissions{
 		clusterID:  meta.ClusterID,
-		rows:       manager.ObjectMapRows,
+		rows:       manager.RelationshipRows,
 		partitions: manager.PartitionReadinessFor,
 		access:     access,
 		client:     client,
@@ -153,12 +153,11 @@ func (p *ServiceAccountPermissions) readBindings(access storeAccess) ([]ObjectPe
 	for _, source := range permissionsBindingSources {
 		coverage := coverageOf(p.partitions(source.GVR())).restrict(source.GVR(), access)
 		sources = append(sources, permissionsSource(source.Kind, coverage))
-		for _, value := range p.rows(source.GVR()) {
-			node, ok := value.(objectmapnode.Node)
-			if !ok || node.Name == "" || coverage.in(node.Namespace) != storeKnown {
+		for _, node := range p.rows(source.GVR()) {
+			if node == nil || node.Name == "" || coverage.in(node.Namespace) != storeKnown {
 				continue
 			}
-			if binding, ok := permissionsBinding(p.clusterID, source, node); ok {
+			if binding, ok := permissionsBinding(p.clusterID, source, *node); ok {
 				bindings = append(bindings, binding)
 			}
 		}

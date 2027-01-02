@@ -27,9 +27,9 @@ func TestPermissionReplacementReportsRepeatedBuildFailureOnce(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	reporter := &recordingErrorReporter{}
 	app.Refresh.logger = NewLogger(100, reporter)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-a": {meta: ClusterMeta{ID: "cluster-a"}, kubeconfigPath: "/missing/config"},
-	}
+	})
 	runtime := &failingPermissionRebuildRuntime{refreshClusterRuntime: app.ClusterRuntime, err: errors.New("client construction failed")}
 	app.Refresh.clusterRuntime = runtime
 	previous := &system.Subsystem{}
@@ -44,7 +44,7 @@ func TestPermissionReplacementReportsRepeatedBuildFailureOnce(t *testing.T) {
 	app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-a", previous, failures)
 	require.Len(t, app.Refresh.logger.GetEntries(), 2, "changed failures must remain visible")
 
-	app.ClusterRuntime.clusterClients["cluster-b"] = &clusterClients{meta: ClusterMeta{ID: "cluster-b"}, kubeconfigPath: "/missing/config"}
+	app.ClusterRuntime.sessions.seedClient("cluster-b", &clusterClients{meta: ClusterMeta{ID: "cluster-b"}, kubeconfigPath: "/missing/config"})
 	other := &system.Subsystem{}
 	app.Refresh.setRefreshSubsystem("cluster-b", other)
 	app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-b", other, &clusterRebuildFailures{})
@@ -297,7 +297,7 @@ func TestPermissionReplacementConstructionOutcomesPreserveOwnership(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			const clusterID = "cluster-a"
 			app := newWorkspaceCoordinatorTestFixture(t)
-			setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+			setTestAppRuntimeReady(t, app.signals, context.Background())
 			oldService, newService := &cancelTrackingSnapshotService{}, &cancelTrackingSnapshotService{}
 			previous := &system.Subsystem{SnapshotService: oldService}
 			next := &system.Subsystem{Manager: refresh.NewManager(nil, nil, nil, nil, nil), SnapshotService: newService}
@@ -307,7 +307,7 @@ func TestPermissionReplacementConstructionOutcomesPreserveOwnership(t *testing.T
 			app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
 			oldClients := &clusterClients{meta: ClusterMeta{ID: clusterID}, kubeconfigPath: "/test/config"}
 			newClients := &clusterClients{meta: oldClients.meta, kubeconfigPath: oldClients.kubeconfigPath}
-			app.ClusterRuntime.clusterClients = map[string]*clusterClients{clusterID: oldClients}
+			app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{clusterID: oldClients})
 			app.Refresh.clusterRuntime = &failingPermissionRebuildRuntime{refreshClusterRuntime: app.ClusterRuntime, clients: newClients}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -332,7 +332,7 @@ func TestPermissionReplacementConstructionOutcomesPreserveOwnership(t *testing.T
 				require.Equal(t, clusterPermissionsChangedEventName, name)
 				require.Equal(t, []interface{}{ClusterPermissionsChangedEvent{ClusterID: clusterID}}, args)
 				require.Same(t, next, app.Refresh.getRefreshSubsystem(clusterID))
-				require.Same(t, newService, aggregate.snapshotConfig()[clusterID], "route before notifying consumers")
+				require.Same(t, next, aggregate.snapshotConfig()[clusterID], "route before notifying consumers")
 				require.Same(t, newClients, app.ClusterRuntime.clusterClientsForID(clusterID))
 				require.True(t, oldService.canceled, "retire the previous generation before announcing recovery")
 			}

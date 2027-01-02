@@ -21,11 +21,20 @@ frontend `PodsTable` (`NsViewPods.tsx`) serves the Pods view and the Pods table 
 under a Workloads or Nodes row. The object panel's Pods tab (`PodsTab.tsx`) is a separate
 table on the same domain.
 
+When a scope or Owner filter selects a Deployment or CronJob, the query
+also checks access to ReplicaSets or Jobs in the selected namespaces.
+Missing access makes the result partial even when no Pods match. A Pod's
+direct owner comes from the Pod itself.
+
 ## Workloads
 
 `backend/refresh/snapshot/namespace_workloads.go` feeds `Query Backed Dynamic` tables. Pod
-aggregates, HPA, and metrics join at serve. Status options stay available when a Status
-selection or fixed health predicate narrows results.
+aggregates, HPA, and metrics join at serve. Deployment figures depend on readable
+ReplicaSets in the same namespace. While that source is loading or unreadable,
+queries that include Deployments keep readable rows visible and explain which
+figures may be incomplete.
+Status options stay available when a Status selection or fixed health predicate
+narrows results.
 
 A Workloads or Nodes row opens its pods in a Pods table attached under it
 ([row detail](../frontend/gridtable-interaction.md#row-detail)). Each attached table is its
@@ -52,10 +61,19 @@ own query-backed table with its own filter, sort, cursor, page size, and diagnos
 - Cluster and namespace custom tables take their row universe from the catalog
   query with `customOnly=true`; the catalog contract owns search, kind filters,
   sort, paging, counts, and facets.
+- Resource family tables use the same catalog query with a family filter. Go to
+  Table uses the exact object anchor and cursor handoff used by Browse.
 - The frontend hydrates only the current page through `HydrateCatalogCustomRows`
   (status, readiness, conditions, labels, annotations). CSV export hydrates all
   matching rows through the same live API path; catalog membership is not a rich
   detail payload.
+- Opening a page reads its details even while auto-refresh is paused. If the
+  catalog delivers a partial page, that read also covers the rows that arrive
+  as it finishes. Passive replacements follow the auto-refresh preference.
+- Access changes discard cached details and fence off outstanding reads for the
+  affected cluster. The table waits for fresh catalog membership before reading
+  details again. Refresh Now and resuming auto-refresh reread details even when
+  membership is unchanged.
 - `cluster-custom` and `namespace-custom` are
   [not refresh domains](refresh-system.md#custom-resource-delivery).
 - What a CRD change recollects: [catalog](catalog.md#watch-to-query-ordering).

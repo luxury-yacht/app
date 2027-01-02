@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 )
 
 // BenchmarkPodIngestStoreRetainedHeap reports the heap the pod ingest store
-// retains per pod after a relist, with and without the owner-key index, at a
+// retains per pod after a relist, isolating both owner indexes in a
 // 10,000-pod cluster with a mixed owner shape: replicated Deployments,
 // DaemonSets, StatefulSets, one-pod Jobs, and standalone pods. The source Pods
 // are dropped before measuring, as the reflector drops them, so strings the
@@ -26,25 +27,25 @@ func BenchmarkPodIngestStoreRetainedHeap(b *testing.B) {
 	const podCount = 10_000
 	for _, variant := range []struct {
 		name    string
-		indexed bool
-	}{{"owner-index", true}, {"no-index", false}} {
+		indexes int
+	}{{"owner-and-controller-index", 2}, {"owner-index", 1}, {"no-index", 0}} {
 		b.Run(variant.name, func(b *testing.B) {
 			best := math.MaxFloat64
 			for b.Loop() {
-				best = min(best, podStoreRetainedBytesPerPod(b, podCount, variant.indexed))
+				best = min(best, podStoreRetainedBytesPerPod(b, podCount, variant.indexes))
 			}
 			b.ReportMetric(best, "B/pod")
 		})
 	}
 }
 
-func podStoreRetainedBytesPerPod(b *testing.B, podCount int, indexed bool) float64 {
+func podStoreRetainedBytesPerPod(b *testing.B, podCount int, indexes int) float64 {
 	b.Helper()
 	runtime.GC()
 	var before runtime.MemStats
 	runtime.ReadMemStats(&before)
 
-	store := retainedHeapPodStore(indexed)
+	store := retainedHeapPodStore(indexes)
 	if err := store.Replace(retainedHeapPods(podCount), "1"); err != nil {
 		b.Fatal(err)
 	}
@@ -59,24 +60,26 @@ func podStoreRetainedBytesPerPod(b *testing.B, podCount int, indexed bool) float
 	return float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)) / float64(podCount)
 }
 
-// retainedHeapPodStore builds the pod store as registerPodReflector configures
-// it (the production projector, Table half retained, owner-key index); the
-// unindexed variant skips the index so the difference is the index's cost.
-func retainedHeapPodStore(indexed bool) *ingest.ProjectingStore {
-	store := ingest.NewProjectingStore(NewPodIngestProjector(
+// Use the production projection with a static set of controllers to isolate
+// retained Pod rows and their indexes from source stores and worker state.
+func retainedHeapPodStore(indexes int) *ingest.ProjectingStore {
+	store := ingest.NewProjectingStore(fixturePodProjector(
 		ClusterMeta{ClusterID: "bench", ClusterName: "bench"},
 		PodOwnerSources{ReplicaSetOwner: retainedHeapReplicaSetOwner},
 	))
 	store.SetRetainTable(true)
-	if indexed {
+	if indexes > 0 {
 		store.AddIndex(PodOwnerKeyIndexName, PodOwnerKeyIndexValues)
+	}
+	if indexes > 1 {
+		store.AddIndex(podControllerIndexName, func(b ingest.Bundle) []string { return []string{podControllerKey(b)} })
 	}
 	return store
 }
 
 // retainedHeapReplicaSetOwner resolves every fixture ReplicaSet to its
 // Deployment, as a synced ReplicaSet owner index does.
-func retainedHeapReplicaSetOwner(_, name string) (metav1.OwnerReference, bool) {
+func retainedHeapReplicaSetOwner(_, name string, _ types.UID) (metav1.OwnerReference, bool) {
 	deployment := deploymentNameFromReplicaSet(name)
 	if deployment == "" {
 		return metav1.OwnerReference{}, false
@@ -199,4 +202,15 @@ func retainedHeapContainer(name, image, cpu, memory string) corev1.Container {
 			Limits:   corev1.ResourceList{corev1.ResourceMemory: resourceQuantity(memory)},
 		},
 	}
+}
+
+func deploymentNameFromReplicaSet(name string) string {
+	if name == "" {
+		return ""
+	}
+	idx := strings.LastIndex(name, "-")
+	if idx <= 0 {
+		return ""
+	}
+	return name[:idx]
 }

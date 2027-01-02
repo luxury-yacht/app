@@ -42,12 +42,12 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 		t.Run(entry, func(t *testing.T) {
 			setTestConfigEnv(t)
 			app := newWorkspaceCoordinatorTestFixture(t)
-			setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+			setTestAppRuntimeReady(t, app.signals, context.Background())
 			w := app.Workspace
 			t.Cleanup(app.Refresh.teardownRefreshSubsystem)
 			failed := make(chan struct{})
 			recordFailure := sync.OnceFunc(func() { close(failed) })
-			app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(func(id string, state, _ ClusterLifecycleState) {
+			app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, func(id string, state, _ ClusterLifecycleState) {
 				if id == clusterIDOf("/tmp/config:bad") && state == ClusterStateDisconnected {
 					recordFailure()
 				}
@@ -86,7 +86,7 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 			case "close":
 				w.selectedKubeconfigs = append(append([]string{}, selections...), "/tmp/config:closing")
 				w.GetClusterWorkspaceStateForWindow("app-a")
-				require.NoError(t, w.CloseClusterView("app-a", clusterIDOf("/tmp/config:closing")))
+				require.NoError(t, w.closeTestView("app-a", clusterIDOf("/tmp/config:closing")))
 			case "startup":
 				w.selectedKubeconfigs = selections
 				require.ErrorContains(t, w.connectSelectedClustersAtStartup(context.Background()), "construction failed")
@@ -101,7 +101,7 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 			// Closing the only serving tab must retire its routes even when every
 			// remaining client build fails again.
 			w.GetClusterWorkspaceStateForWindow("app-a")
-			require.NoError(t, w.CloseClusterView("app-a", clusterIDOf("/tmp/config:good")))
+			require.NoError(t, w.closeTestView("app-a", clusterIDOf("/tmp/config:good")))
 			require.True(t, w.waitForSelectionMutationIdle(time.Second))
 			require.Equal(t, []string{"/tmp/config:bad"}, w.GetSelectedKubeconfigs())
 			require.Nil(t, app.Refresh.getRefreshSubsystem(clusterIDOf("/tmp/config:good")))
@@ -114,7 +114,7 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 
 func TestClusterClientTimeoutLeavesFailedTabDisconnected(t *testing.T) {
 	app := newClusterRuntimeTestFixture(t)
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	task := clusterClientCreateTask{meta: ClusterMeta{ID: "slow"}}

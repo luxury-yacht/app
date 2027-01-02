@@ -469,6 +469,17 @@ func TestCatalogBuildPreservesContinueWhenCachesReady(t *testing.T) {
 	if payload.IsFinal {
 		t.Fatal("expected non-final payload while continue token is present")
 	}
+	// Exports compare the raw source clock across different cursor scopes.
+	next, err := builder.Build(t.Context(), "limit=2&continue="+payload.Continue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &Service{}
+	service.finalizeSourceVersion(snap)
+	service.finalizeSourceVersion(next)
+	if next.SourceVersions["object"] != snap.SourceVersions["object"] {
+		t.Fatalf("unchanged catalog advanced between pages: %v -> %v", snap.SourceVersions, next.SourceVersions)
+	}
 }
 
 func TestCatalogSnapshotAndStreamUseSameCatalogQueryContract(t *testing.T) {

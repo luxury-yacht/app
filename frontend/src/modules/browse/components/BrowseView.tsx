@@ -265,9 +265,7 @@ const BrowseView: React.FC<BrowseViewProps> = ({
     enabled: isNamespaceScoped,
   });
 
-  // Select the appropriate persistence based on scope. The cluster hook already
-  // returns the standard shape; the namespace hook exposes it as `persistence`.
-  const persistence = isNamespaceScoped ? namespacePersistence.persistence : clusterPersistence;
+  const persistence = isNamespaceScoped ? namespacePersistence : clusterPersistence;
 
   // Get catalog data
   const {

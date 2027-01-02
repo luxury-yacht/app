@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -14,7 +16,7 @@ import (
 // it is written once, when the switch has settled.
 func TestNamedWorkspaceSwitchWritesTheRestartSelectionOnce(t *testing.T) {
 	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
+	app := newDesktopWorkspaceTestFixture(t)
 	w := app.Workspace
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{
 		{Name: "config", Path: "/tmp/config", Context: "prod"},
@@ -91,7 +93,7 @@ func TestNamedWorkspaceSwitchWritesTheRestartSelectionOnce(t *testing.T) {
 
 func TestNamedWorkspacePartialRestorePersistsTheSurvivingPanelCluster(t *testing.T) {
 	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
+	app := newDesktopWorkspaceTestFixture(t)
 	w := app.Workspace
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{
 		{Name: "config", Path: "/tmp/config", Context: "app"},

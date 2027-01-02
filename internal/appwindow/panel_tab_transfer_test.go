@@ -303,7 +303,7 @@ func TestWorkspaceTabTargetLearnsFromTheDirectoryAndSettlesTheMove(t *testing.T)
 			require.Contains(t, eventNames(events), ownerWindowName+":"+panelwindow.WorkspaceChangedEventName)
 			require.NotContains(t, eventNames(events), ownerWindowName+":"+panelwindow.TabTransferInsertRequestedEventName)
 			require.Equal(t, ownerWindowName, directoryPanel(t, registry, request).Transfer.Target.WindowName)
-			require.NoError(t, registry.PublishDockedPanels(ownerWindowName, []panelwindow.WorkspaceGroup{{ClusterID: request.ClusterID, GroupID: "bottom", Tabs: []panelwindow.TabSnapshot{request.Tab}, ActivePanelID: request.Tab.PanelID}}))
+			require.NoError(t, publishDockedForTest(registry, ownerWindowName, []panelwindow.WorkspaceGroup{{ClusterID: request.ClusterID, GroupID: "bottom", Tabs: []panelwindow.TabSnapshot{request.Tab}, ActivePanelID: request.Tab.PanelID}}))
 			require.Equal(t, source.WindowName, directoryPanel(t, registry, request).Location.WindowName)
 
 			events = events[:0]

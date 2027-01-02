@@ -11,6 +11,7 @@ path crosses that boundary.
 | Change | Read |
 | --- | --- |
 | Kubeconfig selection, cluster tabs, open/close, selected/background state | [multi-cluster](../../../docs/architecture/multi-cluster.md#cluster-workspace-state-plane) |
+| Session lifetime or replacement | [session ownership](../../../docs/architecture/ownership.md#where-state-lives), [transitions](../../../docs/architecture/multi-cluster.md#ownership) |
 | Isolation rules, cluster identity, scopes | [multi-cluster](../../../docs/architecture/multi-cluster.md#agent-contract) |
 | Auth failure, retry, recovery, credential helpers | [auth](../../../docs/architecture/auth.md) |
 | Refresh construction, replacement, readiness, teardown | [refresh-system](../../../docs/architecture/refresh-system.md#ownership), [auth](../../../docs/architecture/auth.md#rebuild-wiring-invariant) for auth recovery |
@@ -40,9 +41,9 @@ path crosses that boundary.
 
 - Exercise at least one multi-cluster or auth-failure transition alongside an
   unrelated healthy cluster that must keep working.
-- Confirm selection changes rebuild or clear the affected refresh scopes, and
-  retry/recovery rebuilds transport, refresh, object catalog, and frontend
-  diagnostics together.
+- Verify that switching tabs preserves retained scopes and closing one view
+  respects other windows' and panels' [cluster references](../../../docs/architecture/multi-cluster.md#cluster-workspace-state-plane).
+  For recovery, check transport, refresh, catalog and diagnostics together.
 
 ## Validation
 

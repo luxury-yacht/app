@@ -41,6 +41,7 @@ type ClusterWorkspaceState struct {
 }
 
 type ClusterWorkspaceCommand struct {
+	Page                      int64    `json:"page,omitempty"`
 	WindowID                  string   `json:"windowId"`
 	SelectedKubeconfigs       []string `json:"selectedKubeconfigs"`
 	UpdateSelectedKubeconfigs bool     `json:"updateSelectedKubeconfigs"`

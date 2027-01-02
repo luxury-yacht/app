@@ -56,8 +56,10 @@ features to reusable building blocks.
 Lazy loading preserves the loaded component's placement. Routes may use the
 shared inline loading spinner. Portal-rendered panels and modals pass `null` as
 the `withLazyBoundary` loading message so a pending module inserts no temporary
-row into the app grid. Preserve import-error reporting; test pending and
-resolved placement with a deferred module.
+row into the app grid. Each view starts its import on first use and mounts
+as soon as that import resolves, independently of other routes' loading
+indicators. Suspense still handles nested content. Preserve import-error
+reporting and test pending and resolved placement with a deferred module.
 
 ## Shared Transient Popups
 

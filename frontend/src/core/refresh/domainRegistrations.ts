@@ -21,10 +21,9 @@ const resourceStreamRegistration: OrchestratorRegistrationBuilder = (domain) => 
     throw new Error(`Missing resource-stream callback for refresh domain "${domain}".`);
   }
   return {
-    start: (scope) => settleStreamOperation(() => resourceStreamManager.start(domain, scope)),
-    stop: (scope, options) => resourceStreamManager.stop(domain, scope, options?.reset ?? false),
-    refreshOnce: (scope) =>
-      settleStreamOperation(() => resourceStreamManager.refreshOnce(domain, scope)),
+    start: (scope, correlationId) =>
+      settleStreamOperation(() => resourceStreamManager.start(domain, scope, correlationId)),
+    stop: (scope) => resourceStreamManager.stop(domain, scope),
   };
 };
 
@@ -46,7 +45,7 @@ const containerLogsRegistration: OrchestratorRegistrationBuilder = (domain) => {
 // which callback each domain receives. `satisfies` makes a new orchestrator
 // kind fail typechecking until its callback is deliberately implemented.
 const orchestratorRegistrationBuilders = {
-  snapshot: () => undefined,
+  snapshot: resourceStreamRegistration,
   'doorbell-snapshot': resourceStreamRegistration,
   'resource-stream': resourceStreamRegistration,
   'catalog-stream': resourceStreamRegistration,

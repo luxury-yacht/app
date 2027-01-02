@@ -20,8 +20,8 @@ type Manager struct {
 	snapshotService SnapshotBuilder
 	metricsPoller   MetricsPoller
 	manualQueue     ManualQueue
-	mu              sync.RWMutex
-	started         bool
+	mu              sync.Mutex
+	stopped         bool
 	// runCancel stops reflectors/metrics/manual queue without requiring callers to hold the parent cancel.
 	runCancel context.CancelFunc
 }
@@ -40,13 +40,17 @@ type DomainConfig struct {
 	BuildSnapshot    func(ctx context.Context, scope string) (*Snapshot, error)
 	ManualRefresh    func(ctx context.Context, scope string) (*ManualRefreshResult, error)
 	PermissionDenied bool // Set when domain is registered as a permission-denied placeholder.
-	// RuntimePolicyExempt marks a domain whose data source needs no cluster
-	// permission in this configuration (the scoped namespaces domain serves
-	// synthesized names, docs/architecture/namespace-scope.md). The snapshot
-	// service's per-request policy gate skips exempt domains, exactly as the
-	// registration-time gate does — the gate must match the source.
-	RuntimePolicyExempt bool
+	RuntimePolicy    RuntimePolicy
 }
+
+// RuntimePolicy selects the permission checks that match the registered source.
+type RuntimePolicy uint8
+
+const (
+	RuntimePolicyDefault    RuntimePolicy = iota
+	RuntimePolicyDirectList               // API reads need LIST even when there is no WATCH.
+	RuntimePolicyExempt                   // Configured namespace names need neither.
+)
 
 // FeedHub exposes the feed's lifecycle hooks used by the refresh manager.
 type FeedHub interface {
@@ -111,6 +115,19 @@ func NamespaceReadinessKey(resourceKey, namespace string) string {
 // SnapshotBuilder builds and caches snapshots per domain.
 type SnapshotBuilder interface {
 	Build(ctx context.Context, domain, scope string) (*Snapshot, error)
+}
+
+// ReadAcrossClusterChange retries once if the cluster stopped a read while its
+// caller still waits. Finite reads resolve the current route on each attempt.
+// A watch stays on its own generation, which can still serve after cooling.
+func ReadAcrossClusterChange(ctx context.Context, read func() (*Snapshot, error)) (*Snapshot, error) {
+	for range 2 {
+		page, err := read()
+		if !errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return page, err
+		}
+	}
+	return nil, errorstatus.ClusterNotReady(errors.New("the cluster is changing"))
 }
 
 // MetricsPoller represents the periodic metrics polling component.
@@ -206,8 +223,8 @@ func NewManager(reg Registry, hub FeedHub, svc SnapshotBuilder, poller MetricsPo
 
 // Start boots the feed hub and captures the metrics poller context once.
 func (m *Manager) Start(ctx context.Context) error {
-	runCtx, started := m.startContext(ctx)
-	if started {
+	runCtx, admitted := m.startContext(ctx)
+	if !admitted {
 		return nil
 	}
 	if m.feedHub != nil {
@@ -223,16 +240,15 @@ func (m *Manager) Start(ctx context.Context) error {
 func (m *Manager) startContext(ctx context.Context) (context.Context, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.started {
-		return nil, true
+	if m.stopped || m.runCancel != nil {
+		return nil, false
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	m.started = true
 	m.runCancel = cancel
-	return runCtx, false
+	return runCtx, true
 }
 
 func (m *Manager) startMetricsPoller(runCtx context.Context) {
@@ -287,14 +303,15 @@ func (m *Manager) SetMetricsInterval(interval time.Duration) {
 	}
 }
 
-// Shutdown terminates running background services.
+// Shutdown retires this generation even if its asynchronous Start has not
+// run yet. The feed already owns workers from registration at that point.
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
-	if !m.started {
+	if m.stopped {
 		m.mu.Unlock()
 		return nil
 	}
-	m.started = false
+	m.stopped = true
 	cancel := m.runCancel
 	m.runCancel = nil
 	m.mu.Unlock()
@@ -305,7 +322,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	}
 
 	var firstErr error
-	if m.metricsPoller != nil {
+	if cancel != nil && m.metricsPoller != nil {
 		if err := m.metricsPoller.Stop(ctx); err != nil && firstErr == nil {
 			firstErr = err
 		}

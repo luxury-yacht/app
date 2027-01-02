@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,14 +19,13 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/metrics"
+	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/refresh/querypage"
 	nodepkg "github.com/luxury-yacht/app/backend/resources/nodes"
 	podres "github.com/luxury-yacht/app/backend/resources/pods"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/klog/v2"
 )
 
 // nodeDomainIngestSource is everything the feed-backed nodes domain still reads from the
@@ -62,8 +62,9 @@ type NodeBuilder struct {
 
 // NodeListBuilder assembles node payloads by issuing direct list calls.
 type NodeListBuilder struct {
-	client  kubernetes.Interface
-	metrics metrics.Provider
+	namespaces []string
+	client     kubernetes.Interface
+	metrics    metrics.Provider
 }
 
 // NodeSnapshot is the payload for the nodes domain. Rows carry live usage joined at
@@ -159,6 +160,7 @@ func RegisterNodeDomain(reg *domain.Registry, provider metrics.Provider, cluster
 func RegisterNodeDomainList(
 	reg *domain.Registry,
 	client kubernetes.Interface,
+	namespaces []string,
 	provider metrics.Provider,
 	ingestManager *ingest.IngestManager,
 	bell doorbell.Bell,
@@ -170,11 +172,13 @@ func RegisterNodeDomainList(
 		ingestManager.AddBundleSink(NodeGVR, nodeListChangeSink{bell: bell})
 	}
 	builder := &NodeListBuilder{
-		client:  client,
-		metrics: provider,
+		namespaces: slices.Clone(namespaces),
+		client:     client,
+		metrics:    provider,
 	}
 	return reg.Register(refresh.DomainConfig{
 		Name:          "nodes",
+		RuntimePolicy: refresh.RuntimePolicyDirectList,
 		BuildSnapshot: builder.Build,
 	})
 }
@@ -232,7 +236,7 @@ func (b *NodeBuilder) Build(ctx context.Context, scope string) (*refresh.Snapsho
 			// Both stores count: the rows join pod aggregates, so pod changes must
 			// advance the version or the reused per-build store serves stale pod counts.
 			storeVersion:  version,
-			podAggregates: podAggregatesFromIngest(b.ingest),
+			podAggregates: nodePodAggregates(ctx, b.ingest),
 			usage: nodeUsageInputs{
 				nodes: nodeUsage, metadata: metadata,
 			},
@@ -241,7 +245,7 @@ func (b *NodeBuilder) Build(ctx context.Context, scope string) (*refresh.Snapsho
 		// the version and metric tick (DynamicRevision, in the cache key) are
 		// unchanged. The same version keys the cache: pod-aggregate changes
 		// advance it, so re-joined rows can never serve stale from the cache.
-		withPerBuildCache(b.perBuild, strconv.FormatUint(version, 10)),
+		withPerBuildCache(b.perBuild, strconv.FormatUint(version, 10)+" "+tableAccessFingerprint(ctx, nodeDomainName)),
 	)
 }
 
@@ -260,8 +264,9 @@ func (b *NodeBuilder) ownRows() []NodeSummary {
 func (b *NodeListBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot, error) {
 	// Each list task owns its result; RunLimited joins both before these are read.
 	var (
-		nodes []*corev1.Node
-		pods  []*corev1.Pod
+		nodes    []*corev1.Node
+		pods     []*corev1.Pod
+		readable []string
 	)
 
 	tasks := []func(context.Context) error{
@@ -274,17 +279,9 @@ func (b *NodeListBuilder) Build(ctx context.Context, scope string) (*refresh.Sna
 			return nil
 		},
 		func(ctx context.Context) error {
-			resp, err := b.client.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
-			switch {
-			case err == nil:
-				pods = parallel.CopyToPointers(resp.Items)
-				return nil
-			case apierrors.IsForbidden(err):
-				klog.V(2).Info("nodes snapshot: pod list forbidden; rendering node data without pod-derived metrics")
-				return nil
-			default:
-				return err
-			}
+			var err error
+			pods, readable, err = listScopedPods(ctx, b.client, b.namespaces)
+			return err
 		},
 	}
 
@@ -304,16 +301,36 @@ func (b *NodeListBuilder) Build(ctx context.Context, scope string) (*refresh.Sna
 		if pod == nil {
 			continue
 		}
-		aggregates = append(aggregates, projectPodAggregate(pod, PodOwnerSources{}))
+		aggregates = append(aggregates, projectPodAggregate(pod, nil))
 		if v := parsePodResourceVersion(pod); v > podsVersion {
 			podsVersion = v
 		}
 	}
 	nodeUsage, metadata := latestNodeMetrics(b.metrics)
+	ctx = withResourceReadiness(ctx, podListReadiness(b.namespaces, readable))
 	return buildNodeSnapshotFromUsage(ctx, scope, nodeSnapshotInputs{
 		nodes: nodes, podAggregates: aggregates, podsVersion: podsVersion,
 		usage: nodeUsageInputs{nodes: nodeUsage, metadata: metadata},
 	})
+}
+
+// A successful empty list is ready. A forbidden sibling contributes a
+// partial-access notice even when the permission review had allowed it.
+func podListReadiness(namespaces, readable []string) map[string]refresh.ResourceReadiness {
+	pods := permissions.ResourceKey("", "pods")
+	states := map[string]refresh.ResourceReadiness{pods: refresh.ResourceReadinessUnavailable}
+	if len(readable) > 0 {
+		states[pods] = refresh.ResourceReadinessReady
+	}
+	if len(namespaces) > 0 {
+		for _, ns := range namespaces {
+			states[refresh.NamespaceReadinessKey(pods, ns)] = refresh.ResourceReadinessUnavailable
+		}
+		for _, ns := range readable {
+			states[refresh.NamespaceReadinessKey(pods, ns)] = refresh.ResourceReadinessReady
+		}
+	}
+	return states
 }
 
 // buildNodeSnapshotFromUsage assembles node summaries using pre-resolved
@@ -436,15 +453,9 @@ func finishNodeSnapshot(
 		),
 		opts...,
 	)
-	// The window snapshot is the canonical unscoped refresh payload; only the
-	// query page publishes the request scope.
-	snapshotScope := ""
-	if query.Enabled {
-		snapshotScope = refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed))
-	}
 	return &refresh.Snapshot{
 		Domain:         "nodes",
-		Scope:          snapshotScope,
+		Scope:          scope,
 		Version:        version,
 		SourceVersions: metricSourceVersions(revision),
 		Payload: NodeSnapshot{

@@ -78,7 +78,9 @@ describe('application menu commands', () => {
     const approveClose = app.backend.hold('CloseClusterView');
     // File > Close closes the visible cluster's tab.
     await pressAccelerator('w');
-    expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, dev.clusterId]]);
+    expect(app.backend.calls('CloseClusterView')).toEqual([
+      [app.windowName, dev.clusterId, expect.any(Number)],
+    ]);
 
     await giveSettingsAndNewWindow();
 

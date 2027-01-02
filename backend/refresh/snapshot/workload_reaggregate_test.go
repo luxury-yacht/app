@@ -68,13 +68,13 @@ func TestReaggregateWorkloadSummaryPreservesOwnFieldsAndJoinsPods(t *testing.T) 
 			Namespace: "team-a", Name: "web-a", Phase: string(corev1.PodRunning),
 			ReadyContainers: 1, TotalContainers: 1, RestartCountFacts: 2,
 			CPURequestMilli: 100, CPULimitMilli: 200, MemRequestBytes: 1 << 20, MemLimitBytes: 2 << 20,
-			OwnerKey: workloadOwnerKey(deployment.Identity.Kind, "team-a", "web"),
+			OwnerKey: WorkloadOwnerKey(DeploymentGVK, "team-a", "web"),
 		},
 		{
 			Namespace: "team-a", Name: "web-b", Phase: string(corev1.PodRunning),
 			ReadyContainers: 0, TotalContainers: 1, RestartCountFacts: 1,
 			CPURequestMilli: 50, CPULimitMilli: 100, MemRequestBytes: 1 << 19, MemLimitBytes: 1 << 20,
-			OwnerKey: workloadOwnerKey(deployment.Identity.Kind, "team-a", "web"),
+			OwnerKey: WorkloadOwnerKey(DeploymentGVK, "team-a", "web"),
 		},
 	}
 	jobPods := []streamrows.PodAggregate{
@@ -82,7 +82,7 @@ func TestReaggregateWorkloadSummaryPreservesOwnFieldsAndJoinsPods(t *testing.T) 
 			Namespace: "batch", Name: "import-x", Phase: string(corev1.PodRunning),
 			ReadyContainers: 1, TotalContainers: 1, RestartCountFacts: 3,
 			CPURequestMilli: 10, CPULimitMilli: 20, MemRequestBytes: 4096, MemLimitBytes: 8192,
-			OwnerKey: workloadOwnerKey(jobres.Identity.Kind, "batch", "import"),
+			OwnerKey: WorkloadOwnerKey(JobGVK, "batch", "import"),
 		},
 	}
 	usage := map[string]metrics.PodUsage{

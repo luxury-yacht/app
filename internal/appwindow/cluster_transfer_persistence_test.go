@@ -30,7 +30,7 @@ func TestFailedClusterWindowCreationPreservesSelectionAfterLastPanelCloses(t *te
 	path := filepath.Join(home, "config")
 	config := fmt.Sprintf("apiVersion: v1\nkind: Config\ncurrent-context: prod\nclusters:\n- name: prod\n  cluster:\n    server: %s\n    insecure-skip-tls-verify: true\ncontexts:\n- name: prod\n  context:\n    cluster: prod\n    user: test\nusers:\n- name: test\n  user:\n    token: fixture-token\n", server.URL)
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPaths([]string{path}))
+	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPath(path, true))
 	source := registry.Create(true).Name()
 	selection := path + ":prod"
 	result := runtime.Workspace.ApplyClusterWorkspace(backend.ClusterWorkspaceCommand{

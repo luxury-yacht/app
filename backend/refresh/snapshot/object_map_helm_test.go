@@ -204,7 +204,7 @@ metadata:
 // its objects are never called missing: the map could not look for them.
 func TestObjectMapHelmReleaseReportsDeniedKindsInsteadOfMissingObjects(t *testing.T) {
 	builder := newObjectMapTestBuilder(t, fake.NewSimpleClientset(objectMapFixtureObjects()...))
-	builder.permissions = denyPermissions{denied: map[string]bool{"configmaps": true}}
+	ctx := withoutMapResource(helmMapContext(), "configmaps")
 	withHelmRelease(builder, `
 apiVersion: v1
 kind: ConfigMap
@@ -222,7 +222,7 @@ metadata:
   name: web
 `)
 
-	payload := buildHelmReleaseMap(t, helmMapContext(), builder)
+	payload := buildHelmReleaseMap(t, ctx, builder)
 
 	require.ElementsMatch(t, []string{"Service/web"}, nodeKindNames(payload))
 	require.Equal(t, []string{"skipped configmaps: insufficient permissions"}, payload.Warnings)

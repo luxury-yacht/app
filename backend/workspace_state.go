@@ -6,6 +6,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/internal/panelwindow"
 )
 
 func (a *WorkspaceCoordinator) removeClusterWorkspaceState(clusterID string) {
@@ -15,12 +18,9 @@ func (a *WorkspaceCoordinator) removeClusterWorkspaceState(clusterID string) {
 	a.kubeconfigsMu.Lock()
 	delete(a.closedClusters, clusterID)
 	a.kubeconfigsMu.Unlock()
+	a.refresh.retireClusterDemand(clusterID)
 	a.PanelWorkspaceDirectory().RemoveCluster(clusterID)
-	a.clusterWorkspace.removeClusterWorkspaceRuntimeState(clusterID)
-	// Diagnostics begin during client construction, so retirement cannot depend
-	// on the cluster having reached the installed client pool.
-	a.clusterRuntime.ensureKubernetesAPIMetricsRegistry().remove(clusterID)
-	a.clusterRuntime.removeClusterLifecycleState(clusterID)
+	a.clusterRuntime.retireClusterSession(clusterID)
 }
 
 // GetClusterWorkspaceState returns one revision-consistent snapshot of the
@@ -40,9 +40,7 @@ func (a *WorkspaceCoordinator) GetClusterWorkspaceStateForWindow(windowID string
 		return ClusterWorkspaceState{Clusters: make(map[string]ClusterWorkspaceClusterState)}
 	}
 	windowID = strings.TrimSpace(windowID)
-	if a.isWorkspaceWindowFn != nil && a.isWorkspaceWindowFn(windowID) {
-		a.ensureWorkspaceSelections(windowID)
-	}
+	a.ensureWorkspaceSelections(windowID)
 	return a.captureClusterWorkspaceState(windowID)
 }
 
@@ -101,29 +99,30 @@ func (a *WorkspaceCoordinator) describeClusters(state ClusterWorkspaceState) {
 }
 
 func (a *WorkspaceCoordinator) ensureWorkspaceSelections(windowID string) {
-	a.workspaceSelectionsMu.Lock()
-	defer a.workspaceSelectionsMu.Unlock()
-	a.ensureWorkspaceSelectionsLocked(windowID)
-}
-
-// ensureWorkspaceSelectionsLocked gives a newly observed peer the current
-// process selection as its initial tab set. The caller must hold
-// workspaceSelectionsMu.
-func (a *WorkspaceCoordinator) ensureWorkspaceSelectionsLocked(windowID string) {
-	if a != nil && a.panelSelections[windowID] != "" {
+	if a.isWorkspaceWindowFn == nil || !a.isWorkspaceWindowFn(windowID) {
 		return
 	}
+	a.admitWorkspaceWindow(windowID)
+}
+
+// The registry already knows the role at admission. Only a renderer read
+// needs to ask it whether this is an app window (ensureWorkspaceSelections).
+func (a *WorkspaceCoordinator) admitWorkspaceWindow(windowID string) {
 	if a == nil || windowID == "" {
 		return
 	}
-	if a.workspaceSelections == nil {
-		a.workspaceSelections = make(map[string][]string)
-	}
-	if _, exists := a.workspaceSelections[windowID]; exists {
+	a.workspaceSelectionsMu.Lock()
+	defer a.workspaceSelectionsMu.Unlock()
+	if _, exists := a.workspaceSelections[windowID]; exists || a.panelSelections[windowID] != "" {
 		return
 	}
-	a.workspaceSelections[windowID] = a.GetSelectedKubeconfigs()
-	a.clusterWorkspace.markClusterWorkspaceChanged()
+	if a.workspaceSelections == nil {
+		a.setWorkspaceSelectionsLocked(windowID, a.GetSelectedKubeconfigs())
+		return
+	}
+	// The process selection can still contain a last owner's retiring tab.
+	// Inherit the same union the selection transaction is committing.
+	a.setWorkspaceSelectionsLocked(windowID, a.aggregateWorkspaceSelectionsLocked())
 }
 
 // selectedKubeconfigsForWorkspaceLocked projects the process union for legacy
@@ -140,6 +139,12 @@ func (a *WorkspaceCoordinator) selectedKubeconfigsForWorkspaceLocked(windowID st
 }
 
 func (a *WorkspaceCoordinator) setWorkspaceSelectionsLocked(windowID string, selections []string) {
+	ids := workspaceClusterIDs(selections)
+	a.PanelWorkspaceDirectory().SetWindowClusters(windowID, ids)
+	a.recordWorkspaceSelectionsLocked(windowID, selections, ids)
+}
+
+func (a *WorkspaceCoordinator) recordWorkspaceSelectionsLocked(windowID string, selections, ids []string) {
 	if a.workspaceSelections == nil {
 		a.workspaceSelections = make(map[string][]string)
 	}
@@ -148,6 +153,9 @@ func (a *WorkspaceCoordinator) setWorkspaceSelectionsLocked(windowID string, sel
 		return
 	}
 	a.workspaceSelections[windowID] = append([]string(nil), selections...)
+	if exists {
+		a.refresh.retainWindowDemand(windowID, ids)
+	}
 	a.clusterWorkspace.markClusterWorkspaceChanged()
 }
 
@@ -225,7 +233,7 @@ func (a *WorkspaceCoordinator) applyWorkspaceSelections(
 	windowID string,
 	selections []string,
 ) error {
-	intent, err := a.commitWorkspaceSelections(mutation, windowID, selections)
+	intent, err := a.commitWorkspaceSelections(mutation, windowID, selections, 0)
 	if err != nil || intent == nil {
 		return err
 	}
@@ -235,7 +243,7 @@ func (a *WorkspaceCoordinator) applyWorkspaceSelections(
 func (a *WorkspaceCoordinator) commitWorkspaceSelections(
 	mutation *selectionMutation,
 	windowID string,
-	selections []string,
+	selections []string, page int64,
 ) (*selectionChangeIntent, error) {
 	var normalized []string
 	if len(selections) > 0 {
@@ -246,8 +254,16 @@ func (a *WorkspaceCoordinator) commitWorkspaceSelections(
 		normalized = normalizedSelections
 	}
 	a.workspaceSelectionsMu.Lock()
-	a.retainRemovedClusterViewsLocked(windowID, normalized)
-	a.setWorkspaceSelectionsLocked(windowID, normalized)
+	if page != 0 {
+		ids := workspaceClusterIDs(normalized)
+		if err := a.PanelWorkspaceDirectory().SelectOnPage(a.CtxOrBackground(), windowID, page, ids); err != nil {
+			a.workspaceSelectionsMu.Unlock()
+			return nil, err
+		}
+		a.recordWorkspaceSelectionsLocked(windowID, normalized, ids)
+	} else {
+		a.setWorkspaceSelectionsLocked(windowID, normalized)
+	}
 	union := a.aggregateWorkspaceSelectionsLocked()
 	a.workspaceSelectionsMu.Unlock()
 	if selectionSetsEqual(union, a.GetSelectedKubeconfigs()) {
@@ -266,7 +282,11 @@ func (a *WorkspaceCoordinator) ReleaseWorkspaceWindow(windowID string) {
 	if a == nil || windowID == "" {
 		return
 	}
+	// The registry has already retired the page. Drain admitted reports and
+	// drop foreground demand before joining the slower membership queue.
+	a.workspaceSelectionsMu.Lock()
 	a.refresh.releaseWorkspaceWindowForeground(windowID)
+	a.workspaceSelectionsMu.Unlock()
 	if err := a.runOrderedSelectionMutation("release-workspace-window", func(mutation *selectionMutation) error {
 		a.workspaceSelectionsMu.Lock()
 		if _, tracked := a.workspaceSelections[windowID]; !tracked {
@@ -275,7 +295,7 @@ func (a *WorkspaceCoordinator) ReleaseWorkspaceWindow(windowID string) {
 		}
 		delete(a.workspaceSelections, windowID)
 		mutation.preserveRestartSelection = len(a.workspaceSelections) == 0
-		a.PanelWorkspaceDirectory().RetainWindow(windowID)
+		a.PanelWorkspaceDirectory().CloseWorkspaceWindow(windowID)
 		a.clusterWorkspace.markClusterWorkspaceChanged()
 		union := a.aggregateWorkspaceSelectionsLocked()
 		a.workspaceSelectionsMu.Unlock()
@@ -296,94 +316,68 @@ func (a *WorkspaceCoordinator) ReleaseWorkspaceWindow(windowID string) {
 // writable while a selected cluster is still connecting.
 func (a *WorkspaceCoordinator) ApplyClusterWorkspace(command ClusterWorkspaceCommand) ClusterWorkspaceResult {
 	windowID := strings.TrimSpace(command.WindowID)
+	if command.Page != 0 && !a.PanelWorkspaceDirectory().IsWorkspacePage(windowID, command.Page) {
+		return clusterWorkspaceResult(a.captureClusterWorkspaceState(windowID), panelwindow.ErrStaleWorkspaceEdit)
+	}
 	if !command.UpdateSelectedKubeconfigs {
 		if windowID != "" {
 			a.ensureWorkspaceSelections(windowID)
 		}
 		a.updateClusterWorkspaceVisibility(windowID, command)
-		return clusterWorkspaceResult(a.latestClusterWorkspaceState(windowID), nil)
+		return clusterWorkspaceResult(a.captureClusterWorkspaceState(windowID), nil)
 	}
-	if windowID != "" {
-		return a.acceptWorkspaceSelection(windowID, command)
+	if windowID == "" {
+		err := errorstatus.BadRequest(fmt.Errorf("cluster selection requires a window ID"))
+		return clusterWorkspaceResult(a.GetClusterWorkspaceState(), err)
 	}
-	var state ClusterWorkspaceState
-	captured := false
-	err := a.runClusterWorkspaceMutation(windowID, func(mutation *selectionMutation) error {
-		if err := a.applyClusterWorkspaceMutation(mutation, windowID, command); err != nil {
-			return err
+	// Reject the whole command before it can interrupt another connection.
+	// Only restoring legacy settings may resolve a path without a context.
+	for _, selection := range command.SelectedKubeconfigs {
+		if _, name, _ := splitSelectionParts(selection); name == "" {
+			err := errorstatus.BadRequest(fmt.Errorf("kubeconfig selection missing context"))
+			return clusterWorkspaceResult(a.captureClusterWorkspaceState(windowID), err)
 		}
-		state = a.captureClusterWorkspaceState(windowID)
-		captured = true
-		return nil
-	})
-	// A superseded mutation skips the callback. Return the latest coherent state
-	// in that case; an applied mutation captures before releasing its serialized
-	// selection boundary.
-	if !captured {
-		state = a.latestClusterWorkspaceState(windowID)
 	}
-	return clusterWorkspaceResult(state, err)
-}
-
-func (a *WorkspaceCoordinator) runClusterWorkspaceMutation(
-	windowID string,
-	apply func(*selectionMutation) error,
-) error {
-	if windowID != "" {
-		return a.runOrderedSelectionMutation("apply-cluster-workspace", apply)
-	}
-	return a.runSelectionMutation("apply-cluster-workspace", apply)
-}
-
-func (a *WorkspaceCoordinator) applyClusterWorkspaceMutation(
-	mutation *selectionMutation,
-	windowID string,
-	command ClusterWorkspaceCommand,
-) error {
-	if err := a.updateClusterWorkspaceSelections(mutation, windowID, command); err != nil {
-		return err
-	}
-	if err := mutation.context().Err(); err != nil {
-		return err
-	}
-	a.updateClusterWorkspaceVisibility(windowID, command)
-	return nil
-}
-
-func (a *WorkspaceCoordinator) updateClusterWorkspaceSelections(
-	mutation *selectionMutation,
-	windowID string,
-	command ClusterWorkspaceCommand,
-) error {
-	if !command.UpdateSelectedKubeconfigs {
-		if windowID != "" {
-			a.ensureWorkspaceSelections(windowID)
-		}
-		return nil
-	}
-	if windowID != "" {
-		return a.applyWorkspaceSelections(mutation, windowID, command.SelectedKubeconfigs)
-	}
-	return a.setSelectedKubeconfigs(mutation, command.SelectedKubeconfigs)
+	return a.acceptWorkspaceSelection(windowID, command)
 }
 
 func (a *WorkspaceCoordinator) updateClusterWorkspaceVisibility(windowID string, command ClusterWorkspaceCommand) {
 	clusterID := strings.TrimSpace(command.VisibleClusterID)
-	if windowID != "" {
-		a.refresh.SetWindowVisibleCluster(windowID, clusterID, command.ComparedClusterIDs...)
-		return
+	if a.recordWorkspaceVisibility(windowID, clusterID, command) {
+		a.refresh.reconcileClusterVisibility(clusterID)
 	}
-	if clusterID == "" {
-		return
-	}
-	a.refresh.SetVisibleCluster(clusterID)
 }
 
-func (a *WorkspaceCoordinator) latestClusterWorkspaceState(windowID string) ClusterWorkspaceState {
-	if windowID != "" {
-		return a.GetClusterWorkspaceStateForWindow(windowID)
+// A delayed report may arrive after Settings prunes a window or a tab moves.
+// Check the tab owner and record demand together. Never wait for clients or
+// reconcile the governor under the membership lock.
+func (a *WorkspaceCoordinator) recordWorkspaceVisibility(windowID, clusterID string, command ClusterWorkspaceCommand) bool {
+	if windowID == "" {
+		a.kubeconfigsMu.RLock()
+		defer a.kubeconfigsMu.RUnlock()
+		if clusterID == "" || !slices.Contains(workspaceClusterIDs(a.selectedKubeconfigs), clusterID) {
+			return false
+		}
+		a.refresh.recordClusterVisibility("", clusterID, nil)
+		return true
 	}
-	return a.GetClusterWorkspaceState()
+	a.workspaceSelectionsMu.RLock()
+	defer a.workspaceSelectionsMu.RUnlock()
+	if command.Page != 0 && !a.PanelWorkspaceDirectory().IsWorkspacePage(windowID, command.Page) {
+		return false
+	}
+	if _, owned := a.workspaceSelections[windowID]; !owned && a.panelSelections[windowID] == "" {
+		return false
+	}
+	members := workspaceClusterIDs(a.selectedKubeconfigsForWorkspaceLocked(windowID))
+	if clusterID != "" && !slices.Contains(members, clusterID) {
+		return false
+	}
+	compared := slices.DeleteFunc(slices.Clone(command.ComparedClusterIDs), func(id string) bool {
+		return !slices.Contains(members, id)
+	})
+	a.refresh.recordClusterVisibility(windowID, clusterID, compared)
+	return true
 }
 
 func appendWorkspaceSelection(union *[]string, wanted, seen map[string]struct{}, selection string) {

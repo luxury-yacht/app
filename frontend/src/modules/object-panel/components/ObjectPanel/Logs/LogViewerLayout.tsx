@@ -107,15 +107,15 @@ export const renderLogViewerStatus = ({
   if (loading) {
     return <LoadingSpinner message={loadingMessage} />;
   }
+  if (displayError && !hasEntries) {
+    return <LogErrorState message={displayError} retryHint={retryHint} />;
+  }
   if (paused) {
     return (
       <div className="logs-viewer-display-empty">
-        <ClusterDataPausedState />
+        <ClusterDataPausedState message="Auto-refresh is disabled. Enable it to stream live logs." />
       </div>
     );
-  }
-  if (displayError && !hasEntries) {
-    return <LogErrorState message={displayError} retryHint={retryHint} />;
   }
   return null;
 };

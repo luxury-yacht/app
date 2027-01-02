@@ -33,7 +33,7 @@ export interface RuntimeOperationStatusOptions {
 }
 
 export function useRuntimeOperationStatus(
-  selectedClusterId?: string | null,
+  selectedClusterId: string,
   options?: RuntimeOperationStatusOptions
 ) {
   const [state, dispatch] = useReducer(

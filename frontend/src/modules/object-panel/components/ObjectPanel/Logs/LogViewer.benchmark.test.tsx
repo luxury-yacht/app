@@ -31,7 +31,6 @@ vi.mock('@/core/refresh/orchestrator', () => ({
     acquireScopedDomainLease: vi.fn(),
     releaseScopedDomainLease: vi.fn(),
     restartStreamingDomain: vi.fn(),
-    refreshStreamingDomainOnce: vi.fn(),
     fetchScopedDomain: vi.fn(),
   },
 }));

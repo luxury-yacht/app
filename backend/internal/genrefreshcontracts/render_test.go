@@ -111,10 +111,10 @@ func TestAuthoredPolicySchemaRejectsUnknownAndDuplicateValues(t *testing.T) {
     "category": "system",
     "sourceClocks": ["object"],
     "backend": {"registration": "direct", "permission": "exempt", "resourceStream": false},
+    "timing": {"interval": 1000, "timeout": 10, "periodic": true},
     "frontend": {
       "orchestrator": "snapshot",
       "diagnosticsStream": null,
-      "timing": {"interval": 1000, "timeout": 10},
       "registrationOrder": 0
     }
   }]
@@ -171,9 +171,14 @@ func TestAuthoredPolicySchemaRejectsUnknownAndDuplicateValues(t *testing.T) {
 			errorPhrase: `unsupported frontend.diagnosticsStream "catalog"`,
 		},
 		{
+			name:        "a snapshot without a change source would never wake",
+			contract:    strings.Replace(valid, `"periodic": true`, `"periodic": false`, 1),
+			errorPhrase: `snapshot requires periodic delivery`,
+		},
+		{
 			name:        "non-positive timing",
 			contract:    strings.Replace(valid, `"interval": 1000`, `"interval": 0`, 1),
-			errorPhrase: `non-positive frontend timing`,
+			errorPhrase: `non-positive query timing`,
 		},
 		{
 			name:        "negative priority",
@@ -261,8 +266,8 @@ func TestAuthoredPolicySchemaRejectsDuplicateDomainAndFrontendOrder(t *testing.T
   "domainInventory": {"demo": {"refreshPayloadType": "DemoPayload", "cachePolicy": "snapshot-cache", "scopeContract": {"selectors": ["cluster"], "query": "none", "valid": [""]}}},
   "resourceStream": {},
   "domains": [
-    {"domain":"demo","category":"system","backend":{"registration":"direct","permission":"exempt","resourceStream":false},"frontend":{"orchestrator":"snapshot","diagnosticsStream":null,"timing":{"interval":1,"timeout":1},"registrationOrder":0}},
-    {"domain":"demo","category":"system","backend":{"registration":"direct","permission":"exempt","resourceStream":false},"frontend":{"orchestrator":"snapshot","diagnosticsStream":null,"timing":{"interval":1,"timeout":1},"registrationOrder":0}}
+    {"domain":"demo","category":"system","backend":{"registration":"direct","permission":"exempt","resourceStream":false},"timing":{"interval":1,"timeout":1,"periodic":true},"frontend":{"orchestrator":"snapshot","diagnosticsStream":null,"registrationOrder":0}},
+    {"domain":"demo","category":"system","backend":{"registration":"direct","permission":"exempt","resourceStream":false},"timing":{"interval":1,"timeout":1,"periodic":true},"frontend":{"orchestrator":"snapshot","diagnosticsStream":null,"registrationOrder":0}}
   ]
 }`
 	_, err := parseContractDomains([]byte(duplicateDomain))

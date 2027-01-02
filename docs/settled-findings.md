@@ -13,7 +13,7 @@ are in [product decisions](product-decisions.md).
   ([permissions](architecture/permissions.md#object-actions)).
 - **Object details:** a tagged `ObjectDetail` union narrowed on `detailType`; consumers never
   cast `details` (#397).
-- **Cluster tables:** query-backed tables own their base-scope leases; contexts hold no
+- **Cluster tables:** query-backed tables lease their exact pages. Contexts hold no
   domain data or scope manifest.
 - **Log viewers:** Container and Node Logs share one viewer shell. The view mode is
   `LogViewMode`, previous logs live in component state, and the stream manager is the only

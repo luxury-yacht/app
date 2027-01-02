@@ -61,6 +61,14 @@ const pod: ObjectIdentity = {
 const podDetail = objectDetailOf('pod', { name: 'web-0', namespace: 'team-a' });
 
 describe('Logs tab gate', () => {
+  it('checks named Pod log access for an opened panel even when passive refresh is paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    app.permissions((query) => !isPodLogs(query) || query.name === 'web-0');
+    const { tabLabels } = await openPanel(pod, podDetail);
+    expect(podLogQueries().some((query) => query.name === 'web-0')).toBe(true);
+    expect(tabLabels).toContain('logs');
+  });
+
   it("shows a pod's Logs tab when the user may read that pod's logs by name only", async () => {
     // Pod logs are denied namespace-wide but granted for this pod.
     app.permissions((query) => !isPodLogs(query) || query.name === 'web-0');

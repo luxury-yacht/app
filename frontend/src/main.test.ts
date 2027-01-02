@@ -160,6 +160,25 @@ describe('application bootstrap', () => {
     expect(reportingEnabled).toEqual([false]);
   });
 
+  it('does not read a workspace while the previous page may still own it, and a later reload succeeds', async () => {
+    let offline = true;
+    app.backend.answer('WithdrawRendererReady', () => {
+      if (offline) {
+        throw new Error('page admission unavailable');
+      }
+    });
+    await startWindow();
+    expect(app.backend.calls('GetNativeWindowDescriptor')).toEqual([]);
+    expect(order).not.toContain('workspace-module-evaluated');
+    expect(bootstrapReports()).toHaveLength(1);
+
+    offline = false;
+    vi.resetModules();
+    await startWindow();
+    expect(app.backend.calls('GetNativeWindowDescriptor')).toEqual([[app.windowName]]);
+    expect(order).toContain('workspace-module-evaluated');
+  });
+
   it('shows the panel error, fails its opening transfer, and releases its subscription when the root module fails to load', async () => {
     openingPanelWindow();
     vi.doMock('./PanelWindowApp.tsx', () => {

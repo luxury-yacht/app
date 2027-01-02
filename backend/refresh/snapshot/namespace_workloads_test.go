@@ -128,7 +128,7 @@ func TestRemainingWorkloadSummariesCarryCanonicalResourceRefs(t *testing.T) {
 		)
 		row := buildStandalonePodSummaryFromRows(
 			podRow,
-			projectPodAggregate(object, PodOwnerSources{}),
+			projectPodAggregate(object, nil),
 			nil,
 		)
 		require.Equal(t, pods.BuildResourceModel("cluster-a", object).Ref, row.Ref)
@@ -167,7 +167,9 @@ func TestSortWorkloadSummariesUsesNamespaceTieBreaker(t *testing.T) {
 // no kinds. (The static family vocabulary stays full — conformance pins it.)
 func TestNamespaceWorkloadsCapabilitiesNarrowToAvailableSources(t *testing.T) {
 	builder := &NamespaceWorkloadsBuilder{}
-	capabilities := builder.queryCapabilities()
+	page, err := builder.Build(WithClusterMeta(t.Context(), testClusterMeta()), "namespace:default?limit=50")
+	require.NoError(t, err)
+	capabilities := page.Payload.(NamespaceWorkloadsSnapshot).Capabilities
 	if len(capabilities.KindVocabulary) != 0 {
 		t.Errorf("expected an empty kind vocabulary with no listers, got %v", capabilities.KindVocabulary)
 	}

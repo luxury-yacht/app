@@ -4,7 +4,7 @@
  * Verifies custom-resource row hydration: catalog membership always wins, a
  * row keeps its details only while the same object (cluster, identity, UID)
  * re-hydrates, late or failed reads never publish stale details, a paused
- * auto-refresh skips the page read, and the export path joins hydrated rows by
+ * auto-refresh skips passive reads, and the export path joins hydrated rows by
  * complete identity. The hook runs inside the production shell over a faked
  * backend (test-utils/appState): the batch read is the HydrateCatalogCustomRows
  * RPC.
@@ -12,6 +12,7 @@
 
 import { act, useLayoutEffect } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { eventBus } from '@/core/events';
 import type { CatalogItem } from '@/core/refresh/types';
 import { setAutoRefreshEnabled } from '@/core/settings/appPreferences';
 import {
@@ -72,7 +73,7 @@ const hydrated = (row: CatalogItem, project = 'default'): HydratedRow => ({
 });
 
 function Rows({ items, clusterId }: Readonly<{ items: CatalogItem[]; clusterId: string }>) {
-  rows = useHydratedCustomCatalogRows(clusterId, items);
+  rows = useHydratedCustomCatalogRows(clusterId, items, { foregroundPage: false });
   const committedRows = rows;
   useLayoutEffect(() => {
     commits.push(committedRows);
@@ -106,6 +107,30 @@ beforeEach(async () => {
 });
 
 describe('custom resource page hydration', () => {
+  it.each(['cluster:permissions-changed', 'cluster:scope-changed'] as const)(
+    'drops cached and in-flight details after %s even when the same object returns while paused',
+    async (event) => {
+      const application = item('app');
+      answerHydration(() => [hydrated(application, 'private')]);
+      await showRows([application]);
+      const stale = deferredRows();
+      answerHydration(() => stale.promise);
+      await showRows([{ ...application, resourceVersion: '2' }]);
+      await act(async () => setAutoRefreshEnabled(false));
+      await act(async () => eventBus.emit(event, { clusterId: stg.clusterId }));
+      expect(text()).toBe('app:private');
+      await act(async () => eventBus.emit(event, { clusterId: dev.clusterId }));
+      await act(async () => stale.resolve([hydrated(application, 'late')]));
+      await showRows([]);
+      await showRows([application]);
+      expect(text()).toBe('app:-');
+      answerHydration(() => [hydrated(application, 'renewed')]);
+      await act(async () => setAutoRefreshEnabled(true));
+      await app.settle();
+      expect(text()).toBe('app:renewed');
+    }
+  );
+
   it('keeps current details through background reads and failures, then applies recovered values and deletions', async () => {
     const argoApp = item('app');
     const removed = item('removed');
@@ -133,8 +158,8 @@ describe('custom resource page hydration', () => {
     expect(hydrationReads()).toHaveLength(readsWhilePaused);
     expect(text()).toBe('app:default');
 
-    await act(async () => setAutoRefreshEnabled(true));
     answerHydration(() => [hydrated(argoApp, 'recovered')]);
+    await act(async () => setAutoRefreshEnabled(true));
     await showRows([{ ...argoApp, resourceVersion: '4' }]);
     expect(text()).toBe('app:recovered');
 

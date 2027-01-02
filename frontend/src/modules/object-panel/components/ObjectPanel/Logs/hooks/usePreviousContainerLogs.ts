@@ -5,8 +5,9 @@
  * the live stream's buffer, so returning to live logs shows it unchanged.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { readContainerLogs, requestData } from '@/core/data-access';
+import { useClusterAccessEpoch } from '@/core/refresh/clusterAccess';
 import {
   isContainerLogsTargetIssue,
   isContainerLogsWarning,
@@ -104,9 +105,12 @@ export function usePreviousContainerLogs({
   clusterId: string;
   scope: string | null;
   selection: BackendLogSelection;
-}): PreviousContainerLogs {
+}): PreviousContainerLogs & { accessRevision: number } {
   const [state, setState] = useState<PreviousContainerLogs>(EMPTY);
   const seqRef = useRef(0);
+  const { hasCurrentAccess, accessRevision } = useClusterAccessEpoch(clusterId, () =>
+    setState(EMPTY)
+  );
 
   useEffect(() => {
     if (!enabled || !scope) {
@@ -117,7 +121,7 @@ export function usePreviousContainerLogs({
     // Earlier lines stay visible while a new selection loads.
     setState((previous) => ({ ...previous, loading: true }));
     void fetchPreviousLogs(clusterId, scope, selection, () => ++seqRef.current).then((result) => {
-      if (cancelled) {
+      if (cancelled || !hasCurrentAccess()) {
         return;
       }
       setState((previous) =>
@@ -127,7 +131,7 @@ export function usePreviousContainerLogs({
     return () => {
       cancelled = true;
     };
-  }, [clusterId, enabled, scope, selection]);
+  }, [clusterId, enabled, scope, selection, hasCurrentAccess]);
 
-  return state;
+  return useMemo(() => ({ ...state, accessRevision }), [state, accessRevision]);
 }

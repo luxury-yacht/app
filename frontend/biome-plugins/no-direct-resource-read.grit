@@ -1,0 +1,60 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// Match the RPC reference itself. Detached methods, typed calls and
+// optional calls can all issue a request without using the broker.
+or {
+  // Keep callbacks and adapters behind the same broker as direct invocations.
+  // Tests also pass spy references as data, for example in parameter tables.
+  or {
+    member_expression(property=$method),
+    subscript_expression(index=$method)
+  } where { $filename <: not r".*\.(?:test|spec)\.[cm]?[jt]sx?$" },
+  or {
+    `const $method = $source`,
+    `let $method = $source`
+  } where { $method <: r"(?s)^\{.*" },
+  or {
+    call_expression(function=$callee),
+    `const $binding = $callee`,
+    `let $binding = $callee`
+  } where {
+    $callee <: or {
+      r"^\w+$" as $method,
+      `$method.bind`,
+      `$method.call`,
+      `$method.apply`,
+      member_expression(property=$method),
+      subscript_expression(index=$method),
+      // Preserve calls through a parenthesized or type-asserted expression.
+      // An inner invocation is checked separately. Its arguments are not
+      // the outer callee (e.g. the spies in a parameterized test table).
+      $method where { $binding <: undefined, $callee <: not call_expression() }
+    }
+  },
+  or {
+    `import { $method } from $module`,
+    `export { $method } from $module`
+  } where { $module <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$" }
+} as $reference where {
+  $method <: contains $name where {
+    $name <: r"^['\"]?(?:QueryPermissions|DiscoverNodeLogs|ExplainKind(?:Field|Schema)|Fetch(?:Container|Node)Logs|FindCatalogObject(?:ByUID|Match)|Get(?:ClusterCostReport|ContainerLogsScopeContainers|NodeCostEstimate|ObjectYAMLByGVK|PanelMetricSeries|PodContainers|RevisionHistory|TargetPorts)|HydrateCatalogCustomRows|IsWorkloadHPAManaged|List(?:Container|Local)Directory)['\"]?$"
+  },
+  // A test can inspect a spy or save a mock for restoration without calling it.
+  // An actual backend namespace import also exposes the RPC as a callback.
+  or {
+    $binding <: undefined,
+    $program <: contains call_expression(function=$binding),
+    and {
+      $callee <: member_expression(object=$api),
+      $program <: contains `import * as $api from $facade` where {
+        $facade <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$"
+      }
+    }
+  },
+  register_diagnostic(
+    span = $reference,
+    message = "Route resource and permission reads through dataAccess (core/data-access/readers.ts).",
+    severity = "error"
+  )
+}

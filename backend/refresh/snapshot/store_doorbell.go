@@ -123,16 +123,6 @@ func (p rowPublication[T]) ring(changes []doorbell.Change) {
 	}
 }
 
-// relistBatch is one source registration's open relist.
-type relistBatch struct {
-	redefined bool
-	pending   []doorbell.Change
-}
-
-func (b *relistBatch) add(changes []doorbell.Change) {
-	b.pending = append(b.pending, changes...)
-}
-
 // namespacedRowPublication rings a row's namespace and All Namespaces.
 func namespacedRowPublication[T any](m *typedMaintainedStore[T], domainName string, bell doorbell.Bell) rowPublication[T] {
 	return rowPublication[T]{

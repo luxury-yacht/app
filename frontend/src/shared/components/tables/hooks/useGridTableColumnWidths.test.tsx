@@ -340,6 +340,43 @@ describe('useGridTableColumnWidths', () => {
     wrapper.remove();
   });
 
+  it('releases manual widths in the mounted table when Reset all views clears its layout', async () => {
+    const tableRef = { current: null as HTMLElement | null };
+    const wrapper = createWrapper(tableRef);
+    const columns = [
+      createColumn('kind', { width: 110 }),
+      createColumn('name', { autoWidth: true }),
+    ];
+    const base = {
+      columns,
+      renderedColumns: columns,
+      tableRef,
+      tableData: [{ id: '1', name: 'MutatingWebhook' }],
+      enableColumnResizing: true,
+      onColumnWidthsChange: vi.fn(),
+      useShortNames: false,
+      measureColumnWidth: () => 233,
+    };
+    const manual: ColumnWidthState = {
+      width: 300,
+      unit: 'px',
+      autoWidth: false,
+      source: 'user',
+      updatedAt: 1,
+    };
+    const { getResult, rerender } = await renderHook({
+      ...base,
+      controlledColumnWidths: { kind: manual, name: manual },
+      externalColumnWidths: { kind: 300, name: 300 },
+    });
+    expect(getResult()?.columnWidths).toEqual({ kind: 300, name: 300 });
+
+    await rerender({ ...base, controlledColumnWidths: {}, externalColumnWidths: null });
+    expect(getResult()?.columnWidths).toEqual({ kind: 110, name: 233 });
+    expect(getResult()?.canResetAutoWidthColumns).toBe(false);
+    wrapper.remove();
+  });
+
   it('remeasures a column-owned fixed width when the column becomes automatic', async () => {
     const tableRef = { current: null as HTMLElement | null };
     const wrapper = createWrapper(tableRef);

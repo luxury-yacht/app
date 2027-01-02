@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/objectcatalog"
@@ -14,7 +15,7 @@ func (b *catalogBuilder) buildSnapshot(
 	opts objectcatalog.QueryOptions,
 ) *refresh.Snapshot {
 	cachesReady := service.CachesReady()
-	payload, truncated := b.buildPayload(service, meta, opts, cachesReady)
+	payload, truncated, revision := b.buildPayload(service, meta, opts, cachesReady)
 	payload.Loading = !cachesReady
 	if cachesReady && payload.Total > 0 {
 		// Streaming caches are warm, but snapshot callers still page through
@@ -31,11 +32,12 @@ func (b *catalogBuilder) buildSnapshot(
 	}
 
 	return &refresh.Snapshot{
-		Domain:  b.domain,
-		Scope:   scope,
-		Version: uint64(time.Now().UnixNano()),
-		Payload: payload,
-		Stats:   buildCatalogSnapshotStats(payload, truncated),
+		Domain:         b.domain,
+		Scope:          scope,
+		Version:        uint64(time.Now().UnixNano()),
+		SourceVersions: map[string]string{"object": strconv.FormatUint(revision, 10)},
+		Payload:        payload,
+		Stats:          buildCatalogSnapshotStats(payload, truncated),
 	}
 }
 
@@ -44,7 +46,7 @@ func (b *catalogBuilder) buildPayload(
 	meta ClusterMeta,
 	opts objectcatalog.QueryOptions,
 	forceFinal bool,
-) (CatalogSnapshot, bool) {
+) (CatalogSnapshot, bool, uint64) {
 	result := service.Query(opts)
 	health := service.Health()
 	cachesReady := service.CachesReady()
@@ -62,7 +64,7 @@ func (b *catalogBuilder) buildPayload(
 		payload.FirstBatchLatencyMs = latency.Milliseconds()
 	}
 
-	return payload, truncated
+	return payload, truncated, result.SourceRevision
 }
 
 func buildCatalogSnapshotStats(

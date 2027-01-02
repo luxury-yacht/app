@@ -20,9 +20,9 @@ func TestWorkloadHPAOwnershipUsesRetainedRowGVK(t *testing.T) {
 		{"example.com", "v1", "example.com/v1", true},
 	} {
 		t.Run(test.group+"/"+test.version+"-"+test.target, func(t *testing.T) {
-			assembler := workloadRowAssembler{hpaKnown: true, hpaTargets: buildHPATargetSet([]hpapkg.ScaleTarget{
+			assembler := workloadRowAssembler{hpaKnown: true, hpaTargets: fakeHPASource{targets: []hpapkg.ScaleTarget{
 				{Namespace: "team-a", APIVersion: test.target, Kind: "Deployment", Name: "api"},
-			})}
+			}}.Snapshot("team-a")}
 			row := WorkloadSummary{Ref: resourcemodel.ResourceRef{ClusterID: "cluster-a", Group: test.group, Version: test.version, Kind: "Deployment", Namespace: "team-a", Name: "api"}}
 			assembler.append(row)
 			require.NotNil(t, assembler.items[0].HPAManaged)

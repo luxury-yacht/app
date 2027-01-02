@@ -24,12 +24,10 @@ import (
 
 const builderDetailsScope = "team-a:/v1:ServiceAccount:builder"
 
-func TestServiceAccountRoleBindingUsesDiscoveredResourceScopes(t *testing.T) {
+func newDiscoveredCatalog(t *testing.T, resources []*metav1.APIResourceList) *objectcatalog.Service {
+	t.Helper()
 	client := fake.NewClientset()
-	client.Discovery().(*fakediscovery.FakeDiscovery).Resources = []*metav1.APIResourceList{
-		{GroupVersion: "one.example/v1", APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}},
-		{GroupVersion: "two.example/v1", APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget", Namespaced: true}}},
-	}
+	client.Discovery().(*fakediscovery.FakeDiscovery).Resources = resources
 	catalog := objectcatalog.NewService(objectcatalog.Dependencies{ClusterID: "c1", Common: common.Dependencies{
 		KubernetesClient: client, DynamicClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
 	}}, nil)
@@ -38,7 +36,14 @@ func TestServiceAccountRoleBindingUsesDiscoveredResourceScopes(t *testing.T) {
 	go func() { done <- catalog.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
 	require.Eventually(t, func() bool { return catalog.APIResources().Ready }, 3*time.Second, 10*time.Millisecond)
+	return catalog
+}
 
+func TestServiceAccountRoleBindingUsesDiscoveredResourceScopes(t *testing.T) {
+	catalog := newDiscoveredCatalog(t, []*metav1.APIResourceList{
+		{GroupVersion: "one.example/v1", APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}},
+		{GroupVersion: "two.example/v1", APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget", Namespaced: true}}},
+	})
 	server := newReflectorAPIServer(t)
 	server.Create(t, &rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{Name: "mixed"},

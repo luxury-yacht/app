@@ -11,7 +11,9 @@ import {
 } from './index';
 import { preparePanelClose, usePanelLifecycleGuardRegistry } from './panelLifecycleGuards';
 import { useApplicationQuitPreflight } from './useApplicationQuitPreflight';
+import { useClusterPanelClose } from './useClusterPanelClose';
 import { useFocusPanelBlocker } from './useFocusPanelBlocker';
+import { rendererPage } from './useRendererReadiness';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
 
 export function WorkspacePanelLifecycle() {
@@ -28,7 +30,7 @@ export function WorkspacePanelLifecycle() {
       transactionId: string,
       status: string,
       clusterId?: string,
-      prepare = flush
+      prepare = () => flush('close')
     ) => {
       const panelIds = clusterIds.flatMap((id) => panelIdsForCluster(id));
       return preparePanelClose({
@@ -52,6 +54,15 @@ export function WorkspacePanelLifecycle() {
     [panelIdsForCluster, guards, focusPanelBlocker, windowName, flush]
   );
 
+  // Search path removal owns the selection queue and discards this layout.
+  // A workspace checkpoint here could wait on the very command asking us.
+  const prepareRemoval = useCallback(
+    (transactionId: string, status: string, clusterId: string) =>
+      preflight([clusterId], transactionId, status, clusterId, () => Promise.resolve()),
+    [preflight]
+  );
+  useClusterPanelClose(windowName, prepareRemoval);
+
   const closeCluster = useCallback(
     async (clusterId: string, admitted: Promise<void>) => {
       const transactionId = `cluster-close-${globalThis.crypto.randomUUID()}`;
@@ -69,7 +80,7 @@ export function WorkspacePanelLifecycle() {
           return null;
         }
         await admitted;
-        closed = await closeClusterView(windowName, clusterId);
+        closed = await closeClusterView(windowName, clusterId, rendererPage);
         // Keep the cluster guarded until its frontend selection has settled.
         return closed ? { committedClusterId: clusterId, release } : null;
       } finally {

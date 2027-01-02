@@ -26,9 +26,9 @@ func TestMonitorShellTimeoutEndsExpiredSessions(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fixture := newOperationsCoordinatorFixture(t)
 				operations := fixture.coordinator
-				setTestAppRuntimeReady(t, fixture.runtime.Lifecycle, context.Background())
+				setTestAppRuntimeReady(t, fixture.runtime.signals, context.Background())
 				var statuses []ShellStatusEvent
-				fixture.runtime.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+				fixture.runtime.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 					if name == shellStatusEventName {
 						statuses = append(statuses, args[0].(ShellStatusEvent))
 					}

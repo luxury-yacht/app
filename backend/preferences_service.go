@@ -5,7 +5,6 @@ import (
 	"sync"
 
 	"github.com/luxury-yacht/app/backend/internal/logsources"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type PreferencesLoadProvenance string
@@ -27,9 +26,27 @@ type preferencesLoadAttempt struct {
 	err                      error
 }
 
+type WindowGeometry struct {
+	X         int
+	Y         int
+	Width     int
+	Height    int
+	Maximised bool
+}
+
+// WindowWorkArea is a screen's usable logical-coordinate rectangle. Wails v3
+// accounts for per-screen scaling before exposing these values.
+type WindowWorkArea struct {
+	X       int
+	Y       int
+	Width   int
+	Height  int
+	Primary bool
+}
+
 type preferencesWindowShell interface {
 	hasWindowGeometry() bool
-	currentWindowWhenReady() (application.Window, error)
+	currentWindowName() (string, error)
 	runtimeAvailable() bool
 	readWindowGeometry(string) (WindowGeometry, error)
 }
@@ -75,6 +92,7 @@ type preferencesPublisher interface {
 // PreferencesService is the sole owner of settings.json, its lock, lazy-load
 // readiness, window state, and kubeconfig search-path repository.
 type PreferencesService struct {
+	profile               *engineProfile
 	loadMu                sync.Mutex
 	settingsMu            sync.Mutex
 	windowSettings        *WindowSettings

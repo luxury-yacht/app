@@ -30,14 +30,4 @@ describe('resource-stream registration', () => {
     }).not.toThrow();
     await expect(started).rejects.toThrow('no cluster prefix');
   });
-
-  it('reports an invalid manual refresh scope as a rejected promise', async () => {
-    const streaming = registeredStreaming('nodes');
-    let refreshed: Promise<void> | undefined;
-
-    expect(() => {
-      refreshed = streaming.refreshOnce?.('namespace:default');
-    }).not.toThrow();
-    await expect(refreshed).rejects.toThrow('no cluster prefix');
-  });
 });

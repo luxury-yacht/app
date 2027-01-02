@@ -3,15 +3,15 @@ package streammux
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
-	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/stretchr/testify/require"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -47,31 +47,9 @@ func (c *blockingConn) Close() error {
 	return nil
 }
 
-// stubAdapter satisfies the stream Adapter interface for tests.
-type stubAdapter struct{}
-
-type stubSelector struct {
-	clusterID string
-	domain    string
-	scope     string
-}
-
-func (s stubSelector) Cluster() string        { return s.clusterID }
-func (s stubSelector) DomainName() string     { return s.domain }
-func (s stubSelector) CanonicalScope() string { return s.scope }
-
-func (stubAdapter) ParseSelector(clusterID, domain, scope string) (Selector, error) {
-	return stubSelector{clusterID: clusterID, domain: domain, scope: scope}, nil
-}
-
-func (stubAdapter) Subscribe(Selector) (*Subscription, error) { return nil, nil }
-func (stubAdapter) Resume(Selector, uint64) ([]ServerMessage, bool) {
-	return nil, false
-}
-
 func TestSessionBackpressureDisconnectsBeforeSilentlyLosingSignals(t *testing.T) {
 	s := newSession(stubConn{}, Config{Logger: applog.Noop, StreamName: "resources"})
-	s.outgoing = make(chan ServerMessage, 2)
+	s.outgoing = make(chan *ServerMessage, 2)
 	s.enqueue(ServerMessage{Type: MessageTypeModified, Domain: "pods", Scope: "namespace:quiet", ClusterID: "cluster-a"})
 	s.enqueue(ServerMessage{Type: MessageTypeModified, Domain: "nodes", Scope: "", ClusterID: "cluster-b"})
 	s.enqueue(ServerMessage{Type: MessageTypeModified, Domain: "nodes", Scope: "", ClusterID: "cluster-b"})
@@ -84,7 +62,7 @@ func TestSessionBackpressureDisconnectsBeforeSilentlyLosingSignals(t *testing.T)
 
 func TestHandlerStopClosesActiveAndFutureSessions(t *testing.T) {
 	handler, err := NewHandler(Config{
-		Adapter: stubAdapter{}, Logger: applog.Noop, StreamName: "resources",
+		WatchQuery: func(context.Context, string, string) (*Subscription, error) { return nil, errors.New("unavailable") }, Logger: applog.Noop, StreamName: "resources",
 	})
 	if err != nil {
 		t.Fatalf("NewHandler returned error: %v", err)
@@ -117,20 +95,6 @@ func TestHandlerStopClosesActiveAndFutureSessions(t *testing.T) {
 	}
 }
 
-// Every error frame carries its status, so the client acts on the reason.
-func TestSessionSendErrorCarriesStatus(t *testing.T) {
-	session := newSession(stubConn{}, Config{Logger: applog.Noop, ClusterID: "cluster-1", ClusterName: "cluster-a", StreamName: "resources", SendReset: true})
-	session.sendError("cluster-1", "pods", "namespace:default", errors.New("watch exploded"))
-	session.handleSubscribe(ClientMessage{Type: MessageTypeRequest, ClusterID: "cluster-1"})
-
-	for _, want := range []errorstatus.Reason{errorstatus.ReasonUnknown, errorstatus.ReasonBadRequest} {
-		msg := <-session.outgoing
-		if msg.ErrorDetails == nil || msg.ErrorDetails.Reason != want {
-			t.Fatalf("expected a %s status, got %+v", want, msg.ErrorDetails)
-		}
-	}
-}
-
 // A Kubernetes denial from the stream names the subscribed domain, so the
 // client blocks streaming for that scope instead of resync-looping.
 func TestErrorMessageNamesTheDomainOfAKubernetesDenial(t *testing.T) {
@@ -146,141 +110,6 @@ func TestErrorMessageNamesTheDomainOfAKubernetesDenial(t *testing.T) {
 	}
 	if msg.Error != denied.Error() {
 		t.Fatalf("expected the API message, got %q", msg.Error)
-	}
-}
-
-func TestSessionSendErrorIncludesPermissionDetails(t *testing.T) {
-	session := newSession(stubConn{}, Config{Adapter: nil, Logger: applog.Noop, Telemetry: nil, ClusterID: "cluster-1", ClusterName: "cluster-a", StreamName: "resources", SendReset: true, AllowClusterScopedRequests: false, ResolveClusterName: nil})
-	err := errorstatus.NewPermissionDenied("pods", "core/pods")
-	session.sendError("cluster-1", "pods", "namespace:default", err)
-
-	msg := <-session.outgoing
-	if msg.ErrorDetails == nil {
-		t.Fatal("expected permission denied details to be included")
-	}
-	if msg.ErrorDetails.Details.Domain != "pods" || msg.ErrorDetails.Details.Resource != "core/pods" {
-		t.Fatalf("unexpected error details: %+v", msg.ErrorDetails.Details)
-	}
-}
-
-// A kubeconfig file or context name may contain a comma; the scope prefix is
-// one cluster ID, never a list.
-func TestSessionResolveClusterIDAcceptsCommaInClusterID(t *testing.T) {
-	session := newSession(stubConn{}, Config{Adapter: stubAdapter{}, Logger: applog.Noop, Telemetry: nil, ClusterID: "", ClusterName: "", StreamName: "resources", SendReset: true, AllowClusterScopedRequests: true, ResolveClusterName: nil})
-
-	clusterID, err := session.resolveClusterID(ClientMessage{
-		ClusterID: "prod,eu.yaml:ctx",
-		Scope:     "prod,eu.yaml:ctx|namespace:default",
-	})
-
-	if err != nil || clusterID != "prod,eu.yaml:ctx" {
-		t.Fatalf("expected the comma-containing cluster id, got %q, %v", clusterID, err)
-	}
-}
-
-func TestSessionResolveClusterIDRequiresScopeClusterToMatchMessageCluster(t *testing.T) {
-	session := newSession(stubConn{}, Config{Adapter: stubAdapter{}, Logger: applog.Noop, Telemetry: nil, ClusterID: "", ClusterName: "", StreamName: "resources", SendReset: true, AllowClusterScopedRequests: true, ResolveClusterName: nil})
-
-	_, err := session.resolveClusterID(ClientMessage{
-		ClusterID: "cluster-a",
-		Scope:     "cluster-b|namespace:default",
-	})
-
-	if err == nil || err.Error() != "cluster mismatch" {
-		t.Fatalf("expected cluster mismatch, got %v", err)
-	}
-}
-
-func TestSessionResolveClusterIDRejectsMismatchedScopeForSingleClusterHandler(t *testing.T) {
-	session := newSession(stubConn{}, Config{Adapter: stubAdapter{}, Logger: applog.Noop, Telemetry: nil, ClusterID: "cluster-a", ClusterName: "", StreamName: "resources", SendReset: true, AllowClusterScopedRequests: false, ResolveClusterName: nil})
-
-	_, err := session.resolveClusterID(ClientMessage{
-		Scope: "cluster-b|namespace:default",
-	})
-
-	if err == nil || err.Error() != "cluster mismatch" {
-		t.Fatalf("expected cluster mismatch, got %v", err)
-	}
-}
-
-// ackStubAdapter accepts every subscribe and lets the test control resume results.
-type ackStubAdapter struct {
-	resumeUpdates []ServerMessage
-	resumeOK      bool
-}
-
-func (ackStubAdapter) ParseSelector(clusterID, domain, scope string) (Selector, error) {
-	return stubSelector{clusterID: clusterID, domain: domain, scope: scope}, nil
-}
-
-func (ackStubAdapter) Subscribe(Selector) (*Subscription, error) {
-	return &Subscription{
-		Updates: make(chan ServerMessage),
-		Drops:   make(chan DropReason),
-		Cancel:  func() {},
-	}, nil
-}
-
-func (a ackStubAdapter) Resume(Selector, uint64) ([]ServerMessage, bool) {
-	return a.resumeUpdates, a.resumeOK
-}
-
-func TestSessionOversizedResourceResumeResetsWithoutDisconnecting(t *testing.T) {
-	for _, queued := range []int{0, config.StreamMuxOutgoingBufferSize - 2} {
-		t.Run(fmt.Sprintf("queued=%d", queued), func(t *testing.T) {
-			updates := make([]ServerMessage, config.ResourceStreamResumeBufferSize)
-			for i := range updates {
-				updates[i] = ServerMessage{Type: MessageTypeModified, Domain: "pods", Scope: "namespace:default", Sequence: fmt.Sprint(i + 2)}
-			}
-			s := newSession(stubConn{}, Config{
-				Adapter: ackStubAdapter{resumeOK: true, resumeUpdates: updates}, Logger: applog.Noop,
-				ClusterID: "cluster-a", StreamName: "resources", SendReset: true,
-			})
-			t.Cleanup(s.shutdown)
-			// No writer drains this queue: model a stalled renderer during resume.
-			for range queued {
-				s.enqueue(ServerMessage{Type: MessageTypeModified, Domain: "nodes", ClusterID: "cluster-a"})
-			}
-			s.handleSubscribe(ClientMessage{Type: MessageTypeRequest, Domain: "pods", Scope: "namespace:default", ResumeToken: "1"})
-			select {
-			case <-s.done:
-				t.Fatal("oversized replay disconnected; reconnect would replay the same backlog again")
-			default:
-			}
-			for range queued {
-				if msg := <-s.outgoing; msg.Domain != "nodes" {
-					t.Fatalf("another scope's queued update was lost: %+v", msg)
-				}
-			}
-			if types := drainOutgoingTypes(s); !slices.Equal(types, []MessageType{MessageTypeAck, MessageTypeReset}) {
-				t.Fatalf("expected ACK then RESET, got %v", types)
-			}
-		})
-	}
-}
-
-func TestSessionResourceResumeThatFitsPreservesEveryFrame(t *testing.T) {
-	updates := make([]ServerMessage, config.StreamMuxOutgoingBufferSize-1)
-	for i := range updates {
-		updates[i] = ServerMessage{Type: MessageTypeModified, Domain: "pods", Scope: "namespace:default", Sequence: fmt.Sprint(i + 2)}
-	}
-	s := newSession(stubConn{}, Config{
-		Adapter: ackStubAdapter{resumeOK: true, resumeUpdates: updates}, Logger: applog.Noop,
-		ClusterID: "cluster-a", StreamName: "resources", SendReset: true,
-	})
-	t.Cleanup(s.shutdown)
-	s.handleSubscribe(ClientMessage{Type: MessageTypeRequest, Domain: "pods", Scope: "namespace:default", ResumeToken: "1"})
-	if msg := <-s.outgoing; msg.Type != MessageTypeAck {
-		t.Fatalf("expected ACK before replay, got %+v", msg)
-	}
-	for _, expected := range updates {
-		msg := <-s.outgoing
-		if msg.Type != expected.Type || msg.Sequence != expected.Sequence || msg.ClusterID != "cluster-a" {
-			t.Fatalf("replay changed or lost a frame: %+v", msg)
-		}
-	}
-	if len(s.outgoing) != 0 || s.doneError() != nil {
-		t.Fatal("a replay that fits must keep the session open without a reset")
 	}
 }
 
@@ -315,111 +144,107 @@ func (c *channelConn) Close() error {
 	return nil
 }
 
-type liveResumeAdapter struct {
-	ackStubAdapter
-	sub *Subscription
+func TestSlowWriterSendsOnlyTheLatestUnsentPagePerWatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn := &channelConn{requests: make(chan ClientMessage), responses: make(chan ServerMessage), closed: make(chan struct{})}
+		updates := make(map[string]chan ServerMessage)
+		watch := func(_ context.Context, domain, scope string) (*Subscription, error) {
+			ch := make(chan ServerMessage)
+			updates[scope] = ch
+			return &Subscription{Domain: domain, Scope: scope, Updates: ch, Cancel: func() { close(ch) }}, nil
+		}
+		s := newSession(conn, Config{Logger: applog.Noop, WatchQuery: watch})
+		defer s.shutdown()
+		go s.run(t.Context())
+		open := func(id string) {
+			conn.requests <- ClientMessage{Type: MessageTypeWatch, Domain: "nodes", ClusterID: id, Scope: id + "|", QueryID: id, CorrelationID: "open-" + id}
+			synctest.Wait()
+		}
+		send := func(id, seq string) {
+			updates[id+"|"] <- ServerMessage{Type: MessageTypeResult, Sequence: seq, Result: &refresh.Snapshot{Payload: seq}}
+			synctest.Wait()
+		}
+		// Leave the writer blocked on the first ACK until all deliveries have arrived.
+		open("a")
+		open("b")
+		send("a", "1")
+		send("b", "1")
+		failed := errorstatus.Classify(context.DeadlineExceeded)
+		updates["a|"] <- ServerMessage{Type: MessageTypeResult, Sequence: "2", ErrorDetails: &failed}
+		updates["a|"] <- ServerMessage{Type: MessageTypePending}
+		send("a", "3")
+		for _, id := range []string{"a", "b"} {
+			ack := <-conn.responses
+			require.Equal(t, MessageTypeAck, ack.Type)
+			require.Equal(t, id, ack.QueryID)
+		}
+		for _, id := range []string{"a", "b"} {
+			msg := <-conn.responses
+			require.Equal(t, MessageTypeResult, msg.Type)
+			require.Equal(t, id, msg.QueryID)
+			require.Equal(t, "open-"+id, msg.CorrelationID)
+			require.Nil(t, msg.ErrorDetails)
+			require.Equal(t, map[string]string{"a": "3", "b": "1"}[id], msg.Result.Payload)
+		}
+		send("a", "4")
+		next := <-conn.responses
+		require.Equal(t, "4", next.Sequence)
+		require.Empty(t, next.CorrelationID)
+	})
 }
 
-func (a liveResumeAdapter) Subscribe(Selector) (*Subscription, error) { return a.sub, nil }
+func TestRetiringAClusterDiscardsItsPageAlreadyWaitingAtTheWriter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn := &channelConn{responses: make(chan ServerMessage), closed: make(chan struct{})}
+		s := newSession(conn, Config{Logger: applog.Noop})
+		defer s.shutdown()
+		entry := s.storeSubscription("old", &Subscription{Domain: "nodes", Scope: "a|", Cancel: func() {}}, "a", "")
+		require.True(t, s.deliverSubscriptionMessage("old", entry, ServerMessage{Type: MessageTypeResult, Result: &refresh.Snapshot{Payload: "retired"}}, false))
+		s.invalidateClusterSubscriptions("a")
+		go s.writeLoop()
+		msg := <-conn.responses
+		require.Equal(t, MessageTypeComplete, msg.Type)
+		require.Equal(t, "old", msg.QueryID)
+	})
+}
 
-func TestSessionOversizedResumeContinuesLiveDeliveryAndCancellation(t *testing.T) {
-	backlog := make([]ServerMessage, config.ResourceStreamResumeBufferSize)
-	for i := range backlog {
-		backlog[i] = ServerMessage{Type: MessageTypeModified, Domain: "pods", Scope: "namespace:default", Sequence: fmt.Sprint(i + 2)}
+// A host can cancel its session while the peer is idle. In particular an
+// input watch has no page reader of its own to observe the cancellation.
+func TestHostCancellationClosesIdleQuerySessionAndReleasesInputWatch(t *testing.T) {
+	released := make(chan struct{})
+	watch := func(_ context.Context, domain, scope string) (*Subscription, error) {
+		return &Subscription{Domain: domain, Scope: scope, Updates: make(chan ServerMessage), Cancel: sync.OnceFunc(func() { close(released) })}, nil
 	}
-	updates := make(chan ServerMessage, 2)
-	canceled := make(chan struct{})
-	var cancelOnce sync.Once
-	sub := &Subscription{
-		Domain: "pods", Scope: "namespace:default", Updates: updates,
-		Cancel: func() { cancelOnce.Do(func() { close(canceled); close(updates) }) },
-	}
-	handler, err := NewHandler(Config{
-		Adapter: liveResumeAdapter{ackStubAdapter: ackStubAdapter{resumeOK: true, resumeUpdates: backlog}, sub: sub},
-		Logger:  applog.Noop, ClusterID: "cluster-a", StreamName: "resources", SendReset: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn := &channelConn{
-		requests: make(chan ClientMessage, 1), responses: make(chan ServerMessage), closed: make(chan struct{}),
-	}
-	done := make(chan struct{})
-	go func() { defer close(done); handler.Handle(conn, context.Background()) }()
-	t.Cleanup(func() {
-		handler.Stop()
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Error("session did not stop")
-		}
-	})
-	read := func() ServerMessage {
-		t.Helper()
-		select {
-		case msg := <-conn.responses:
-			return msg
-		case <-conn.closed:
-			t.Fatal("session disconnected")
-		case <-time.After(time.Second):
-			t.Fatal("session delivery stalled")
-		}
-		return ServerMessage{}
-	}
-	conn.requests <- ClientMessage{Type: MessageTypeRequest, Domain: "pods", Scope: "namespace:default", ResumeToken: "1"}
-	for _, expected := range []MessageType{MessageTypeAck, MessageTypeReset} {
-		if msg := read(); msg.Type != expected || msg.ClusterID != "cluster-a" {
-			t.Fatalf("unexpected handshake: %+v", msg)
-		}
-	}
-	// Live delivery overlaps the replay tail. It must skip the duplicate, then
-	// deliver the first new sequence over the same connection after RESET.
-	updates <- backlog[len(backlog)-1]
-	live := ServerMessage{Type: MessageTypeModified, Domain: "pods", Scope: "namespace:default", Sequence: fmt.Sprint(len(backlog) + 2)}
-	updates <- live
-	if msg := read(); msg.Type != live.Type || msg.Sequence != live.Sequence || msg.ClusterID != "cluster-a" {
-		t.Fatalf("live delivery did not resume after RESET: %+v", msg)
-	}
-	conn.requests <- ClientMessage{Type: MessageTypeCancel, Domain: "pods", Scope: "namespace:default"}
+	handler, err := NewHandler(Config{WatchQuery: watch, WatchInputs: watch, StreamName: "resources"})
+	require.NoError(t, err)
+	t.Cleanup(handler.Stop)
+	conn := &channelConn{requests: make(chan ClientMessage, 1), responses: make(chan ServerMessage, 1), closed: make(chan struct{})}
+	conn.requests <- ClientMessage{Type: MessageTypeWatch, QueryID: "cost", Domain: "nodes", Scope: "alpha|", ClusterID: "alpha", ChangesOnly: true}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	returned := make(chan struct{})
+	go func() { defer close(returned); handler.Handle(conn, ctx) }()
 	select {
-	case <-canceled:
+	case reply := <-conn.responses:
+		require.Equal(t, MessageTypeAck, reply.Type)
 	case <-time.After(time.Second):
-		t.Fatal("client cancellation was not processed after replay")
+		t.Fatal("missing input watch acknowledgement")
 	}
-}
-
-func drainOutgoingTypes(s *session) []MessageType {
-	types := []MessageType{}
-	for {
+	cancel()
+	select {
+	case <-returned:
 		select {
-		case msg := <-s.outgoing:
-			types = append(types, msg.Type)
+		case <-conn.closed:
 		default:
-			return types
+			t.Fatal("host returned without closing the connection")
 		}
+	case <-time.After(time.Second):
+		t.Fatal("session still waiting for a peer message after host cancellation")
 	}
-}
-
-// Every ACCEPTED subscribe must be positively confirmed to the client with an
-// ACK frame — the frontend anchors its "synchronized" stream health on it. The
-// resume-with-no-buffered-updates case previously produced NO frame at all,
-// leaving the client unable to distinguish an accepted subscribe from an
-// ignored one.
-func TestHandleSubscribeAcksEveryAcceptedSubscribe(t *testing.T) {
-	// Fresh subscribe: ACK then RESET.
-	fresh := newSession(stubConn{}, Config{Adapter: ackStubAdapter{}, Logger: applog.Noop, Telemetry: nil, ClusterID: "cluster-1", ClusterName: "cluster-a", StreamName: "resources", SendReset: true, AllowClusterScopedRequests: false, ResolveClusterName: nil})
-	fresh.handleSubscribe(ClientMessage{Type: MessageTypeRequest, ClusterID: "cluster-1", Domain: "namespaces", Scope: ""})
-	freshTypes := drainOutgoingTypes(fresh)
-	if len(freshTypes) < 2 || freshTypes[0] != MessageTypeAck || freshTypes[1] != MessageTypeReset {
-		t.Fatalf("fresh subscribe must send ACK then RESET, got %v", freshTypes)
-	}
-
-	// Resumed subscribe with ZERO buffered updates: still ACKs (no RESET needed).
-	resumed := newSession(stubConn{}, Config{Adapter: ackStubAdapter{resumeOK: true}, Logger: applog.Noop, Telemetry: nil, ClusterID: "cluster-1", ClusterName: "cluster-a", StreamName: "resources", SendReset: true, AllowClusterScopedRequests: false, ResolveClusterName: nil})
-	resumed.handleSubscribe(ClientMessage{Type: MessageTypeRequest, ClusterID: "cluster-1", Domain: "pods", Scope: "namespace:default", ResumeToken: "7"})
-	resumedTypes := drainOutgoingTypes(resumed)
-	if len(resumedTypes) != 1 || resumedTypes[0] != MessageTypeAck {
-		t.Fatalf("resumed-empty subscribe must send exactly ACK, got %v", resumedTypes)
+	select {
+	case <-released:
+	default:
+		t.Fatal("input lease survived the host session")
 	}
 }
 
@@ -433,7 +258,7 @@ func TestClosedSubscriptionAlwaysNotifiesClient(t *testing.T) {
 		close(drops)
 		close(updates)
 		s.subs["test"] = &sessionSubscription{sub: &Subscription{Domain: "pods", Scope: "namespace:default", Updates: updates, Drops: drops, Cancel: func() {}}, clusterID: "cluster-a"}
-		s.forwardSubscription("test", s.subs["test"], 0)
+		s.forwardSubscription("test", s.subs["test"])
 		if len(s.outgoing) == 0 {
 			missing++
 		}
@@ -466,7 +291,7 @@ func TestForwardSubscriptionPreservesCompletionReason(t *testing.T) {
 			entry := s.storeSubscription("key", &Subscription{
 				Domain: "pods", Updates: updates, Drops: test.drops, Cancel: func() {},
 			}, "cluster-a", "")
-			s.forwardSubscription("key", entry, 0)
+			s.forwardSubscription("key", entry)
 			if len(s.outgoing) != 1 {
 				t.Fatalf("expected one completion, got %d messages", len(s.outgoing))
 			}
@@ -475,30 +300,6 @@ func TestForwardSubscriptionPreservesCompletionReason(t *testing.T) {
 				t.Fatalf("completion lost the drop reason: %+v", msg)
 			}
 		})
-	}
-}
-
-func TestForwardSubscriptionPreservesUnsequencedLiveUpdates(t *testing.T) {
-	s := newSession(stubConn{}, Config{Logger: applog.Noop})
-	updates := make(chan ServerMessage, 3)
-	for _, sequence := range []string{"7", "invalid", "9"} {
-		updates <- ServerMessage{Type: MessageTypeModified, Domain: "pods", Sequence: sequence}
-	}
-	close(updates)
-	entry := s.storeSubscription("key", &Subscription{
-		Domain: "pods", Updates: updates, Cancel: func() {},
-	}, "cluster-a", "")
-	s.forwardSubscription("key", entry, 8)
-	if len(s.outgoing) != 3 {
-		t.Fatalf("expected unsequenced and new live updates, then completion; got %d messages", len(s.outgoing))
-	}
-	for _, sequence := range []string{"invalid", "9"} {
-		if msg := <-s.outgoing; msg.Type != MessageTypeModified || msg.Sequence != sequence {
-			t.Fatalf("unexpected live update after replay: %+v", msg)
-		}
-	}
-	if msg := <-s.outgoing; msg.Type != MessageTypeComplete {
-		t.Fatalf("expected completion after live updates, got %+v", msg)
 	}
 }
 
@@ -511,7 +312,7 @@ func TestOldSubscriptionCannotDeliverIntoReplacement(t *testing.T) {
 	close(updates)
 	old := s.storeSubscription("key", &Subscription{Domain: "pods", Updates: updates, Drops: drops, Cancel: func() {}}, "cluster-a", "")
 	next := s.storeSubscription("key", &Subscription{Domain: "pods", Cancel: func() {}}, "cluster-a", "")
-	s.forwardSubscription("key", old, 0)
+	s.forwardSubscription("key", old)
 	if len(s.outgoing) != 0 {
 		t.Fatal("old completion reached the replacement")
 	}
@@ -530,5 +331,151 @@ func TestLateSubscriptionCannotOutliveSessionShutdown(t *testing.T) {
 	entry := s.storeSubscription("late", &Subscription{Cancel: func() { canceled = true }}, "cluster-a", "Alpha")
 	if entry != nil || !canceled || len(s.subs) != 0 {
 		t.Fatal("late subscription survived a closed session")
+	}
+}
+
+func TestInvalidCommandPreservesCorrelationAndCannotCreateAQuery(t *testing.T) {
+	s := newSession(stubConn{}, Config{Logger: applog.Noop, WatchQuery: func(context.Context, string, string) (*Subscription, error) {
+		t.Fatal("invalid command acquired query demand")
+		return nil, nil
+	}})
+	for _, msg := range []ClientMessage{
+		{Type: MessageTypeWatch, Domain: "pods", ClusterID: "alpha", Scope: "alpha|namespace:dev"},
+		{Type: MessageTypeCancel, Domain: "pods", ClusterID: "alpha", Scope: "alpha|namespace:dev"},
+		{Type: MessageTypeCancel, Domain: "pods", QueryID: "q", ClusterID: "alpha", Scope: "beta|namespace:dev"},
+		{Type: "REFRESH", Domain: "pods", QueryID: "q", ClusterID: "alpha", Scope: "alpha|namespace:dev"},
+		{Type: "REQUEST", Domain: "pods", QueryID: "q", ClusterID: "alpha", Scope: "alpha|namespace:dev"},
+	} {
+		msg.CorrelationID = "operation"
+		s.queryCommand(t.Context(), msg)
+		select {
+		case failed := <-s.outgoing:
+			if failed.CorrelationID != "operation" || failed.QueryID != msg.QueryID || failed.Scope != msg.Scope || failed.ClusterID != msg.ClusterID || failed.ErrorDetails == nil || failed.ErrorDetails.Reason != errorstatus.ReasonBadRequest {
+				t.Errorf("invalid command %q lost its identity or rejection: %+v", msg.Type, failed)
+			}
+		default:
+			t.Errorf("invalid command %q went unanswered", msg.Type)
+		}
+	}
+}
+
+func TestWatchRequiresExactIdentityForOpeningAndCancelling(t *testing.T) {
+	const cluster = "prod,eu.yaml:ctx"
+	stopped := make(chan struct{})
+	updates := make(chan ServerMessage, 1)
+	watch := func(ctx context.Context, domain, scope string) (*Subscription, error) {
+		if domain != "nodes" {
+			return nil, errorstatus.NewPermissionDenied(domain, "core/pods")
+		}
+		updates <- ServerMessage{Type: MessageTypeResult, Sequence: "1", Result: &refresh.Snapshot{Domain: domain, Scope: scope}}
+		return &Subscription{Domain: domain, Scope: scope, Updates: updates, Cancel: sync.OnceFunc(func() { close(stopped); close(updates) })}, nil
+	}
+	handler, err := NewHandler(Config{WatchQuery: watch, StreamName: "resources"})
+	require.NoError(t, err)
+	conn := &channelConn{requests: make(chan ClientMessage, 8), responses: make(chan ServerMessage, 8), closed: make(chan struct{})}
+	done := make(chan struct{})
+	go func() { defer close(done); handler.Handle(conn, t.Context()) }()
+	t.Cleanup(func() {
+		handler.Stop()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Error("session survived close")
+		}
+	})
+	read := func() ServerMessage {
+		t.Helper()
+		select {
+		case msg := <-conn.responses:
+			return msg
+		case <-time.After(time.Second):
+			t.Fatal("stalled response")
+		}
+		return ServerMessage{}
+	}
+	request := ClientMessage{Type: MessageTypeWatch, ClusterID: cluster, Scope: cluster + "|", Domain: "nodes", QueryID: "one", CorrelationID: "first"}
+	conn.requests <- request
+	for _, kind := range []MessageType{MessageTypeAck, MessageTypeResult, MessageTypeResult} {
+		msg := read()
+		require.Equal(t, kind, msg.Type)
+		require.Equal(t, request.QueryID, msg.QueryID)
+		require.Equal(t, cluster, msg.ClusterID)
+		require.Equal(t, request.Scope, msg.Scope)
+		if msg.Sequence == "1" {
+			require.Equal(t, "first", msg.CorrelationID)
+			updates <- ServerMessage{Type: MessageTypeResult, Sequence: "2", Result: &refresh.Snapshot{Domain: request.Domain, Scope: request.Scope}}
+		} else {
+			require.Empty(t, msg.CorrelationID)
+		}
+	}
+	for _, kind := range []MessageType{MessageTypeWatch, MessageTypeCancel} {
+		peer := request
+		peer.Type, peer.ClusterID, peer.Scope = kind, "other", "other|"
+		conn.requests <- peer
+		response := read()
+		require.NotNil(t, response.ErrorDetails)
+		require.Equal(t, errorstatus.ReasonBadRequest, response.ErrorDetails.Reason)
+	}
+	select {
+	case <-stopped:
+		t.Fatal("foreign cancel retired a live page")
+	default:
+	}
+	request.Type = MessageTypeCancel
+	conn.requests <- request
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not release the watch")
+	}
+	request.Type, request.QueryID, request.Domain, request.Scope = MessageTypeWatch, "two", "pods", cluster+"|namespace:dev"
+	conn.requests <- request
+	denial := read()
+	require.Equal(t, "two", denial.QueryID)
+	require.Equal(t, "core/pods", denial.ErrorDetails.Details.Resource)
+	require.Equal(t, "pods", denial.ErrorDetails.Details.Domain)
+}
+
+func TestRetirementFencesBufferedPagesBeforeTheProducerFinishes(t *testing.T) {
+	s := newSession(stubConn{}, Config{Logger: applog.Noop})
+	t.Cleanup(s.shutdown)
+	updates := make(chan ServerMessage, 1)
+	updates <- ServerMessage{Type: MessageTypeResult, Sequence: "1"}
+	old := s.storeSubscription("old", &Subscription{Domain: "nodes", Scope: "alpha|", Updates: updates, Cancel: func() { close(updates) }}, "alpha", "")
+	peer := s.storeSubscription("peer", &Subscription{Domain: "nodes", Scope: "beta|", Cancel: func() {}}, "beta", "")
+	s.invalidateClusterSubscriptions("alpha")
+	// The old producer still had a page queued at the time of cancellation.
+	s.forwardSubscription("old", old)
+	require.True(t, s.deliverSubscriptionMessage("peer", peer, ServerMessage{Type: MessageTypeResult}, false))
+	require.Len(t, s.outgoing, 2)
+	retired := <-s.outgoing
+	require.Equal(t, MessageTypeComplete, retired.Type)
+	require.Equal(t, "old", retired.QueryID)
+	require.Equal(t, "alpha|", retired.Scope)
+	require.Equal(t, "peer", (<-s.outgoing).QueryID)
+}
+
+func TestClusterRetirementCannotMissAWatchOpeningOnTheOldGeneration(t *testing.T) {
+	entered := make(chan struct{})
+	ready := make(chan struct{})
+	updates := make(chan ServerMessage)
+	s := newSession(stubConn{}, Config{Logger: applog.Noop, WatchQuery: func(ctx context.Context, name, scope string) (*Subscription, error) {
+		close(entered)
+		<-ready
+		return &Subscription{Domain: name, Scope: scope, Updates: updates, Cancel: sync.OnceFunc(func() { close(updates) })}, nil
+	}})
+	t.Cleanup(s.shutdown)
+	go s.queryCommand(t.Context(), ClientMessage{Type: MessageTypeWatch, ClusterID: "alpha", Scope: "alpha|", Domain: "nodes", QueryID: "old"})
+	<-entered
+	go s.invalidateClusterSubscriptions("alpha")
+	close(ready)
+	for _, kind := range []MessageType{MessageTypeAck, MessageTypeComplete} {
+		select {
+		case msg := <-s.outgoing:
+			require.Equal(t, kind, msg.Type)
+			require.Equal(t, "old", msg.QueryID)
+		case <-time.After(time.Second):
+			t.Fatal("retired generation retained a watch")
+		}
 	}
 }

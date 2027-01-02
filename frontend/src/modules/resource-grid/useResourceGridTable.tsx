@@ -225,18 +225,11 @@ export function useObjectPanelResourceGridTable<T extends ResourceGridTableRow>(
       value: persistence.filters,
       accessors: filterAccessors,
       onChange: persistence.setFilters,
-      onReset: persistence.resetState,
       options: {
         partialData: localWindowPartialData(tableMode),
       },
     }),
-    [
-      filterAccessors,
-      persistence.filters,
-      persistence.resetState,
-      persistence.setFilters,
-      tableMode,
-    ]
+    [filterAccessors, persistence.filters, persistence.setFilters, tableMode]
   );
 
   const gridTableProps = useMemo(
@@ -308,7 +301,6 @@ export function useQueryResourceGridTable<T extends ResourceGridTableRow>({
       value: persistence.filters,
       accessors: filterAccessors,
       onChange: persistence.setFilters,
-      onReset: persistence.resetState,
       options: {
         ...filterOptions,
         searchBehavior: isQueryBackedResourceGridTableMode(tableMode)
@@ -324,7 +316,6 @@ export function useQueryResourceGridTable<T extends ResourceGridTableRow>({
       filterOptions,
       tableMode,
       persistence.filters,
-      persistence.resetState,
       persistence.setFilters,
     ]
   );
@@ -505,7 +496,6 @@ function useResourceGridTableCommon<T extends ResourceGridTableRow>({
       value: filterValue,
       accessors: filterAccessors,
       onChange: handleFiltersChange,
-      onReset: persistence.resetState,
       options: {
         ...favoriteFilterOptions,
         searchBehavior: isQueryBackedResourceGridTableMode(tableMode) ? 'query' : 'local',
@@ -519,7 +509,6 @@ function useResourceGridTableCommon<T extends ResourceGridTableRow>({
       handleFiltersChange,
       favoriteFilterOptions,
       filterPreActions,
-      persistence.resetState,
       tableMode,
     ]
   );

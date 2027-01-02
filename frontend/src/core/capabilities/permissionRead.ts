@@ -71,12 +71,15 @@ const permissionReadScope = (queries: QueryPayloadItem[]): string => {
   );
 };
 
-export const queryPermissions = (queries: QueryPayloadItem[]): Promise<QueryPermissionsResponse> =>
+export const queryPermissions = (
+  queries: QueryPayloadItem[],
+  reason: 'startup' | 'foreground' = 'startup'
+): Promise<QueryPermissionsResponse> =>
   requestData<QueryPermissionsResponse>({
     resource: 'query-permissions',
     label: 'Query Permissions',
     adapter: 'permission-read',
-    reason: 'startup',
+    reason,
     scope: permissionReadScope(queries),
     read: () => readQueryPermissions<QueryPermissionsResponse>(queries),
   }).then((result) => {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -186,11 +188,14 @@ func ResolveCronJob(
 	if err != nil {
 		return logspec.Resolution{}, fmt.Errorf("list jobs for cronjob %s/%s: %w", namespace, name, err)
 	}
-	ownership := &cronJobOwnership{client: client, namespace: namespace, cronJob: name, known: map[string]bool{}}
+	ownership := &cronJobOwnership{client: client, namespace: namespace, cronJob: name, known: map[jobIdentity]bool{}}
 	watch := logspec.Watch{Namespace: namespace, LabelSelector: jobNameLabel, Owns: ownership.owns}
 	var jobNames []string
-	for _, job := range jobs.Items {
-		if ownedByCronJob(job.OwnerReferences, name) {
+	listed := make(map[jobIdentity]bool)
+	for i := range jobs.Items {
+		job := &jobs.Items[i]
+		if ownedByCronJob(job, name) {
+			listed[jobIdentity{job.Name, job.UID}] = true
 			jobNames = append(jobNames, job.Name)
 		}
 	}
@@ -201,6 +206,10 @@ func ResolveCronJob(
 	if err != nil {
 		return logspec.Resolution{}, err
 	}
+	// The Job name label narrows the LIST, but can survive a replacement.
+	pods = slices.DeleteFunc(pods, func(pod *corev1.Pod) bool {
+		return !listed[podJob(pod)]
+	})
 	return logspec.Resolution{Pods: pods, Watch: watch}, nil
 }
 
@@ -235,54 +244,53 @@ type cronJobOwnership struct {
 	client    kubernetes.Interface
 	namespace string
 	cronJob   string
-	known     map[string]bool
+	known     map[jobIdentity]bool
 }
 
 func (o *cronJobOwnership) owns(ctx context.Context, pod *corev1.Pod) (bool, error) {
-	jobName := podJobName(pod)
-	if jobName == "" {
+	ref := podJob(pod)
+	if ref.uid == "" {
 		return false, nil
 	}
-	if owned, ok := o.known[jobName]; ok {
+	if owned, ok := o.known[ref]; ok {
 		return owned, nil
 	}
 	if len(o.known) >= config.ContainerLogsStreamCronCacheMaxSize {
 		clear(o.known)
 	}
-	job, err := o.client.BatchV1().Jobs(o.namespace).Get(ctx, jobName, metav1.GetOptions{})
+	job, err := o.client.BatchV1().Jobs(o.namespace).Get(ctx, ref.name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		o.known[jobName] = false
+		o.known[ref] = false
 		return false, nil
 	}
 	if err != nil {
 		// A transient failure is not remembered, so the pod's next update retries.
-		return false, fmt.Errorf("get job %s/%s: %w", o.namespace, jobName, err)
+		return false, fmt.Errorf("get job %s/%s: %w", o.namespace, ref.name, err)
 	}
-	owned := ownedByCronJob(job.OwnerReferences, o.cronJob)
-	o.known[jobName] = owned
+	owned := job.UID == ref.uid && ownedByCronJob(job, o.cronJob)
+	o.known[ref] = owned
 	return owned, nil
 }
 
-func podJobName(pod *corev1.Pod) string {
-	if pod == nil {
-		return ""
-	}
-	if jobName := pod.Labels[jobNameLabel]; jobName != "" {
-		return jobName
-	}
-	for _, owner := range pod.OwnerReferences {
-		if owner.Kind == "Job" {
-			return owner.Name
-		}
-	}
-	return ""
+type jobIdentity struct {
+	name string
+	uid  types.UID
 }
 
-func ownedByCronJob(owners []metav1.OwnerReference, cronJob string) bool {
-	for _, owner := range owners {
-		if owner.Kind == "CronJob" && owner.Name == cronJob {
-			return true
-		}
+func podJob(pod *corev1.Pod) jobIdentity {
+	if pod == nil {
+		return jobIdentity{}
 	}
-	return false
+	ref := metav1.GetControllerOfNoCopy(pod)
+	if ref == nil || ref.APIVersion != "batch/v1" || ref.Kind != "Job" || ref.UID == "" || ref.Name != pod.Labels[jobNameLabel] {
+		return jobIdentity{}
+	}
+	return jobIdentity{ref.Name, ref.UID}
+}
+
+// A CronJob log scope names the schedule. It carries no UID and requires
+// only list on Jobs. Each concrete Job the list establishes has its own UID.
+func ownedByCronJob(job metav1.Object, cronJob string) bool {
+	owner := metav1.GetControllerOfNoCopy(job)
+	return owner != nil && owner.APIVersion == "batch/v1" && owner.Kind == "CronJob" && owner.Name == cronJob
 }

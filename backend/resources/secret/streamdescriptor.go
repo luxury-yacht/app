@@ -9,6 +9,7 @@
 package secret
 
 import (
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/kind/streamspec"
 	"github.com/luxury-yacht/app/backend/resources/helm"
@@ -29,9 +30,9 @@ var StreamDescriptor = streamspec.Descriptor{
 	},
 	// Helm release Secrets carry their revision for the Helm release table
 	// and the Helm response-cache eviction.
-	AggregateRow: func(obj metav1.Object) any {
+	ProjectFacts: func(obj metav1.Object) observation.Value {
 		if record, ok := helm.SecretStorageRecord(obj.(*corev1.Secret)); ok {
-			return record
+			return helm.StorageObservation.Store(record)
 		}
 		return nil
 	},

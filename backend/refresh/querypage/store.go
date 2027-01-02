@@ -2,8 +2,10 @@ package querypage
 
 import (
 	"fmt"
+	"hash/maphash"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -22,7 +24,10 @@ import (
 // identity chain — never an arbitrary identifier like the Kubernetes object UID.
 // Pinned by TestTiedSortValuesOrderByHumanKey.
 type Schema[R any] struct {
-	UID              func(R) string
+	UID func(R) string
+	// SourceVersion identifies changes to row content independent of ordering.
+	// Only sources supporting a cross-page consistency check need it.
+	SourceVersion    func(R) string
 	SortKeys         map[string]func(R) string
 	Facets           map[string]func(R) string
 	MultiFacets      map[string]func(R) []string
@@ -51,6 +56,11 @@ func uniqueFacetValues(values []string) []string {
 	return unique
 }
 
+// RowFacets provides read-only access to a row's cached single-value facets.
+type RowFacets struct{ values map[string]string }
+
+func (f RowFacets) Value(name string) string { return f.values[name] }
+
 // Query is one page request against a kind's store.
 type Query struct {
 	ClusterID string
@@ -64,6 +74,13 @@ type Query struct {
 	Cursor    string              // opaque continueToken from a previous Page
 	// IncludeMetadata lets Search also match the row's MetadataText.
 	IncludeMetadata bool
+	// Visible restricts the search space before user filters and anchor
+	// lookup. It runs under the store lock and must only use local data.
+	Visible func(RowFacets) bool
+}
+
+func (q Query) visible(values matchValues) bool {
+	return q.Visible == nil || q.Visible(RowFacets{values.facets})
 }
 
 // Page is one page of results plus the (unfiltered) facet counts, the total number
@@ -75,14 +92,14 @@ type Page[R any] struct {
 	PrevCursor string
 	Facets     map[string]map[string]int
 	Total      int
+	// OrderRevision changes when matching row keys or their sort values
+	// change, even when the total and the visible keyset page do not.
+	OrderRevision  string
+	SourceRevision uint64
 
-	// CursorInvalid reports that the request's cursor was rejected — undecodable,
-	// pinned to a different query shape, or an un-navigable backward dead end (a
-	// valid prev-page cursor whose predecessors were all deleted). The served page
-	// is a first-page restart for the first two, and the empty dead-end page for
-	// the last; callers forward the flag so the client resets its pagination
-	// state. Owning this in the engine keeps every executor's degrade behavior
-	// identical — callers need no cursor pre-validation of their own.
+	// CursorInvalid asks the client to restart at page one. A malformed or
+	// mismatched token serves the first page. A cursor with no matches left
+	// in its direction serves an empty page with no way to navigate back.
 	CursorInvalid bool
 
 	// PageStartRank is the 0-based rank of the served page's first row among the
@@ -130,9 +147,19 @@ func descLess(a, b indexEntry) bool {
 
 // sortIndex holds both direction orderings for one sort key.
 type sortIndex struct {
-	asc  *btree.BTreeG[indexEntry]
-	desc *btree.BTreeG[indexEntry]
+	asc   *btree.BTreeG[indexEntry]
+	desc  *btree.BTreeG[indexEntry]
+	order revisionIndex
 }
+
+type revisionIndex struct {
+	total uint64
+	byRow []uint64
+}
+
+// One seed across stores lets an unchanged per-build projection keep its
+// revision. XOR makes the set independent of insertion and map walk order.
+var orderSeed = maphash.MakeSeed()
 
 func (si *sortIndex) forDirection(d Direction) *btree.BTreeG[indexEntry] {
 	if d == Descending {
@@ -141,14 +168,29 @@ func (si *sortIndex) forDirection(d Direction) *btree.BTreeG[indexEntry] {
 	return si.asc
 }
 
-func (si *sortIndex) insert(e indexEntry) {
+func (si *sortIndex) insert(e indexEntry, rowID uint32) {
 	si.asc.ReplaceOrInsert(e)
 	si.desc.ReplaceOrInsert(e)
+	si.order.add(rowID, maphash.Comparable(orderSeed, e))
 }
 
-func (si *sortIndex) remove(e indexEntry) {
+func (idx *revisionIndex) add(rowID uint32, hash uint64) {
+	// The arena recycles row IDs and a cold restore can leave gaps.
+	if int(rowID) >= len(idx.byRow) {
+		idx.byRow = append(idx.byRow, make([]uint64, int(rowID)+1-len(idx.byRow))...)
+	}
+	idx.byRow[rowID] = hash
+	idx.total ^= hash
+}
+
+func (idx *revisionIndex) remove(rowID uint32) {
+	idx.total ^= idx.byRow[rowID]
+}
+
+func (si *sortIndex) remove(e indexEntry, rowID uint32) {
 	si.asc.Delete(e)
 	si.desc.Delete(e)
+	si.order.remove(rowID)
 }
 
 // Store is the generic Query → Page engine for one kind. It holds rows in an
@@ -170,6 +212,7 @@ type Store[R any] struct {
 	rows   *columnStore[R]
 	match  map[uint32]matchValues // by rowId: precomputed facet values + lowercased search text
 	idx    map[string]*sortIndex
+	source revisionIndex
 	facets map[string]map[string]int
 
 	// tri is a trigram inverted index over each row's lowercased SearchText, keyed by the
@@ -205,8 +248,9 @@ func newStoreWithCapacity[R any](schema Schema[R], expectedRows int) *Store[R] {
 	}
 	for name := range schema.SortKeys {
 		s.idx[name] = &sortIndex{
-			asc:  btree.NewG[indexEntry](32, ascLess),
-			desc: btree.NewG[indexEntry](32, descLess),
+			asc:   btree.NewG[indexEntry](32, ascLess),
+			desc:  btree.NewG[indexEntry](32, descLess),
+			order: revisionIndex{byRow: make([]uint64, 0, expectedRows)},
 		}
 	}
 	for name := range schema.Facets {
@@ -298,6 +342,7 @@ func (s *Store[R]) replaceDataLocked(next *Store[R]) {
 	s.rows = next.rows
 	s.match = next.match
 	s.idx = next.idx
+	s.source = next.source
 	s.facets = next.facets
 	s.tri = next.tri
 	s.readOnly = next.readOnly
@@ -316,6 +361,10 @@ func (s *Store[R]) DeleteReturning(uid string) (removed R, existed bool) {
 	if s.readOnly {
 		return removed, false
 	}
+	return s.deleteLocked(uid)
+}
+
+func (s *Store[R]) deleteLocked(uid string) (removed R, existed bool) {
 	old, ok := s.rows.get(uid)
 	if !ok {
 		return removed, false
@@ -328,6 +377,37 @@ func (s *Store[R]) DeleteReturning(uid string) (removed R, existed bool) {
 		s.tri.remove(rowID)
 	}
 	return old, true
+}
+
+// RowChange describes an applied mutation. An add has no Before row and a
+// delete has no After row.
+type RowChange[R any] struct {
+	Before, After *R
+}
+
+// ApplyDelta publishes one partition's deletes and upserts atomically, without
+// rebuilding indexes for sibling partitions. The caller can invalidate scopes
+// from both sides of each change after the index lock has been released.
+func (s *Store[R]) ApplyDelta(deletes []string, rows []R) []RowChange[R] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readOnly {
+		return nil
+	}
+	changes := make([]RowChange[R], 0, len(deletes)+len(rows))
+	for _, uid := range deletes {
+		if old, ok := s.deleteLocked(uid); ok {
+			changes = append(changes, RowChange[R]{Before: &old})
+		}
+	}
+	for i := range rows {
+		change := RowChange[R]{After: &rows[i]}
+		if old, ok := s.upsertLocked(rows[i]); ok {
+			change.Before = &old
+		}
+		changes = append(changes, change)
+	}
+	return changes
 }
 
 // Len reports the number of stored rows.
@@ -352,8 +432,12 @@ func (s *Store[R]) Snapshot() []R {
 }
 
 func (s *Store[R]) reindex(uid string, row R) {
+	rowID := s.rows.rowByUID[uid]
+	if version := s.schema.SourceVersion; version != nil {
+		s.source.add(rowID, maphash.Comparable(orderSeed, [2]string{uid, version(row)}))
+	}
 	for name, get := range s.schema.SortKeys {
-		s.idx[name].insert(indexEntry{val: get(row), uid: uid})
+		s.idx[name].insert(indexEntry{val: get(row), uid: uid}, rowID)
 	}
 	for name, get := range s.schema.Facets {
 		s.facets[name][get(row)]++
@@ -366,25 +450,28 @@ func (s *Store[R]) reindex(uid string, row R) {
 }
 
 func (s *Store[R]) deindex(uid string, row R) {
+	rowID := s.rows.rowByUID[uid]
+	if s.schema.SourceVersion != nil {
+		s.source.remove(rowID)
+	}
 	for name, get := range s.schema.SortKeys {
-		s.idx[name].remove(indexEntry{val: get(row), uid: uid})
+		s.idx[name].remove(indexEntry{val: get(row), uid: uid}, rowID)
 	}
 	for name, get := range s.schema.Facets {
-		v := get(row)
-		if s.facets[name][v] <= 1 {
-			delete(s.facets[name], v)
-		} else {
-			s.facets[name][v]--
-		}
+		removeFacetValue(s.facets[name], get(row))
 	}
 	for name, get := range s.schema.MultiFacets {
 		for _, value := range uniqueFacetValues(get(row)) {
-			if s.facets[name][value] <= 1 {
-				delete(s.facets[name], value)
-			} else {
-				s.facets[name][value]--
-			}
+			removeFacetValue(s.facets[name], value)
 		}
+	}
+}
+
+func removeFacetValue(counts map[string]int, value string) {
+	if counts[value] <= 1 {
+		delete(counts, value)
+	} else {
+		counts[value]--
 	}
 }
 
@@ -524,10 +611,19 @@ func (s *Store[R]) metadataMatches(text, searchLower string, includeMetadata boo
 // stored match cache. This is the cheap O(N)-no-reconstruction count a direct serve
 // uses for facets + UnfilteredTotal.
 func (s *Store[R]) Scope(base map[string][]string, search string, includeMetadata bool) (map[string]map[string]int, int) {
+	return s.QueryScope(Query{Filters: base, Search: search, IncludeMetadata: includeMetadata})
+}
+
+// QueryScope computes the facet counts and total across every matching
+// row, including any visibility restriction applied to the page.
+func (s *Store[R]) QueryScope(q Query) (map[string]map[string]int, int) {
+	if q.MatchNone {
+		return nil, 0
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	matches := s.matcherFor(Query{Filters: base, Search: search, IncludeMetadata: includeMetadata})
+	matches := s.matcherFor(q)
 	counts := make(map[string]map[string]int, len(s.facets))
 	for name := range s.facets {
 		counts[name] = make(map[string]int)
@@ -568,8 +664,9 @@ func (s *Store[R]) Query(q Query) (Page[R], error) {
 	entries, overflow := walkQueryEntries(si.forDirection(q.Direction), &cursor, limit, matches.byUID)
 	rows := s.rowsForEntries(entries)
 	next, prev := s.queryPageCursors(q, limit, entries, cursor, overflow)
-	facets, total := s.facetsAndTotal(q, matches)
-	return Page[R]{Rows: rows, NextCursor: next, PrevCursor: prev, Facets: facets, Total: total, CursorInvalid: cursor.invalid, PageStartRank: -1}, nil
+	page := Page[R]{Rows: rows, NextCursor: next, PrevCursor: prev, CursorInvalid: cursor.invalid, PageStartRank: -1}
+	page.Facets, page.Total, page.OrderRevision, page.SourceRevision = s.pageMetadata(q, matches)
+	return page, nil
 }
 
 // QueryRanked serves the first page of the rows matching q's filters and search,
@@ -586,6 +683,7 @@ func (s *Store[R]) QueryRanked(q Query, rank func(searchText string) int) Page[R
 	matches := s.matcherFor(q)
 	limit := queryLimit(q.Limit)
 	best := make([]rankedRow, 0, limit)
+	var source uint64
 	total := 0
 	for uid, rowID := range s.rows.rowByUID {
 		values := s.match[rowID]
@@ -593,13 +691,16 @@ func (s *Store[R]) QueryRanked(q Query, rank func(searchText string) int) Page[R
 			continue
 		}
 		total++
+		if s.schema.SourceVersion != nil {
+			source ^= s.source.byRow[rowID]
+		}
 		best = keepBestRanked(best, rankedRow{uid: uid, rowID: rowID, rank: rank(values.searchText)}, limit)
 	}
 	rows := make([]R, len(best))
 	for i, row := range best {
 		rows[i] = s.rows.getByRowID(row.rowID)
 	}
-	return Page[R]{Rows: rows, Facets: s.facetCounts(), Total: total, PageStartRank: 0}
+	return Page[R]{Rows: rows, Facets: s.facetCounts(), Total: total, SourceRevision: source, PageStartRank: 0}
 }
 
 type rankedRow struct {
@@ -688,7 +789,7 @@ func walkQueryEntries(
 	if overflow {
 		entries = entries[:limit]
 	}
-	if cursor.backward && len(entries) == 0 {
+	if cursor.hasPivot && len(entries) == 0 {
 		cursor.invalid = true
 	}
 	if cursor.backward {
@@ -745,7 +846,7 @@ func (s *Store[R]) matcherFor(q Query) queryMatcher {
 	filters := s.normalizeFacetFilters(q.Filters)
 	search := s.prepareSearch(q.Search)
 	byRow := func(rowID uint32, values matchValues) bool {
-		return !q.MatchNone && s.filtersMatch(values, filters) &&
+		return !q.MatchNone && q.visible(values) && s.filtersMatch(values, filters) &&
 			s.searchAllMatch(rowID, values, search, q.IncludeMetadata)
 	}
 	return queryMatcher{
@@ -757,23 +858,29 @@ func (s *Store[R]) matcherFor(q Query) queryMatcher {
 	}
 }
 
-// facetsAndTotal returns the unfiltered facet counter copy and the query's exact
-// total — the unfiltered live count, or a column-only scan over the cached match
-// values when filters/search are present (no row reconstruction). The Page tail
-// shared by every serve entry point. Callers must hold s.mu.
-func (s *Store[R]) facetsAndTotal(q Query, matches queryMatcher) (map[string]map[string]int, int) {
+// Unfiltered queries read the maintained count and order in constant time.
+// Filtered queries fold only matching keys into the existing count scan.
+// Neither path walks to the cursor or reconstructs rows. Callers hold s.mu.
+func (s *Store[R]) pageMetadata(q Query, matches queryMatcher) (map[string]map[string]int, int, string, uint64) {
+	si := s.idx[q.Sort]
+	order, source := si.order.total, s.source.total
 	total := s.rows.len()
 	if q.MatchNone {
-		total = 0
-	} else if len(q.Filters) > 0 || q.Search != "" {
-		total = 0
+		total, order, source = 0, 0, 0
+	} else if q.Visible != nil || len(q.Filters) > 0 || q.Search != "" {
+		total, order, source = 0, 0, 0
 		for rowID, mv := range s.match {
-			if matches.byRow(rowID, mv) {
-				total++
+			if !matches.byRow(rowID, mv) {
+				continue
+			}
+			total++
+			order ^= si.order.byRow[rowID]
+			if s.schema.SourceVersion != nil {
+				source ^= s.source.byRow[rowID]
 			}
 		}
 	}
-	return s.facetCounts(), total
+	return s.facetCounts(), total, strconv.FormatUint(order, 16), source
 }
 
 // FacetCounts returns every facet's value counts over the whole store, copied from
@@ -843,7 +950,7 @@ func (s *Store[R]) QueryAround(q Query, anchorKey string) (Page[R], AnchorOutcom
 	// the same RLock as the walk (no found-then-vanished race within a serve),
 	// and an absent anchor skips the counted walk entirely.
 	outcome := AnchorOutcome{Rank: -1}
-	if rowID, present := s.rows.rowID(anchorKey); present {
+	if rowID, present := s.rows.rowID(anchorKey); present && q.visible(s.match[rowID]) {
 		if matches.byRow(rowID, s.match[rowID]) {
 			outcome.Found = true
 		} else {
@@ -864,7 +971,7 @@ func (s *Store[R]) QueryAround(q Query, anchorKey string) (Page[R], AnchorOutcom
 	}
 
 	page := s.buildCountedPage(q, limit, window, pageStart, overflow, selfPivot, hasSelfPivot)
-	page.Facets, page.Total = s.facetsAndTotal(q, matches)
+	page.Facets, page.Total, page.OrderRevision, page.SourceRevision = s.pageMetadata(q, matches)
 	return page, outcome, nil
 }
 
@@ -886,7 +993,7 @@ func (s *Store[R]) QueryAt(q Query, startRank int) (Page[R], error) {
 
 	// The exact filtered total is needed for the Page tail anyway; computing it
 	// first lets the clamp use it without a second scan.
-	facets, total := s.facetsAndTotal(q, matches)
+	facets, total, revision, source := s.pageMetadata(q, matches)
 	if startRank < 0 || total == 0 {
 		startRank = 0
 	} else if last := ((total - 1) / limit) * limit; startRank > last {
@@ -896,7 +1003,7 @@ func (s *Store[R]) QueryAt(q Query, startRank int) (Page[R], error) {
 	index := si.forDirection(q.Direction)
 	window, overflow, selfPivot, hasSelfPivot := countedOffsetWindow(index, limit, startRank, matches.byUID)
 	page := s.buildCountedPage(q, limit, window, startRank, overflow, selfPivot, hasSelfPivot)
-	page.Facets, page.Total = facets, total
+	page.Facets, page.Total, page.OrderRevision, page.SourceRevision = facets, total, revision, source
 	return page, nil
 }
 
@@ -904,7 +1011,7 @@ func (s *Store[R]) QueryAt(q Query, startRank int) (Page[R], error) {
 // cursors: prev exists iff the window starts past rank 0, next iff the walk
 // probed one further match past the window, and self (from the entry
 // preceding the window) addresses the window itself for page-stable refetch.
-// Facets/Total are filled by the caller (shared facetsAndTotal); CursorInvalid
+// Facets, total and order are filled by the caller (pageMetadata). CursorInvalid
 // is never set on counted serves.
 func (s *Store[R]) buildCountedPage(q Query, limit int, window []indexEntry, pageStart int, overflow bool, selfPivot indexEntry, hasSelfPivot bool) Page[R] {
 	rows := s.rowsForEntries(window)

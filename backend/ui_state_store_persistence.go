@@ -205,7 +205,7 @@ func (s *UIStateStore) GetGridTablePersistence() (map[string]json.RawMessage, er
 }
 
 // SetGridTablePersistence stores a GridTable persistence payload by key.
-func (s *UIStateStore) SetGridTablePersistence(key string, payload json.RawMessage) error {
+func (s *UIStateStore) SetGridTablePersistence(key string, payload json.RawMessage, revision uint64) error {
 	trimmed := strings.TrimSpace(key)
 	if trimmed == "" {
 		return fmt.Errorf("grid table persistence key is required")
@@ -216,6 +216,9 @@ func (s *UIStateStore) SetGridTablePersistence(key string, payload json.RawMessa
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if revision != s.layouts.TableRevision() {
+		return nil
+	}
 
 	state, err := s.loadPersistenceFile()
 	if err != nil {
@@ -231,23 +234,26 @@ func (s *UIStateStore) SetGridTablePersistence(key string, payload json.RawMessa
 }
 
 // DeleteGridTablePersistence removes a single GridTable persistence entry.
-func (s *UIStateStore) DeleteGridTablePersistence(key string) error {
+func (s *UIStateStore) DeleteGridTablePersistence(key string, revision uint64) error {
 	trimmed := strings.TrimSpace(key)
 	if trimmed == "" {
 		return nil
 	}
 
-	return s.DeleteGridTablePersistenceEntries([]string{trimmed})
+	return s.DeleteGridTablePersistenceEntries([]string{trimmed}, revision)
 }
 
 // DeleteGridTablePersistenceEntries removes multiple GridTable persistence entries at once.
-func (s *UIStateStore) DeleteGridTablePersistenceEntries(keys []string) error {
+func (s *UIStateStore) DeleteGridTablePersistenceEntries(keys []string, revision uint64) error {
 	if len(keys) == 0 {
 		return nil
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if revision != s.layouts.TableRevision() {
+		return nil
+	}
 
 	_, exists, err := s.persistenceFileExists()
 	if err != nil || !exists {
@@ -274,11 +280,31 @@ func (s *UIStateStore) DeleteGridTablePersistenceEntries(keys []string) error {
 	return s.savePersistenceFile(state)
 }
 
-// ClearGridTablePersistence removes all GridTable persistence entries for v1.
-func (s *UIStateStore) ClearGridTablePersistence() (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+type TableLayoutReset struct {
+	Revision uint64 `json:"revision"`
+	Removed  int    `json:"removed"`
+}
 
+// Serialize resetting defaults and live checkpoints with writes from all
+// renderers. Notify after unlocking even if the initiating renderer has gone.
+func (s *UIStateStore) ClearGridTablePersistence() (TableLayoutReset, error) {
+	return s.resetTableLayouts(s.clearTableDefaults)
+}
+
+func (s *UIStateStore) resetTableLayouts(clearDefaults func() (int, error)) (TableLayoutReset, error) {
+	s.mu.Lock()
+	removed, err := clearDefaults()
+	if err != nil {
+		s.mu.Unlock()
+		return TableLayoutReset{}, err
+	}
+	reset := TableLayoutReset{Revision: s.layouts.ResetTableLayouts(), Removed: removed}
+	s.mu.Unlock()
+	s.notifyReset(reset.Revision)
+	return reset, nil
+}
+
+func (s *UIStateStore) clearTableDefaults() (int, error) {
 	_, exists, err := s.persistenceFileExists()
 	if err != nil || !exists {
 		return 0, err

@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -15,11 +17,11 @@ func (s *DesktopService) SaveNamedWorkspace(ctx context.Context, window, name st
 
 // SubmitNamedWorkspaceCapture is a window's reply to a capture request: its view,
 // or the reason it could not report one.
-func (s *DesktopService) SubmitNamedWorkspaceCapture(ctx context.Context, window, id string, view panelwindow.NamedWorkspaceAppView, failure string) error {
+func (s *DesktopService) SubmitNamedWorkspaceCapture(ctx context.Context, window, id string, view panelwindow.NamedWorkspaceAppView, failure string, cursor panelwindow.WorkspaceCursor) error {
 	if err := validatePanelCommandCaller(ctx, window); err != nil {
 		return err
 	}
-	return s.namedWorkspaces.SubmitNamedWorkspaceCapture(window, id, view, failure)
+	return s.namedWorkspaces.SubmitNamedWorkspaceCapture(window, id, view, failure, cursor)
 }
 
 func (s *DesktopService) ListNamedWorkspaces() ([]panelwindow.NamedWorkspaceEntry, error) {

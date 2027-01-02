@@ -299,6 +299,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 			Name:      "api-7c8d9",
 			Namespace: "default",
 			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "apps/v1",
 				Kind:       "Deployment",
 				Name:       "api",
 				Controller: &controller,
@@ -311,6 +312,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 				Name:      "api-7c8d9-a",
 				Namespace: "default",
 				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: "apps/v1",
 					Kind:       "ReplicaSet",
 					Name:       "api-7c8d9",
 					Controller: &controller,
@@ -322,6 +324,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 				Name:      "agent-a",
 				Namespace: "kube-system",
 				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: "apps/v1",
 					Kind:       "DaemonSet",
 					Name:       "agent",
 					Controller: &controller,
@@ -333,6 +336,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 				Name:      "db-0",
 				Namespace: "default",
 				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: "apps/v1",
 					Kind:       "StatefulSet",
 					Name:       "db",
 					Controller: &controller,
@@ -344,6 +348,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 				Name:      "batch-a",
 				Namespace: "default",
 				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: "batch/v1",
 					Kind:       "Job",
 					Name:       "batch",
 					Controller: &controller,
@@ -399,6 +404,16 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 	require.Equal(t, WorkloadTypeResourceUsage{CPUUsageMilli: 50, MemoryUsageBytes: 100 << 20}, usage.DaemonSets)
 	require.Equal(t, WorkloadTypeResourceUsage{CPUUsageMilli: 75, MemoryUsageBytes: 120 << 20}, usage.StatefulSets)
 	require.Equal(t, WorkloadTypeResourceUsage{CPUUsageMilli: 125, MemoryUsageBytes: 256 << 20}, usage.Jobs)
+
+	ctx := domainpermissions.WithAllowedResources(t.Context(), clusterOverviewDomainName, domainpermissions.AllowedResources{
+		"core/pods": true, "apps/replicasets": false,
+	})
+	restricted, err := builder.Build(ctx, "")
+	require.NoError(t, err)
+	after := restricted.Payload.(ClusterOverviewSnapshot).Overview
+	require.Equal(t, payload.Overview.TotalPods, after.TotalPods)
+	require.Zero(t, after.WorkloadResourceUsage.Deployments)
+	require.Equal(t, usage.Jobs, after.WorkloadResourceUsage.Jobs)
 }
 
 func TestClusterOverviewBuilderUsesCatalog(t *testing.T) {

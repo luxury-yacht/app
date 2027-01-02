@@ -93,37 +93,36 @@ func buildTypedTableSnapshot[T any](
 	}
 
 	sources, availableKinds := typedTableSources(ctx, spec.domain, available)
+	visible := tableVisibility(ctx, spec.domain, sources)
+	pageConfig := newTypedSnapshotPageConfig(
+		capabilitiesWithAvailableKinds(spec.capabilities, sources),
+		spec.entryLimit,
+		spec.description,
+		spec.adapter.Kind,
+		typedTableQueryResourceIssues(ctx, spec.domain, query, sources),
+	)
+
+	// Only local index reads belong inside this publication boundary.
+	maintained.mu.RLock()
+	defer maintained.mu.RUnlock()
 	resolved := resolveMaintainedDirect(
 		maintained.store,
 		query,
-		maintainedQueryScope{availableKinds: availableKinds, namespace: rowsScope},
+		maintainedQueryScope{availableKinds: availableKinds, namespace: rowsScope, visible: visible},
 		spec.adapter,
 		spec.schema,
 		func() []T {
-			rows := maintained.rows(rowsScope, availableKinds)
+			rows := maintained.visibleRows(rowsScope, visible)
 			spec.sortRows(rows)
 			return rows
 		},
-		newTypedSnapshotPageConfig(
-			capabilitiesWithAvailableKinds(spec.capabilities, sources),
-			spec.entryLimit,
-			spec.description,
-			spec.adapter.Kind,
-			typedTableQueryResourceIssues(ctx, spec.domain, query, sources),
-		),
+		pageConfig,
 	)
 
-	// A namespace-scoped snapshot always publishes its full request scope. For a
-	// cluster-scoped domain the window snapshot is the canonical unscoped refresh
-	// payload; only the query page publishes the request scope.
-	snapshotScope := refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed))
-	if spec.scopeRequiredErr == "" && !query.Enabled {
-		snapshotScope = ""
-	}
 	return &refresh.Snapshot{
 		Domain:  spec.domain,
-		Scope:   snapshotScope,
-		Version: maintained.snapshotVersion(),
+		Scope:   scope,
+		Version: maintained.version,
 		Payload: spec.payload(meta, resolved.Envelope, resolved.Rows),
 		Stats:   resolved.Stats,
 	}, nil

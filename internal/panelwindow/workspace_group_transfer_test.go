@@ -330,6 +330,8 @@ func TestOpenCannotReclaimARetainedPanelWhileItIsMoving(t *testing.T) {
 
 func TestViewTransferMovesEveryDockedPanelOfTheClusterAndAppends(t *testing.T) {
 	directory := NewWorkspaceDirectory()
+	directory.SetWindowClusters("app-a", []string{"production", "staging"})
+	directory.SetWindowClusters("app-b", []string{"production"})
 	first, second, bottom := workspaceTab("production", "first"), workspaceTab("production", "second"), workspaceTab("production", "bottom")
 	existing, floating, otherCluster := workspaceTab("production", "existing"), workspaceTab("production", "floating"), workspaceTab("staging", "first")
 	for tab, location := range map[TabSnapshot]PanelLocation{
@@ -344,7 +346,7 @@ func TestViewTransferMovesEveryDockedPanelOfTheClusterAndAppends(t *testing.T) {
 	}
 	openDocked(t, directory, "app-b", existing)
 
-	groups, err := directory.BeginViewTransfer("view-1", "app-a", "app-b", "production")
+	groups, err := directory.BeginViewTransfer("view-1", "app-a", "app-b", "production", true)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []WorkspaceGroup{
 		{ClusterID: "production", GroupID: "right", Tabs: []TabSnapshot{first, second}, ActivePanelID: second.PanelID},
@@ -359,7 +361,8 @@ func TestViewTransferMovesEveryDockedPanelOfTheClusterAndAppends(t *testing.T) {
 	require.NoError(t, directory.PublishWindow("app-a", PanelLocationDocked, []WorkspaceGroup{{ClusterID: "staging", GroupID: "right", Tabs: []TabSnapshot{otherCluster}, ActivePanelID: otherCluster.PanelID}}))
 	require.Len(t, panelsByID(directory, "production"), 5)
 
-	require.NoError(t, directory.CommitGroupTransfer("view-1"))
+	require.Error(t, directory.CommitGroupTransfer("view-1"), "a panel-only commit must not split the view move")
+	require.NoError(t, directory.CommitViewTransfer("view-1", "app-a", "app-b", "production"))
 	committed := panelsByID(directory, "production")
 	require.Equal(t, PanelLocation{Kind: PanelLocationDocked, WindowName: "app-b", GroupID: "right", Index: 0}, committed[existing.PanelID].Location)
 	require.Equal(t, PanelLocation{Kind: PanelLocationDocked, WindowName: "app-b", GroupID: "right", Index: 1}, committed[first.PanelID].Location)
@@ -371,15 +374,18 @@ func TestViewTransferMovesEveryDockedPanelOfTheClusterAndAppends(t *testing.T) {
 
 func TestEmptyViewTransferSettlesWithoutPanels(t *testing.T) {
 	directory := NewWorkspaceDirectory()
-	groups, err := directory.BeginViewTransfer("view-empty", "app-a", "app-b", "production")
+	directory.SetWindowClusters("app-a", []string{"production"})
+	directory.SetWindowClusters("app-b", []string{"production"})
+	groups, err := directory.BeginViewTransfer("view-empty", "app-a", "app-b", "production", false)
 	require.NoError(t, err)
 	require.Empty(t, groups)
-	require.NoError(t, directory.CommitGroupTransfer("view-empty"))
+	require.NoError(t, directory.CommitViewTransfer("view-empty", "app-a", "app-b", "production"))
 
-	_, err = directory.BeginViewTransfer("view-cancelled", "app-a", "app-b", "production")
+	directory.SetWindowClusters("app-a", []string{"production"})
+	_, err = directory.BeginViewTransfer("view-cancelled", "app-a", "app-b", "production", true)
 	require.NoError(t, err)
 	require.True(t, directory.CancelGroupTransfer("view-cancelled"))
-	require.Error(t, directory.CommitGroupTransfer("view-cancelled"))
+	require.Error(t, directory.CommitViewTransfer("view-cancelled", "app-a", "app-b", "production"))
 }
 
 func TestViewTransferRejectsAViewWhosePanelIsAlreadyMoving(t *testing.T) {
@@ -388,7 +394,7 @@ func TestViewTransferRejectsAViewWhosePanelIsAlreadyMoving(t *testing.T) {
 	openDocked(t, directory, "app-a", tab)
 	require.NoError(t, directory.BeginGroupTransfer(floatTransfer("float-1", "app-a", tab)))
 
-	_, err := directory.BeginViewTransfer("view-1", "app-a", "app-b", "production")
+	_, err := directory.BeginViewTransfer("view-1", "app-a", "app-b", "production", false)
 	require.Error(t, err)
 	require.Error(t, directory.CommitGroupTransfer("view-1"))
 	require.Equal(t, "float-1", panelsByID(directory, "production")[tab.PanelID].Transfer.TransferID)

@@ -11,6 +11,8 @@
 
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { panelwindow } from '@/core/backend-api/models';
+import { eventBus } from '@/core/events';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import {
   buildClusterRefreshScope,
@@ -21,12 +23,13 @@ import type { DomainPayloadMap } from '@/core/refresh/types';
 import {
   installAppStateHarness,
   type MountedApp,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { snapshotResponse } from '@/test-utils/appState/transport';
 import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
-import { useAvailableClusterViews } from './useAvailableResourceViews';
+import { useAvailableClusterViews, useResourceViewDiscovery } from './useAvailableResourceViews';
 
 const app = installAppStateHarness();
 let view: MountedApp;
@@ -107,6 +110,7 @@ afterEach(() => {
 
 /** The cluster views a cluster's discovery offers. */
 function ClusterViews({ clusterId }: Readonly<{ clusterId: string }>) {
+  useResourceViewDiscovery();
   return (
     <output>
       {useAvailableClusterViews(clusterId)
@@ -125,13 +129,95 @@ const ringCatalog = async (cluster: TestCluster, version: string) => {
       'catalog',
       version
     );
-    // Doorbells coalesce before consumers re-read (resourceStreamManager.ts UPDATE_COALESCE_MS).
-    await vi.advanceTimersByTimeAsync(200);
   });
   await app.settle();
 };
 
 describe('discovered resource view availability', () => {
+  it('loads namespaces and extension views when a cluster tab opens in a new paused window', async () => {
+    app.preferences({
+      autoRefreshEnabled: false,
+      sidebarClusterExtensionsExpanded: true,
+      sidebarNamespaceExtensionsExpanded: true,
+    });
+    app.backend.answer('GetNativeWindowDescriptor', (windowName) => ({
+      schemaVersion: 1,
+      role: panelwindow.NativeRole.NativeRoleWorkspace,
+      workspace: {
+        windowName,
+        state: {
+          revision: 1,
+          clusterIds: [alpha.clusterId],
+          openedClusterId: alpha.clusterId,
+          panels: [],
+        },
+      },
+    }));
+    view = await app.mountApp();
+    expect(view.owners().namespace.namespaces.map((item) => item.name)).toContain('default');
+    expect((await offeredExtensions()).cluster).toContain('cert-manager');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.snapshots.reads('namespace-metrics')).toHaveLength(1);
+    expect(app.snapshots.reads('catalog').map((read) => read.scope)).toEqual([
+      discoveryScope(alpha),
+    ]);
+    expect(app.streams.active()).toEqual([]);
+  });
+
+  it('discovers extension views on a first visit to another cluster while paused', async () => {
+    serveDiscovery(beta, { cluster: ['karpenter'], namespaced: ['argocd'] });
+    view = await app.mountApp();
+    expect((await offeredExtensions()).cluster).toContain('cert-manager');
+    await act(async () => setAutoRefresh(false));
+    app.snapshots.clearReads();
+    await view.selectCluster(beta);
+    const offered = await offeredExtensions();
+    expect(offered.cluster).toContain('karpenter');
+    expect(offered.namespaced).toContain('argocd');
+    expect(offered.cluster).not.toContain('cert-manager');
+    expect(app.snapshots.reads('catalog').map((read) => read.scope)).toEqual([
+      discoveryScope(beta),
+    ]);
+    expect(app.streams.active()).not.toContain(`catalog ${discoveryScope(beta)}`);
+  });
+
+  it('finishes discovery after an access change even when the new catalog is still loading and updates are paused', async () => {
+    vi.useFakeTimers();
+    view = await app.mountApp();
+    expect((await offeredExtensions()).cluster).toContain('cert-manager');
+    await act(async () => setAutoRefresh(false));
+    app.snapshots.serve('catalog', discoveryScope(alpha), {
+      ...discovery(alpha, {}),
+      loading: true,
+    });
+    await act(async () => eventBus.emit('cluster:scope-changed', { clusterId: alpha.clusterId }));
+    await app.settle();
+    expect((await offeredExtensions()).cluster).not.toContain('cert-manager');
+    serveDiscovery(alpha, { namespaced: ['argocd'] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    await app.settle();
+    expect((await offeredExtensions()).namespaced).toContain('argocd');
+    app.snapshots.clearReads();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(app.snapshots.reads('catalog')).toHaveLength(0);
+  });
+
+  it('keeps each cluster’s discovered extensions available on a paused return visit', async () => {
+    serveDiscovery(beta, { cluster: ['karpenter'], namespaced: ['argocd'] });
+    view = await app.mountApp();
+    const offered = await offeredExtensions();
+    expect(offered.cluster).toContain('cert-manager');
+    await view.selectCluster(beta);
+    expect((await offeredExtensions()).namespaced).toContain('argocd');
+    await act(async () => setAutoRefresh(false));
+    await view.selectCluster(alpha);
+    expect(await offeredExtensions()).toEqual(offered);
+  });
+
   it('offers a view a later discovery finds, once the catalog changes', async () => {
     vi.useFakeTimers();
     view = await app.mountApp();

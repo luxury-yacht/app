@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -19,8 +20,40 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/api"
+	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 )
+
+func TestFinitePageReadCannotOutliveTheDomainReadDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := domain.New()
+		err := registry.Register(refresh.DomainConfig{Name: "nodes", BuildSnapshot: func(ctx context.Context, scope string) (*refresh.Snapshot, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Minute):
+				return &refresh.Snapshot{Domain: "nodes", Scope: scope}, nil
+			}
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := snapshot.NewServiceWithPermissions(registry, nil, snapshot.ClusterMeta{ClusterID: "cluster-a"}, nil)
+		mux := http.NewServeMux()
+		api.NewServer(service, nil, nil, nil).Register(mux)
+		rr := httptest.NewRecorder()
+		start := time.Now()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/snapshots/nodes?scope=cluster-a|", nil))
+		var status errorstatus.Status
+		if err := json.Unmarshal(rr.Body.Bytes(), &status); err != nil {
+			t.Fatal(err)
+		}
+		if rr.Code != http.StatusGatewayTimeout || status.Reason != errorstatus.ReasonDeadlineExceeded || time.Since(start) != 10*time.Second {
+			t.Fatalf("finite read returned %d (%s) after %s", rr.Code, status.Reason, time.Since(start))
+		}
+	})
+}
 
 type fakeSnapshotService struct {
 	snapshot *refresh.Snapshot
@@ -156,6 +189,23 @@ func TestSnapshotEndpointPropagatesCorrelationIDAsOperation(t *testing.T) {
 
 	if got := applog.OperationIDFromContext(svc.context); got != "broker-read-12" {
 		t.Fatalf("expected snapshot context operation id, got %q", got)
+	}
+}
+
+func TestFiniteManualReadBypassesTheQueryCacheOnlyWhenRequested(t *testing.T) {
+	svc := &fakeSnapshotService{snapshot: &refresh.Snapshot{Version: 1}}
+	mux := http.NewServeMux()
+	api.NewServer(svc, nil, nil, nil).Register(mux)
+	for _, tc := range []struct {
+		query string
+		fresh bool
+	}{{"&fresh=true", true}, {"", false}} {
+		req := httptest.NewRequest(http.MethodGet, "/snapshots/nodes?scope=cluster-a|"+tc.query, nil)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK || refresh.HasCacheBypass(svc.context) != tc.fresh {
+			t.Fatalf("read %q returned %d with cache bypass %t", tc.query, rr.Code, refresh.HasCacheBypass(svc.context))
+		}
 	}
 }
 

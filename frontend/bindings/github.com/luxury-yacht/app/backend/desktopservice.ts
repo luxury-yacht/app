@@ -108,6 +108,10 @@ export function ApplyObjectYaml(clusterID: string, request: $models.ObjectYAMLMu
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ApplyObjectYaml", clusterID, request);
 }
 
+export function ApplyWorkspaceCommand(windowName: string, edit: panelwindow$0.WorkspaceEdit): $CancellablePromise<number> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ApplyWorkspaceCommand", windowName, edit);
+}
+
 export function BeginPanelWindowDock(windowName: string, targetPosition: string, snapshot: panelwindow$0.GroupSnapshot): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.BeginPanelWindowDock", windowName, targetPosition, snapshot);
 }
@@ -144,12 +148,12 @@ export function ClearAppState(): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ClearAppState");
 }
 
-export function ClearGridTablePersistence(): $CancellablePromise<number> {
+export function ClearGridTablePersistence(): $CancellablePromise<$models.TableLayoutReset> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ClearGridTablePersistence");
 }
 
-export function CloseClusterView(windowName: string, clusterID: string): $CancellablePromise<boolean> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CloseClusterView", windowName, clusterID);
+export function CloseClusterView(windowName: string, clusterID: string, page: number): $CancellablePromise<boolean> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CloseClusterView", windowName, clusterID, page);
 }
 
 /**
@@ -176,12 +180,12 @@ export function DeleteFavorite(id: string): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteFavorite", id);
 }
 
-export function DeleteGridTablePersistence(key: string): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteGridTablePersistence", key);
+export function DeleteGridTablePersistence(key: string, revision: number): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteGridTablePersistence", key, revision);
 }
 
-export function DeleteGridTablePersistenceEntries(keys: string[] | null): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteGridTablePersistenceEntries", keys);
+export function DeleteGridTablePersistenceEntries(keys: string[] | null, revision: number): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteGridTablePersistenceEntries", keys, revision);
 }
 
 export function DeleteNamedWorkspace(window: string, name: string, revision: string): $CancellablePromise<void> {
@@ -302,10 +306,6 @@ export function GetFavorites(): $CancellablePromise<$models.Favorite[] | null> {
 
 export function GetGridTablePersistence(): $CancellablePromise<{ [_ in string]?: json$0.RawMessage } | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetGridTablePersistence");
-}
-
-export function GetKubeconfigSearchPaths(): $CancellablePromise<string[] | null> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetKubeconfigSearchPaths");
 }
 
 export function GetKubeconfigs(): $CancellablePromise<$models.KubeconfigDiscoveryResult> {
@@ -452,10 +452,6 @@ export function OpenPanelWorkspaceObject(windowName: string, tab: panelwindow$0.
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.OpenPanelWorkspaceObject", windowName, tab);
 }
 
-export function PublishDockedPanels(windowName: string, groups: panelwindow$0.WorkspaceGroup[] | null): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.PublishDockedPanels", windowName, groups);
-}
-
 /**
  * PublishPanelWindowGroup reports a native window's arrangement of its group.
  */
@@ -571,12 +567,12 @@ export function SetFavoriteOrder(ids: string[] | null): $CancellablePromise<void
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetFavoriteOrder", ids);
 }
 
-export function SetGridTablePersistence(key: string, payload: json$0.RawMessage): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetGridTablePersistence", key, payload);
+export function SetGridTablePersistence(key: string, payload: json$0.RawMessage, revision: number): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetGridTablePersistence", key, payload, revision);
 }
 
-export function SetKubeconfigSearchPaths(paths: string[] | null): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetKubeconfigSearchPaths", paths);
+export function SetKubeconfigSearchPath(path: string, included: boolean): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetKubeconfigSearchPath", path, included);
 }
 
 export function SetSidebarVisible(visible: boolean): $CancellablePromise<void> {
@@ -611,8 +607,8 @@ export function StopPortForward(sessionID: string): $CancellablePromise<void> {
  * SubmitNamedWorkspaceCapture is a window's reply to a capture request: its view,
  * or the reason it could not report one.
  */
-export function SubmitNamedWorkspaceCapture(window: string, id: string, view: panelwindow$0.NamedWorkspaceAppView, failure: string): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SubmitNamedWorkspaceCapture", window, id, view, failure);
+export function SubmitNamedWorkspaceCapture(window: string, id: string, view: panelwindow$0.NamedWorkspaceAppView, failure: string, cursor: panelwindow$0.WorkspaceCursor): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SubmitNamedWorkspaceCapture", window, id, view, failure, cursor);
 }
 
 export function UpdateAppPreferences(request: $models.UpdateAppPreferencesRequest): $CancellablePromise<$models.UpdateAppPreferencesResponse | null> {

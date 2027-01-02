@@ -21,6 +21,7 @@ import (
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/endpointslice"
@@ -101,23 +102,15 @@ type ObjectMapSnapshotPayload struct {
 	Warnings  []string           `json:"warnings,omitempty"`
 }
 
-// objectMapPermissionChecker reports whether the current cluster credentials may
-// list+watch a resource. *permissions.Grants satisfies it. object-map uses it to
-// skip, with a warning, resources the user cannot see.
-type objectMapPermissionChecker interface {
-	CanListWatch(group, resource string) bool
-}
-
 // objectMapRowsProvider supplies each kind's projected object-map nodes and its
 // partitions' availability. *ingest.IngestManager satisfies it.
 type objectMapRowsProvider interface {
 	partitionReadinessReporter
-	ObjectMapRows(gvr schema.GroupVersionResource) []interface{}
+	RelationshipRows(gvr schema.GroupVersionResource) []*objectmapnode.Node
 }
 
 type objectMapBuilder struct {
 	catalogService func() *objectcatalog.Service
-	permissions    objectMapPermissionChecker
 	// ingest supplies every kind's projected object-map nodes; nil in a unit test
 	// with no nodes.
 	ingest objectMapRowsProvider
@@ -126,17 +119,6 @@ type objectMapBuilder struct {
 	// helmManifests reads Helm release manifests for release-scoped maps; nil
 	// when the cluster has no Helm content provider.
 	helmManifests HelmManifestProvider
-}
-
-// objectMapTypedSource carries everything collectTyped needs for one build.
-type objectMapTypedSource struct {
-	permissions objectMapPermissionChecker
-	// ingest supplies projected nodes for ingest-owned kinds; nil when none.
-	ingest objectMapRowsProvider
-}
-
-func (s objectMapTypedSource) allowed(group, resource string) bool {
-	return s.permissions == nil || s.permissions.CanListWatch(group, resource)
 }
 
 type objectMapScopeKind int
@@ -171,7 +153,8 @@ type objectMapRecord struct {
 }
 
 type objectMapIndex struct {
-	meta ClusterMeta
+	grants domainpermissions.AllowedResources
+	meta   ClusterMeta
 	// scope is the cluster's namespace scope. Empty means cluster-wide.
 	scope    []string
 	records  map[string]*objectMapRecord
@@ -215,7 +198,6 @@ const (
 // ingestSource supplies the projected object-map nodes for ingest-owned (cut) kinds;
 // it may be nil when no kind is cut over to the ingest path.
 type ObjectMapDomainConfig struct {
-	Permissions       objectMapPermissionChecker
 	CatalogService    func() *objectcatalog.Service
 	IngestSource      objectMapRowsProvider
 	AllowedNamespaces []string
@@ -227,7 +209,6 @@ type ObjectMapDomainConfig struct {
 func RegisterObjectMapDomain(reg *domain.Registry, config ObjectMapDomainConfig) error {
 	builder := &objectMapBuilder{
 		catalogService:    config.CatalogService,
-		permissions:       config.Permissions,
 		ingest:            config.IngestSource,
 		allowedNamespaces: append([]string(nil), config.AllowedNamespaces...),
 		helmManifests:     config.HelmManifests,
@@ -322,30 +303,40 @@ func newObjectMapIndex(meta ClusterMeta, allowedNamespaces []string) *objectMapI
 	}
 }
 
-func (idx *objectMapIndex) collectTyped(src objectMapTypedSource) {
-	if idx == nil {
-		return
-	}
-	// Each kind's nodes are projected at intake by its owned reflector; this
-	// loops the registry and names no kind. The permission gate skips resources
-	// the user cannot list+watch.
+// The snapshot service already confirmed list and watch per partition.
+// The catalog can still hold an object after access to its store changes.
+func (idx *objectMapIndex) canRead(identity resourcekind.Identity, namespace string) bool {
+	return idx.grants == nil || idx.grants.AllowsInNamespace(identity.Group, identity.Resource, namespace)
+}
+
+func (idx *objectMapIndex) collectTyped(source objectMapRowsProvider) {
 	for _, collector := range objectMapCollectors {
-		idx.collectTypedCollector(src, collector)
+		id := collector.Identity
+		if !idx.collectible(id) || source == nil {
+			continue
+		}
+		idx.collectedResources[id.GVR().GroupResource()] = struct{}{}
+		idx.collectIngestNodes(id, source)
 	}
 }
 
-// collectTypedCollector adds one kind's projected nodes, or a warning when the
-// user may not list+watch it.
-func (idx *objectMapIndex) collectTypedCollector(src objectMapTypedSource, collector objectmapnode.Collector) {
-	identity := collector.Identity
-	if !src.allowed(identity.Group, identity.Resource) {
-		idx.warnSkippedPermission(identity.Resource)
-		return
+// Warn about skipped partitions even if their stores have no retained rows.
+func (idx *objectMapIndex) collectible(id resourcekind.Identity) bool {
+	if idx.grants == nil {
+		return true
 	}
-	if src.ingest != nil {
-		idx.collectedResources[identity.GVR().GroupResource()] = struct{}{}
+	namespaces := idx.grants.ScopedNamespaces(id.Group, id.Resource)
+	if len(namespaces) == 0 {
+		namespaces = []string{""}
 	}
-	idx.collectIngestNodes(identity, src.ingest)
+	for _, ns := range namespaces {
+		if idx.grants.UnconfirmedInNamespace(id.Group, id.Resource, ns) {
+			idx.warnOnce(fmt.Sprintf("skipped %s: permission check still loading", id.Resource))
+		} else if !idx.canRead(id, ns) {
+			idx.warnOnce(fmt.Sprintf("skipped %s: insufficient permissions", id.Resource))
+		}
+	}
+	return idx.grants.Allows(id.Group, id.Resource)
 }
 
 // collectIngestNodes adds an object-map record per projected node for an
@@ -353,16 +344,12 @@ func (idx *objectMapIndex) collectTypedCollector(src objectMapTypedSource, colle
 // identity, status, action facts, owners, labels, and resolved edges the object
 // map needs, all computed at intake; the source object is not kept.
 func (idx *objectMapIndex) collectIngestNodes(identity resourcekind.Identity, source objectMapRowsProvider) {
-	if source == nil {
-		return
-	}
-	for _, raw := range source.ObjectMapRows(identity.GVR()) {
-		node, ok := raw.(objectmapnode.Node)
-		if !ok {
+	for _, node := range source.RelationshipRows(identity.GVR()) {
+		if node == nil || !idx.canRead(identity, node.Namespace) {
 			continue
 		}
 		idx.addRecord(&objectMapRecord{
-			ref:               objectMapRefFromIngestNode(identity, node),
+			ref:               objectMapRefFromIngestNode(identity, *node),
 			creationTimestamp: node.CreationTimestamp,
 			status:            node.Status,
 			actionFacts:       node.ActionFacts,
@@ -387,10 +374,6 @@ func objectMapRefFromIngestNode(identity resourcekind.Identity, node objectmapno
 		UID:       node.UID,
 	}
 	return ref
-}
-
-func (idx *objectMapIndex) warnSkippedPermission(resource string) {
-	idx.warnings = append(idx.warnings, fmt.Sprintf("skipped %s: insufficient permissions", resource))
 }
 
 // warnOnce adds a warning unless the build already reported it.
@@ -464,6 +447,15 @@ func (idx *objectMapIndex) recordByUID(uid string) *objectMapRecord {
 	if !ok {
 		return nil
 	}
+	// A queued catalog update can leave the previous UID visible after
+	// intake has already collected the replacement at its served version.
+	ref := summary.Ref
+	if id, collected := objectMapCollectedKinds[schema.GroupKind{Group: ref.Group, Kind: ref.Kind}]; collected {
+		current := idx.byIdent[objectMapIdentityKey(ref.Namespace, id.Group, id.Version, id.Kind, ref.Name)]
+		if current != nil && current.ref.UID != uid {
+			return nil
+		}
+	}
 	return idx.addCatalogRecord(summary)
 }
 
@@ -488,6 +480,10 @@ func (idx *objectMapIndex) recordByIdentity(namespace, group, version, kind, nam
 // already has a record resolves to that record. A materialized row never takes
 // over an identity a collected record holds.
 func (idx *objectMapIndex) addCatalogRecord(summary objectcatalog.Summary) *objectMapRecord {
+	key := schema.GroupKind{Group: summary.Ref.Group, Kind: summary.Ref.Kind}
+	if id, collected := objectMapCollectedKinds[key]; collected && !idx.canRead(id, summary.Ref.Namespace) {
+		return nil
+	}
 	record := &objectMapRecord{
 		ref:               refFromCatalog(idx.meta, summary),
 		creationTimestamp: summary.CreationTimestamp,
@@ -541,7 +537,9 @@ func (idx *objectMapIndex) enrichActionFacts(hpaSource partitionReadinessReporte
 		return
 	}
 	idx.hpaManagedTargets = idx.hpaManagedActionTargets()
-	idx.hpaDataComplete = func(namespace string) bool { return ingestRowsComplete(hpaSource, HPAGVR, namespace) }
+	idx.hpaDataComplete = func(namespace string) bool {
+		return idx.canRead(hpapkg.Identity, namespace) && ingestRowsComplete(hpaSource, HPAGVR, namespace)
+	}
 	for _, record := range idx.records {
 		idx.applyHPAManagedFact(record)
 	}
@@ -1012,42 +1010,31 @@ func (idx *objectMapIndex) recordEdges(record *objectMapRecord) []objectmapspec.
 }
 
 func (idx *objectMapIndex) resolveOwner(child *objectMapRecord, owner metav1.OwnerReference) *objectMapRecord {
-	if owner.UID != "" {
-		if record := idx.recordByUID(string(owner.UID)); record != nil {
-			return record
-		}
-	}
-	gv, err := schema.ParseGroupVersion(owner.APIVersion)
-	if err != nil {
-		return nil
-	}
-	return idx.recordByIdentity(child.ref.Namespace, gv.Group, gv.Version, owner.Kind, owner.Name)
+	return idx.resolveObjectReference(string(owner.UID), child.ref.Namespace, owner.APIVersion, owner.Kind, owner.Name)
 }
 
 func (idx *objectMapIndex) resolveCoreObjectRef(defaultNamespace string, ref *corev1.ObjectReference) *objectMapRecord {
 	if ref == nil {
 		return nil
 	}
-	if ref.UID != "" {
-		if record := idx.recordByUID(string(ref.UID)); record != nil {
-			return record
-		}
-	}
 	namespace := ref.Namespace
 	if namespace == "" {
 		namespace = defaultNamespace
 	}
-	group := ""
-	version := ref.APIVersion
-	if strings.Contains(ref.APIVersion, "/") {
-		gv, err := schema.ParseGroupVersion(ref.APIVersion)
-		if err != nil {
-			return nil
-		}
-		group = gv.Group
-		version = gv.Version
+	return idx.resolveObjectReference(string(ref.UID), namespace, ref.APIVersion, ref.Kind, ref.Name)
+}
+
+// An explicit UID pins the relationship to one instance, even after
+// a different object takes its name.
+func (idx *objectMapIndex) resolveObjectReference(uid, namespace, apiVersion, kind, name string) *objectMapRecord {
+	if uid != "" {
+		return idx.recordByUID(uid)
 	}
-	return idx.recordByIdentity(namespace, group, version, ref.Kind, ref.Name)
+	gv, err := schema.ParseGroupVersion(apiVersion)
+	if err != nil {
+		return nil
+	}
+	return idx.recordByIdentity(namespace, gv.Group, gv.Version, kind, name)
 }
 
 // recordForScaleTarget finds an HPA's target. The HPA controller ignores the version

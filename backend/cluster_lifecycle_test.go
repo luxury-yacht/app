@@ -59,17 +59,15 @@ func TestClusterLifecycleFullTransitionSequence(t *testing.T) {
 }
 
 func TestClusterLifecycleMarksSnapshotChangeBeforeEmitting(t *testing.T) {
-	marked := false
-	cl := newClusterLifecycle(func(_ string, _ ClusterLifecycleState, _ ClusterLifecycleState) {
-		require.True(t, marked)
+	sessions := &clusterSessions{}
+	t.Cleanup(sessions.close)
+	workspace := newClusterWorkspaceProjection(sessions)
+	before := workspace.revision()
+	cl := newSessionLifecycle(sessions, func(_ string, _ ClusterLifecycleState, _ ClusterLifecycleState) {
+		require.Greater(t, workspace.revision(), before)
 	})
-	cl.setSnapshotChangeObserver(func() {
-		marked = true
-	})
-
 	cl.SetState("cluster-a", ClusterStateLoading)
-
-	require.True(t, marked)
+	require.Greater(t, workspace.revision(), before)
 }
 
 func TestClusterLifecycleRejectsLateClientPhaseAfterSubsystemStarted(t *testing.T) {
@@ -183,7 +181,7 @@ func TestClusterLifecycleRemove(t *testing.T) {
 	cl := newClusterLifecycleWithSlowThreshold(emitter, time.Minute)
 
 	cl.SetState("cluster-a", ClusterStateLoading)
-	cl.Remove("cluster-a")
+	cl.sessions.retireConnection("cluster-a")
 
 	require.Equal(t, ClusterLifecycleState(""), cl.GetState("cluster-a"))
 	require.Empty(t, cl.GetAllStates())
@@ -245,7 +243,8 @@ func TestClusterWorkspaceStateIncludesLifecycle(t *testing.T) {
 	require.Empty(t, app.Workspace.GetClusterWorkspaceState().Clusters)
 
 	emitter, _ := collectingEmitter()
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycleWithSlowThreshold(emitter, time.Minute)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, emitter)
+	app.ClusterRuntime.clusterLifecycle.slowThreshold = time.Minute
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 
 	states := app.Workspace.GetClusterWorkspaceState().Clusters
@@ -258,4 +257,14 @@ func TestClusterLifecycleDefaultConstructor(t *testing.T) {
 	cl := newClusterLifecycle(emitter)
 
 	require.Equal(t, config.ClusterLifecycleSlowLoadingThreshold, cl.slowThreshold)
+}
+
+func newClusterLifecycle(emitter func(string, ClusterLifecycleState, ClusterLifecycleState)) *clusterLifecycle {
+	return newSessionLifecycle(&clusterSessions{}, emitter)
+}
+
+func newClusterLifecycleWithSlowThreshold(emitter func(string, ClusterLifecycleState, ClusterLifecycleState), threshold time.Duration) *clusterLifecycle {
+	lifecycle := newClusterLifecycle(emitter)
+	lifecycle.slowThreshold = threshold
+	return lifecycle
 }

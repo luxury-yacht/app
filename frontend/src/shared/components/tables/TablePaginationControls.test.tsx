@@ -305,6 +305,19 @@ describe('TablePaginationControls', () => {
     expect(input.value).toBe('2');
   });
 
+  it('keeps the landed page number and avoids resubmitting a failed jump on blur', () => {
+    const onPageJump = vi.fn();
+    const input = renderWithJump(onPageJump);
+    typePage(input, '4');
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onPageJump).toHaveBeenCalledWith(4);
+    expect(input.value).toBe('2');
+    act(() => input.blur());
+    expect(onPageJump).toHaveBeenCalledTimes(1);
+  });
+
   it('tells assistive technology the page being typed', () => {
     const input = renderWithJump(vi.fn());
     typePage(input, '4');

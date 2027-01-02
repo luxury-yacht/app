@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"fmt"
-	"maps"
 	"sync"
 	"sync/atomic"
 
@@ -27,26 +26,13 @@ type ClusterRuntimeManager struct {
 	emitEvent                func(string, ...interface{})
 	context                  func() context.Context
 
-	clusterClientsMu sync.Mutex
-	clusterClients   map[string]*clusterClients
-	// kubeconfigEntries holds what the latest clients of each cluster read.
-	kubeconfigEntries map[string]kubeconfigEntries
-	// actionEntries holds what the clients of each cluster must have read before an
-	// action may use them: what the user has made of the kubeconfig since.
-	actionEntries map[string]kubeconfigEntries
+	sessions *clusterSessions
 	// kubeconfigReadMu keeps an earlier read of a kubeconfig from replacing a later one.
-	// It is taken before clusterClientsMu.
+	// It is taken before a session transition.
 	kubeconfigReadMu sync.Mutex
 	clusterOps       *clusterOperationCoordinator
 	clusterLifecycle *clusterLifecycle
-	kubeAPIMetrics   *kubernetesAPIMetricsRegistry
-	execDiagnostics  execDiagnosticStore
-	rateLimitMu      sync.RWMutex
-	kubernetesQPS    int
-	kubernetesBurst  int
-
-	transportStatesMu sync.RWMutex
-	transportStates   map[string]*transportFailureState
+	execDiagnostics  *execDiagnosticStore
 
 	intents          *clusterRuntimeIntentQueue
 	intentGeneration atomic.Uint64
@@ -54,7 +40,6 @@ type ClusterRuntimeManager struct {
 
 type clusterWorkspaceProjectionSink interface {
 	markClusterWorkspaceChanged()
-	setClusterHealth(string, ClusterHealthState)
 }
 
 type kubeconfigDiscoveryRepository interface {
@@ -80,6 +65,8 @@ func (r *unavailableKubeconfigDiscoveryRepository) DiscoveredKubeconfigSearchPat
 }
 
 type ClusterRuntimeManagerDependencies struct {
+	sessions            *clusterSessions
+	execDiagnostics     *execDiagnosticStore
 	DiscoveryRepository kubeconfigDiscoveryRepository
 	Logger              *Logger
 	ContainerLogsPolicy *ContainerLogsSelectionPolicy
@@ -102,30 +89,34 @@ func newClusterRuntimeManager(dependencies ClusterRuntimeManagerDependencies) *C
 	if containerLogsPolicy == nil {
 		containerLogsPolicy = NewContainerLogsSelectionPolicy(preferenceschema.DefaultObjPanelLogsTargetPerScopeLimit)
 	}
+	sessions := dependencies.sessions
+	if sessions == nil {
+		panic("newClusterRuntimeManager: session directory is required")
+	}
 	projection := dependencies.Projection
 	if projection == nil {
-		projection = newClusterWorkspaceProjection()
+		projection = newClusterWorkspaceProjection(sessions)
 	}
 	contextProvider := dependencies.Context
 	if contextProvider == nil {
 		contextProvider = context.Background
 	}
 	manager := &ClusterRuntimeManager{
+		sessions:            sessions,
+		execDiagnostics:     dependencies.execDiagnostics,
 		discoveryRepository: repository,
 		logger:              logger,
 		containerLogsPolicy: containerLogsPolicy,
 		projection:          projection,
 		emitEvent:           dependencies.EmitEvent,
 		context:             contextProvider,
-		clusterClients:      make(map[string]*clusterClients),
-		clusterOps:          newClusterOperationCoordinator(),
-		kubeAPIMetrics:      newKubernetesAPIMetricsRegistry(),
-		kubernetesQPS:       preferenceschema.DefaultKubernetesClientQPS,
-		kubernetesBurst:     preferenceschema.DefaultKubernetesClientBurst,
+		clusterOps:          &clusterOperationCoordinator{sessions: sessions},
 		intents:             newClusterRuntimeIntentQueue(),
 	}
 	if dependencies.RateLimitsBridge != nil {
 		dependencies.RateLimitsBridge.bind(manager)
+	} else {
+		manager.SetKubernetesClientRateLimits(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
 	}
 	return manager
 }
@@ -154,14 +145,14 @@ func (m *ClusterRuntimeManager) stopAuthRecovery() {
 	m.execDiagnostics.close()
 }
 
-// Snapshot membership before calling client services. Auth callbacks hold the
-// auth-manager lock while looking up clients, so callers must release the
-// client-map lock before reading auth state, stopping recovery, or doing I/O.
+// Snapshot membership before reading auth state, stopping recovery or doing I/O.
 func (m *ClusterRuntimeManager) snapshotClusterClients() map[string]*clusterClients {
 	if m == nil {
 		return nil
 	}
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	return maps.Clone(m.clusterClients)
+	return m.sessions.clients()
+}
+
+func (m *ClusterRuntimeManager) releaseSessions() {
+	m.sessions.close()
 }

@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/luxury-yacht/app/backend/bestpractices"
+	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 )
@@ -48,11 +49,11 @@ func (i *clusterBestPracticesIndex) selectorFromBundle(bundle ingest.Bundle) (st
 		return "", nil
 	}
 	key := attentionRefKey(catalog.Ref)
-	podSelector, ok := bundle.Practices.(bestpractices.PodSelector)
-	if !ok {
+	podSelector, ok := streamrows.SelectionObservation.Read(bundle.Facts)
+	if !ok || podSelector.Selector == nil || podSelector.PublishNotReadyAddresses {
 		return key, nil
 	}
-	parsed, err := metav1.LabelSelectorAsSelector(&podSelector.Selector)
+	parsed, err := metav1.LabelSelectorAsSelector(podSelector.Selector)
 	if err != nil {
 		// The API server rejects invalid selectors; one that slips through
 		// selects nothing.
@@ -172,8 +173,7 @@ func (s *bestPracticesSelectorSink) EndRelist(namespace string) {
 	s.index.ringJoinLocked(changed, !first && s.selectors == &s.index.budgets)
 }
 
-// SeedBundles installs the selectors restored from spill: the Practices half
-// is retained and spilled with the store.
+// SeedBundles rebuilds the selector index before resumed watches begin.
 func (s *bestPracticesSelectorSink) SeedBundles(bundles []ingest.Bundle) {
 	s.index.replaceSelectors(s.selectors, bundles)
 }

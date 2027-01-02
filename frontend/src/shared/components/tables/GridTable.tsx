@@ -147,7 +147,7 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
       tableData={tableData}
       keyExtractor={keyExtractor}
       emptyMessage={emptyMessage}
-      filteredEmptyState={filteredEmptyState}
+      filteredEmptyState={filteredEmptyState || undefined}
       shouldVirtualize={shouldVirtualize}
       virtualRows={virtualRows}
       virtualRangeStart={virtualRange.start}
@@ -163,7 +163,7 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
       contentWidth={tableContentWidth}
       viewportWidth={tableViewportWidth}
       loading={loading}
-      hasActiveFilters={hasActiveFilters}
+      hasActiveFilters={hasActiveFilters && filteredEmptyState !== false}
       onClearFilters={onClearFilters}
     />
   );

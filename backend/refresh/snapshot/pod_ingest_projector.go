@@ -1,32 +1,7 @@
-/*
- * backend/refresh/snapshot/pod_ingest_projector.go
- *
- * The pod kind's owned-reflector ingest projector. Pods has NO streamspec.Descriptor
- * (its table is the bespoke PodSummary, not the generic StreamRow dispatch), so the
- * IngestManager's StreamDescriptors loop never builds it. NewPodIngestProjector is the
- * bespoke ProjectFunc the system wires onto the manager via RegisterReflector: it
- * projects each reflector-decoded Pod into a five-half ingest.Bundle so one intake
- * feeds every pod consumer, and the typed Pod is then dropped:
- *
- *   - Table     = the usage-free PodSummary (pods.BuildStreamSummary); serving
- *                 joins the current metrics sample onto copies;
- *   - Aggregate = the PodAggregate the cluster-overview/nodes/namespace-workloads
- *                 domains read (projectPodAggregate);
- *   - Catalog   = the object-catalog Summary (objectcatalog.SummaryProjector);
- *   - ObjectMap = the object-map graph node (objectmapnode.NewNodeProjector from the
- *                 pod descriptor's collector + edges);
- *   - Practices = the best-practice check results (bestpractices.CheckObject); a pod a
- *                 workload controller created is delegated to that template.
- *
- * The Table and Aggregate halves both resolve the pod's ReplicaSet->Deployment owner
- * via the SAME ReplicaSet owner lookup, so the owner KIND/name and the metrics-bucketing WorkloadKind
- * match the typed-pod paths byte-for-byte (proven in pod_ingest_projector_test.go and
- * pod_aggregate_test.go).
- */
-
 package snapshot
 
 import (
+	"github.com/luxury-yacht/app/backend/kind/objectmap"
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
@@ -45,18 +20,10 @@ var (
 	PodGVK = schema.GroupVersionKind{Group: podres.Identity.Group, Version: podres.Identity.Version, Kind: podres.Identity.Kind}
 )
 
-// NewPodIngestProjector returns the ingest.ProjectFunc that projects a reflector-
-// decoded Pod into the five-half Bundle every pod consumer reads. meta stamps the
-// PodSummary's cluster identity and the catalog Summary / object-map node cluster id;
-// sources.ReplicaSetOwner resolves the ReplicaSet->Deployment owner for the Table half's OwnerKind
-// and the Aggregate half's WorkloadKind (the metrics-bucketing kind). The Table half
-// carries no-data metrics so base pod rows do not depend on the metrics provider.
-func NewPodIngestProjector(meta ClusterMeta, sources PodOwnerSources) ingest.ProjectFunc {
-	// ClusterMeta is a type alias of streamrows.ClusterMeta, so meta is the stream meta.
-	streamMeta := meta
+func NewPodIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 	catalogProject := objectcatalog.SummaryProjector(meta.ClusterID, podres.Identity)
 	nodeProject := objectmapnode.NewNodeProjector(
-		podres.ObjectMapNode.Status,
+		nil, // Status comes from the same model as the table row.
 		podres.ObjectMapNode.ActionFacts,
 		podres.ObjectMapEdges,
 	)
@@ -66,28 +33,25 @@ func NewPodIngestProjector(meta ClusterMeta, sources PodOwnerSources) ingest.Pro
 			return nil, errNotPodObject
 		}
 		var metaObj metav1.Object = pod
-		table := podres.BuildStreamSummary(
-			streamMeta, pod,
-			sources.ReplicaSetOwner,
-			jobOwnerLookupAdapter(sources.JobControllerOwner),
-		)
-		aggregate := projectPodAggregateFromSummary(pod, sources, table)
+		projection := podres.ProjectStream(meta, pod, nil, nil)
+		aggregate := projectPodAggregateFromProjection(pod, projection, nil)
+		node := nodeProject(meta.ClusterID, metaObj)
+		node.Status = objectmap.FromResourceModel(projection.Model)
 		return ingest.Bundle{
-			Table:     table,
-			Aggregate: aggregate,
-			Catalog:   catalogProject(metaObj),
-			ObjectMap: nodeProject(meta.ClusterID, metaObj),
-			Practices: checkedPractices(pod),
+			Table:         projection.Summary,
+			Facts:         streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: aggregate, Checks: checkedPractices(pod)}),
+			Catalog:       catalogProject(metaObj),
+			Relationships: &node,
 		}, nil
 	}
 }
 
 // PodOwnerKeyIndexValues is the pod store's PodOwnerKeyIndexName index: a pod
-// bundle is reachable through its Aggregate half's owner-workload key. Standalone
+// bundle is reachable through its retained fact's owner-workload key. Standalone
 // pods (no owner key) are not indexed. The store derives the values from each
 // stored bundle, so a rewrite that changes OwnerKey moves the pod in the index.
 func PodOwnerKeyIndexValues(bundle ingest.Bundle) []string {
-	aggregate, ok := bundle.Aggregate.(streamrows.PodAggregate)
+	aggregate, ok := streamrows.PodObservation.Read(bundle.Facts)
 	if !ok || aggregate.OwnerKey == "" {
 		return nil
 	}

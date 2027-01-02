@@ -201,7 +201,10 @@ describe('booting from its descriptor', () => {
     ]);
 
     view.unmount();
-    expect(app.backend.calls('WithdrawRendererReady')).toEqual([['panel-1', expect.any(Number)]]);
+    expect(app.backend.calls('WithdrawRendererReady')).toEqual([
+      ['panel-1', expect.any(Number)],
+      ['panel-1', expect.any(Number)],
+    ]);
   });
 
   it('announces its renderer again when its app tree remounts in the same page', async () => {

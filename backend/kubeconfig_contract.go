@@ -37,7 +37,8 @@ type kubeconfigWatchDirectory struct {
 	filterFiles map[string]struct{}
 }
 
-type discoveredSelectionPrune struct {
+type searchPathPrune struct {
+	removedClusterIDs   []string
 	remainingSelections []string
 	remainingParsed     []kubeconfigSelection
 }

@@ -24,7 +24,7 @@ const takeRendererPage = (): number => {
   return page;
 };
 
-const rendererPage = takeRendererPage();
+export const rendererPage = takeRendererPage();
 
 // The readiness call still on its way to the backend, if any. Each webview is
 // its own JS realm, so one chain serves the one window.
@@ -33,15 +33,22 @@ let inFlight: Promise<void> | null = null;
 // Sends a window's readiness calls in the order they were made, so a remount's
 // announcement cannot land before the withdrawal that preceded it. With nothing
 // in flight the call goes out at once.
-const sendInOrder = (action: string, call: () => Promise<void>): void => {
-  const sent = (inFlight ? inFlight.then(call) : call()).catch((error: unknown) => {
-    reportOperationalError(error, { source: 'RendererReadiness', action });
-  });
-  inFlight = sent;
-  void sent.then(() => {
-    if (inFlight === sent) {
+const sendInOrder = (call: () => Promise<void>): Promise<void> => {
+  const sent = inFlight ? inFlight.then(call) : call();
+  // Return this call's failure to its owner, but let later calls proceed.
+  const release = () => {
+    if (inFlight === pending) {
       inFlight = null;
     }
+  };
+  const pending = sent.then(release, release);
+  inFlight = pending;
+  return sent;
+};
+
+const notifyReadiness = (action: string, call: () => Promise<void>) => {
+  void sendInOrder(call).catch((error: unknown) => {
+    reportOperationalError(error, { source: 'RendererReadiness', action });
   });
 };
 
@@ -50,8 +57,8 @@ const sendInOrder = (action: string, call: () => Promise<void>): void => {
  * rendered. Whatever the page before a reload announced no longer holds: its
  * handlers are gone, and this page's are not subscribed yet.
  */
-export const startRendererPage = (windowName: string): void =>
-  sendInOrder('start-page', () => withdrawRendererReady(windowName, rendererPage));
+export const startRendererPage = (windowName: string): Promise<void> =>
+  sendInOrder(() => withdrawRendererReady(windowName, rendererPage));
 
 /** Test helper: forgets a call a test left unanswered. */
 export const resetRendererReadinessForTesting = (): void => {
@@ -76,7 +83,9 @@ export function useRendererReadiness(windowName: string, ready: boolean): void {
     if (!reached) {
       return;
     }
-    sendInOrder('announce', () => acknowledgePanelWorkspaceReady(windowName, rendererPage));
-    return () => sendInOrder('withdraw', () => withdrawRendererReady(windowName, rendererPage));
+    notifyReadiness('announce', () => acknowledgePanelWorkspaceReady(windowName, rendererPage));
+    return () => {
+      notifyReadiness('withdraw', () => withdrawRendererReady(windowName, rendererPage));
+    };
   }, [windowName, reached]);
 }

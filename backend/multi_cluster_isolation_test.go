@@ -89,7 +89,7 @@ func TestIsolation_AuthFailureDoesNotAffectOtherClusters(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Create auth managers for two clusters.
 	// MaxAttempts=0 means failures immediately transition to StateInvalid.
@@ -97,8 +97,7 @@ func TestIsolation_AuthFailureDoesNotAffectOtherClusters(t *testing.T) {
 	authMgrB := authstate.New(authstate.Config{MaxAttempts: 0})
 
 	// Set up two cluster clients with separate auth managers
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-a": {
 			meta:        ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
 			client:      createHealthyClient(),
@@ -109,15 +108,14 @@ func TestIsolation_AuthFailureDoesNotAffectOtherClusters(t *testing.T) {
 			client:      createHealthyClient(),
 			authManager: authMgrB,
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Verify both auth managers start valid
 	require.True(t, authMgrA.IsValid(), "cluster A auth should start valid")
 	require.True(t, authMgrB.IsValid(), "cluster B auth should start valid")
 
 	// Mark cluster A as auth failed via its auth manager
-	authMgrA.ReportFailure("token expired for cluster A")
+	reportTestAuthFailure(authMgrA, "token expired for cluster A")
 
 	// Verify cluster A is now invalid
 	require.False(t, authMgrA.IsValid(), "cluster A auth should be invalid after failure")
@@ -138,12 +136,12 @@ func TestIsolation_HeartbeatRunsIndependently(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Track emitted events
 	emittedEvents := make(map[string][]ClusterHealthEvent)
 	var eventsMu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
 		if len(args) > 0 {
@@ -156,8 +154,7 @@ func TestIsolation_HeartbeatRunsIndependently(t *testing.T) {
 	// Set up clusters with different health states:
 	// - cluster-healthy: responds OK
 	// - cluster-degraded: returns error
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-healthy": {
 			meta:   ClusterMeta{ID: "cluster-healthy", Name: "Healthy Cluster"},
 			client: createHealthyClient(),
@@ -166,8 +163,7 @@ func TestIsolation_HeartbeatRunsIndependently(t *testing.T) {
 			meta:   ClusterMeta{ID: "cluster-degraded", Name: "Degraded Cluster"},
 			client: createUnhealthyClient(),
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Run heartbeat iteration
 	app.ClusterRuntime.runHeartbeatIteration()
@@ -197,69 +193,42 @@ func TestIsolation_RecoveryOnlyAffectsOneCluster(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
-	app.Refresh.refreshSubsystems = make(map[string]*system.Subsystem)
+	setTestAppRuntimeReady(t, app.signals, ctx)
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(make(map[string]*system.Subsystem))
 
 	// Mock subsystems for two clusters
 	// We'll use empty subsystems to verify presence/absence
 	subsystemA := &system.Subsystem{}
 	subsystemB := &system.Subsystem{}
 
-	app.Refresh.refreshSubsystems["cluster-a"] = subsystemA
-	app.Refresh.refreshSubsystems["cluster-b"] = subsystemB
+	app.Refresh.resourceProjection.sessions.replaceRefresh("cluster-a", subsystemA)
+	app.Refresh.resourceProjection.sessions.replaceRefresh("cluster-b", subsystemB)
 
 	// Verify both subsystems exist
-	require.NotNil(t, app.Refresh.refreshSubsystems["cluster-a"], "cluster A subsystem should exist")
-	require.NotNil(t, app.Refresh.refreshSubsystems["cluster-b"], "cluster B subsystem should exist")
+	require.NotNil(t, app.Refresh.snapshotRefreshSubsystems()["cluster-a"], "cluster A subsystem should exist")
+	require.NotNil(t, app.Refresh.snapshotRefreshSubsystems()["cluster-b"], "cluster B subsystem should exist")
 
 	// Teardown subsystem for cluster A only
 	app.Refresh.teardownClusterSubsystem("cluster-a")
 
 	// Verify cluster A's subsystem is removed
-	require.Nil(t, app.Refresh.refreshSubsystems["cluster-a"], "cluster A subsystem should be removed")
+	require.Nil(t, app.Refresh.snapshotRefreshSubsystems()["cluster-a"], "cluster A subsystem should be removed")
 
 	// Verify cluster B's subsystem is still present and functional
-	require.NotNil(t, app.Refresh.refreshSubsystems["cluster-b"], "cluster B subsystem should still exist")
-	require.Equal(t, subsystemB, app.Refresh.refreshSubsystems["cluster-b"], "cluster B subsystem should be unchanged")
+	require.NotNil(t, app.Refresh.snapshotRefreshSubsystems()["cluster-b"], "cluster B subsystem should still exist")
+	require.Equal(t, subsystemB, app.Refresh.snapshotRefreshSubsystems()["cluster-b"], "cluster B subsystem should be unchanged")
 }
 
-// TestIsolation_TransportFailureOnlyAffectsOneCluster verifies that transport
-// failure tracking is isolated per cluster.
 func TestIsolation_TransportFailureOnlyAffectsOneCluster(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
+	m := newWorkspaceCoordinatorTestFixture(t).ClusterRuntime
+	m.testTransportFailure("cluster-a")
+	m.testTransportFailure("cluster-a")
+	require.Equal(t, 2, m.transportSnapshot("cluster-a").failureCount)
+	require.Zero(t, m.transportSnapshot("cluster-b").failureCount)
 
-	// Record transport failures for cluster A (up to threshold)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test failure 1", nil)
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-a", "test failure 2", nil)
-
-	// Verify cluster A has recorded failures
-	stateA := app.ClusterRuntime.getTransportState("cluster-a")
-	stateA.mu.Lock()
-	countA := stateA.failureCount
-	stateA.mu.Unlock()
-	require.Equal(t, 2, countA, "cluster A should have 2 failures recorded")
-
-	// Verify cluster B's transport state shows no failures
-	stateB := app.ClusterRuntime.getTransportState("cluster-b")
-	stateB.mu.Lock()
-	countB := stateB.failureCount
-	stateB.mu.Unlock()
-	require.Equal(t, 0, countB, "cluster B should have 0 failures (unaffected by cluster A)")
-
-	// Record a failure for cluster B
-	app.ClusterRuntime.recordClusterTransportFailure("cluster-b", "cluster B failure", nil)
-
-	// Verify cluster B now has 1 failure
-	stateB.mu.Lock()
-	countB = stateB.failureCount
-	stateB.mu.Unlock()
-	require.Equal(t, 1, countB, "cluster B should have 1 failure")
-
-	// Verify cluster A is still at 2 failures (unaffected by cluster B)
-	stateA.mu.Lock()
-	countA = stateA.failureCount
-	stateA.mu.Unlock()
-	require.Equal(t, 2, countA, "cluster A should still have 2 failures")
+	m.testTransportFailure("cluster-b")
+	require.Equal(t, 1, m.transportSnapshot("cluster-b").failureCount)
+	require.Equal(t, 2, m.transportSnapshot("cluster-a").failureCount)
 }
 
 // TestIsolation_DrainStoreByCluster verifies that drain jobs are isolated
@@ -312,23 +281,21 @@ func TestIsolation_NoGlobalClientFields(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 
 	// Verify that App struct uses per-cluster client map
-	require.NotNil(t, app.ClusterRuntime.clusterClients, "clusterClients map should be initialized")
+	require.NotNil(t, app.ClusterRuntime.snapshotClusterClients(), "clusterClients map should be initialized")
 
 	// Verify there are no global client fields by checking that after
 	// newWorkspaceCoordinatorTestFixture(t), only per-cluster structures exist
 	// (The actual global fields have been removed from the struct)
 
 	// Create cluster clients for testing
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"test-cluster": {
 			meta:              ClusterMeta{ID: "test-cluster", Name: "Test Cluster"},
 			kubeconfigPath:    "/test/kubeconfig",
 			kubeconfigContext: "test-context",
 			client:            createHealthyClient(),
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Verify clusterClientsForID returns the correct cluster
 	clients := app.ClusterRuntime.clusterClientsForID("test-cluster")
@@ -346,15 +313,14 @@ func TestIsolation_MultiClusterAuthStateRetrieval(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Create auth managers with different states
 	authMgrValid := authstate.New(authstate.Config{MaxAttempts: 0})
 	authMgrInvalid := authstate.New(authstate.Config{MaxAttempts: 0})
-	authMgrInvalid.ReportFailure("expired token")
+	reportTestAuthFailure(authMgrInvalid, "expired token")
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-valid": {
 			meta:        ClusterMeta{ID: "cluster-valid", Name: "Valid Cluster"},
 			client:      createHealthyClient(),
@@ -370,27 +336,14 @@ func TestIsolation_MultiClusterAuthStateRetrieval(t *testing.T) {
 			client: createHealthyClient(),
 			// No authManager
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
-
-	// Test GetClusterAuthState for each cluster
-	stateValid, reasonValid := app.ClusterRuntime.GetClusterAuthState("cluster-valid")
-	require.Equal(t, "valid", stateValid)
-	require.Empty(t, reasonValid)
-
-	stateInvalid, reasonInvalid := app.ClusterRuntime.GetClusterAuthState("cluster-invalid")
-	require.Equal(t, "invalid", stateInvalid)
-	require.Contains(t, reasonInvalid, "expired")
-
-	stateNoAuth, _ := app.ClusterRuntime.GetClusterAuthState("cluster-no-auth")
-	require.Equal(t, "unknown", stateNoAuth)
-
-	stateNonExistent, _ := app.ClusterRuntime.GetClusterAuthState("non-existent")
-	require.Equal(t, "unknown", stateNonExistent)
+	})
 
 	allStates := app.Workspace.GetClusterWorkspaceState().Clusters
 	require.Len(t, allStates, 3)
 	require.Equal(t, "valid", allStates["cluster-valid"].Auth.State)
+	require.Empty(t, allStates["cluster-valid"].Auth.Reason)
+	require.Contains(t, allStates["cluster-invalid"].Auth.Reason, "expired")
+	require.NotContains(t, allStates, "non-existent")
 	require.Equal(t, "invalid", allStates["cluster-invalid"].Auth.State)
 	require.Equal(t, "unknown", allStates["cluster-no-auth"].Auth.State)
 }
@@ -401,16 +354,15 @@ func TestIsolation_RetryAuthPerCluster(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Create auth managers - both in invalid state with MaxAttempts=0
 	authMgrA := authstate.New(authstate.Config{MaxAttempts: 0})
 	authMgrB := authstate.New(authstate.Config{MaxAttempts: 0})
-	authMgrA.ReportFailure("failure A")
-	authMgrB.ReportFailure("failure B")
+	reportTestAuthFailure(authMgrA, "failure A")
+	reportTestAuthFailure(authMgrB, "failure B")
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-a": {
 			meta:        ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
 			client:      createHealthyClient(),
@@ -421,8 +373,7 @@ func TestIsolation_RetryAuthPerCluster(t *testing.T) {
 			client:      createHealthyClient(),
 			authManager: authMgrB,
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Verify both start as invalid
 	require.False(t, authMgrA.IsValid())
@@ -447,12 +398,12 @@ func TestIsolation_HeartbeatSkipsInvalidAuthClusters(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Track emitted events
 	emittedEvents := make(map[string][]ClusterHealthEvent)
 	var eventsMu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
 		if len(args) > 0 {
@@ -464,10 +415,9 @@ func TestIsolation_HeartbeatSkipsInvalidAuthClusters(t *testing.T) {
 
 	// Create auth manager in invalid state
 	invalidAuthMgr := authstate.New(authstate.Config{MaxAttempts: 0})
-	invalidAuthMgr.ReportFailure("auth failure")
+	reportTestAuthFailure(invalidAuthMgr, "auth failure")
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-healthy": {
 			meta:   ClusterMeta{ID: "cluster-healthy", Name: "Healthy Cluster"},
 			client: createHealthyClient(),
@@ -478,8 +428,7 @@ func TestIsolation_HeartbeatSkipsInvalidAuthClusters(t *testing.T) {
 			client:      createHealthyClient(), // Would be healthy if auth was valid
 			authManager: invalidAuthMgr,
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Run heartbeat
 	app.ClusterRuntime.runHeartbeatIteration()

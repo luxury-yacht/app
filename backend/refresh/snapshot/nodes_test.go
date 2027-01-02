@@ -447,3 +447,44 @@ func TestNodeQueryReportsThePodSourceOnlyWhenPodsAreDenied(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeListsReportOnlyActualListFailuresWithoutWatch(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		denied  string
+		pending bool
+	}{
+		{name: "watch unavailable"},
+		{name: "watch still pending", pending: true},
+		{name: "one Pod list forbidden", denied: "west"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := domain.New()
+			client := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}})
+			client.PrependReactor("list", "pods", func(a ktesting.Action) (bool, runtime.Object, error) {
+				if a.GetNamespace() == tc.denied {
+					return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", nil)
+				}
+				return false, nil, nil
+			})
+			require.NoError(t, RegisterNodeDomainList(reg, client, []string{"east", "west"}, nil, nil, nil))
+			service := NewServiceWithPermissions(reg, nil, ClusterMeta{ClusterID: "c1", ClusterName: "test"}, nil)
+			defer service.Retire()
+			service.WithFeedHub(&fakeFeedHub{
+				pending:   map[string]bool{"core/nodes": tc.pending},
+				readiness: map[string]refresh.ResourceReadiness{"core/nodes": refresh.ResourceReadinessUnavailable, "core/pods": refresh.ResourceReadinessUnavailable},
+			}).WithDomainReadiness(map[string]DomainReadiness{"nodes": {Blocking: []string{"core/nodes"}, Reported: []string{"core/nodes", "core/pods"}}})
+			service.syncTimeout = 50 * time.Millisecond
+			result, err := service.Build(t.Context(), "nodes", "c1|")
+			require.NoError(t, err)
+			page := result.Payload.(NodeSnapshot)
+			require.Len(t, page.Rows, 1)
+			if tc.denied == "" {
+				require.Empty(t, page.Issues)
+				return
+			}
+			require.Len(t, page.Issues, 1)
+			require.Equal(t, "Pod", page.Issues[0].Kind)
+		})
+	}
+}

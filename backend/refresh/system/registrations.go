@@ -21,6 +21,7 @@ const coreNamespacesPermissionResource = "core/namespaces"
 
 // registrationDeps bundles dependencies needed to register refresh domains.
 type registrationDeps struct {
+	views            snapshot.RelationshipViews
 	registry         *domain.Registry      // Domain registry for managing domain lifecycles
 	permissionGrants *permissions.Grants   // List/watch checks the generation records
 	runtimePerms     *permissions.Checker  // The checker serve-time permission checks use
@@ -115,7 +116,12 @@ func (r domainRegistrationRunner) registerPermissionDenied(ctx context.Context, 
 	if r.checker == nil || registration.skipRuntimePolicy {
 		return false, nil
 	}
-	decision, err := r.access.Check(ctx, registration.name, r.checker)
+	check := r.access.Check
+	if registration.listWatch != nil && registration.listWatch.registerFallback != nil {
+		// Let the gate choose the source before requiring a watch grant.
+		check = r.access.CheckDirectList
+	}
+	decision, err := check(ctx, registration.name, r.checker)
 	if err != nil || decision.Allowed {
 		return false, nil
 	}
@@ -214,27 +220,31 @@ func (c *permissionRequestCollector) addRegistration(registration domainRegistra
 	}
 }
 
-// domainReadinessResources returns, per registered domain, the canonical
-// resource keys (permissions.ResourceKey format) whose reflectors must settle
-// before the domain's snapshots build. The set is the union of the shared
-// permission composition (runtime + stream) and the registration's own
-// gate/preflight checks — every place a domain already declares the resources
-// it reads. A feed-independent domain maps to an empty set and never waits.
+// Report every feed a domain reads. Optional joins never block a build,
+// even when the stream or registration also declares the resource.
 // TestEveryDomainDeclaresItsFeedReadiness keeps every domain declared.
-func domainReadinessResources(registrations []domainRegistration) map[string][]string {
+func domainReadinessResources(registrations []domainRegistration) map[string]snapshot.DomainReadiness {
 	compositions := domainpermissions.CompositionByDomain()
-	result := make(map[string][]string, len(registrations))
+	result := make(map[string]snapshot.DomainReadiness, len(registrations))
 	for _, registration := range registrations {
 		resources := make(readinessResourceSet)
-		if composition, ok := compositions[registration.name]; ok {
-			resources.addComposition(composition.Runtime)
-			resources.addComposition(composition.Stream)
-		}
+		composition := compositions[registration.name]
+		resources.addComposition(composition.Runtime)
+		resources.addComposition(composition.Stream)
+		resources.addComposition(composition.Optional)
 		resources.addRegistration(registration)
 		if len(resources) == 0 && !registration.feedIndependent {
 			continue
 		}
-		result[registration.name] = resources.sorted()
+		reported := resources.sorted()
+		if composition.OptionalWatch {
+			// Direct LIST is available even during the initial reflector sync.
+			clear(resources)
+		}
+		for _, resource := range composition.Optional {
+			delete(resources, permissions.ResourceKey(resource.Group, resource.Resource))
+		}
+		result[registration.name] = snapshot.DomainReadiness{Blocking: resources.sorted(), Reported: reported}
 	}
 	return result
 }
@@ -297,12 +307,10 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 	runtimeAccess := domainpermissions.NewRuntimeAccess()
 
 	callbacks := map[string]domainRegistration{
-		// Unscoped: fail fast on missing list permission — a restricted user
-		// gets an explicit permission-denied snapshot (the sidebar renders
-		// "You do not have permission to list namespaces." plus the scope
-		// editor) instead of an empty list. Scoped
-		// (cfg.AllowedNamespaces non-empty, docs/architecture/namespace-scope.md):
-		// rows are synthesized from the configured names, so the domain
+		// Unscoped discovery requires both LIST and WATCH. On denial the
+		// sidebar offers the scope editor instead of showing an empty list.
+		// With a namespace scope (docs/architecture/namespace-scope.md),
+		// rows come from the configured names, so the domain
 		// needs no cluster permission at all — it registers directly, with
 		// the runtime policy exempted to match its permissionless data
 		// source.
@@ -344,6 +352,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 				return snapshot.RegisterClusterOverviewDomainList(
 					deps.registry,
 					deps.cfg.KubernetesClient,
+					deps.cfg.AllowedNamespaces,
 					deps.metricsProvider,
 					deps.serverHost,
 				)
@@ -392,6 +401,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 				return snapshot.RegisterNodeDomainList(
 					deps.registry,
 					deps.cfg.KubernetesClient,
+					deps.cfg.AllowedNamespaces,
 					deps.metricsProvider,
 					deps.ingestManager,
 					deps.bell,
@@ -474,6 +484,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 					},
 					clusterMeta,
 					deps.ingestManager,
+					deps.views.ScaleTargets,
 					deps.bell,
 				)
 			},
@@ -519,6 +530,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 					allowed,
 					clusterMeta,
 					deps.ingestManager,
+					deps.views.ServiceEndpoints,
 					deps.bell,
 				)
 			},
@@ -590,14 +602,15 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 			return err
 		}),
 		"object-map": directRegistration("object-map", func() error {
-			return snapshot.RegisterObjectMapDomain(
-				deps.registry,
-				snapshot.ObjectMapDomainConfig{
-					Permissions:    deps.permissionGrants,
-					CatalogService: deps.cfg.ObjectCatalogService, IngestSource: deps.ingestManager,
-					AllowedNamespaces: deps.cfg.AllowedNamespaces, HelmManifests: helmProvider,
-				},
-			)
+			cfg := snapshot.ObjectMapDomainConfig{
+				CatalogService:    deps.cfg.ObjectCatalogService,
+				AllowedNamespaces: deps.cfg.AllowedNamespaces,
+				HelmManifests:     helmProvider,
+			}
+			if deps.ingestManager != nil {
+				cfg.IngestSource = deps.ingestManager
+			}
+			return snapshot.RegisterObjectMapDomain(deps.registry, cfg)
 		}),
 		"object-maintenance": feedIndependentRegistration("object-maintenance", func() error {
 			return snapshot.RegisterNodeMaintenanceDomain(deps.registry, deps.cfg.NodeMaintenanceStore)
@@ -670,6 +683,7 @@ func clusterAttentionRegistration(deps registrationDeps, access domainpermission
 				snapshot.ClusterMeta{ClusterID: deps.cfg.ClusterID, ClusterName: deps.cfg.ClusterName},
 				deps.ingestManager,
 				snapshot.ClusterAttentionOptions{
+					ServiceEndpoints:    deps.views.ServiceEndpoints,
 					IgnoreRules:         deps.cfg.AttentionIgnoreRules,
 					IgnoredObjectPruner: deps.cfg.AttentionIgnoredObjectPruner,
 					CatalogService:      deps.cfg.ObjectCatalogService,

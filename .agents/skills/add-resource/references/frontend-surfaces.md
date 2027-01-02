@@ -19,8 +19,8 @@ owns how descriptors and detail sections work.
 - Panel tabs, logs, metrics, list navigation, and display names come from the kind's
   descriptor facets
   ([registry](../../../../docs/architecture/resource-kind-registry.md#agent-contract)).
-- When an action needs different verbs, subresources, or targets, change
-  `useObjectPanelCapabilities.ts` and the backend permission and action path together
-  ([permissions](../../../../docs/architecture/permissions.md)).
+- For menu actions, follow the [shared action path](../../../../docs/architecture/ownership.md#add-an-object-action)
+  from the backend permission template through the controller. Check
+  `useObjectPanelCapabilities.ts` for [panel-specific gates](../../../../docs/architecture/permissions.md#object-actions).
 - YAML, apply, navigation, and actions use the panel object's full identity, never one
   rebuilt from display labels ([yaml-editing](../../../../docs/architecture/yaml-editing.md)).

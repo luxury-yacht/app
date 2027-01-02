@@ -101,16 +101,7 @@ func (a *RefreshCoordinator) objectCatalogServiceForCluster(clusterID string) *o
 	if a == nil {
 		return nil
 	}
-	a.objectCatalogMu.Lock()
-	defer a.objectCatalogMu.Unlock()
-	if clusterID == "" {
-		return nil
-	}
-	entry := a.objectCatalogEntries[clusterID]
-	if entry == nil {
-		return nil
-	}
-	return entry.service
+	return a.resourceProjection.objectCatalogServiceForCluster(clusterID)
 }
 
 // ensureObjectCatalogForCluster makes the object catalog part of the live-tier
@@ -359,41 +350,18 @@ func (a *RefreshCoordinator) storeObjectCatalogEntry(clusterID string, entry *ob
 	if clusterID == "" || entry == nil {
 		return
 	}
-	a.objectCatalogMu.Lock()
-	if a.objectCatalogEntries == nil {
-		a.objectCatalogEntries = make(map[string]*objectCatalogEntry)
-	}
-	previous := a.objectCatalogEntries[clusterID]
-	a.objectCatalogEntries[clusterID] = entry
-	a.resourceProjection.publishCatalogEntry(clusterID, entry)
-	a.objectCatalogMu.Unlock()
+	previous := a.resourceProjection.publishCatalogEntry(clusterID, entry)
 	if previous != entry {
 		a.stopObjectCatalogEntry(previous)
 	}
 }
 
 func (a *RefreshCoordinator) clearObjectCatalogEntries() []*objectCatalogEntry {
-	a.objectCatalogMu.Lock()
-	entries := make([]*objectCatalogEntry, 0, len(a.objectCatalogEntries))
-	for _, entry := range a.objectCatalogEntries {
-		entries = append(entries, entry)
-	}
-	a.objectCatalogEntries = make(map[string]*objectCatalogEntry)
-	a.resourceProjection.clearCatalogEntries()
-	a.objectCatalogMu.Unlock()
-	return entries
+	return a.resourceProjection.sessions.catalogs(true)
 }
 
 func (a *RefreshCoordinator) removeObjectCatalogEntry(clusterID string, owner *system.Subsystem) *objectCatalogEntry {
-	a.objectCatalogMu.Lock()
-	defer a.objectCatalogMu.Unlock()
-	entry := a.objectCatalogEntries[clusterID]
-	if owner != nil && (entry == nil || entry.owner != owner) {
-		return nil
-	}
-	delete(a.objectCatalogEntries, clusterID)
-	a.resourceProjection.removeCatalogEntry(clusterID)
-	return entry
+	return a.resourceProjection.sessions.replaceCatalog(clusterID, owner, nil)
 }
 
 func (a *RefreshCoordinator) stopObjectCatalogEntry(entry *objectCatalogEntry) {
@@ -427,19 +395,7 @@ func (a *RefreshCoordinator) waitForObjectCatalogDone(entry *objectCatalogEntry)
 }
 
 func (a *RefreshCoordinator) snapshotObjectCatalogEntries() []*objectCatalogEntry {
-	a.objectCatalogMu.Lock()
-	defer a.objectCatalogMu.Unlock()
-	entries := make([]*objectCatalogEntry, 0, len(a.objectCatalogEntries))
-	for _, entry := range a.objectCatalogEntries {
-		entries = append(entries, entry)
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i] == nil || entries[j] == nil {
-			return entries[i] != nil
-		}
-		return entries[i].meta.ID < entries[j].meta.ID
-	})
-	return entries
+	return a.resourceProjection.snapshotObjectCatalogEntries()
 }
 
 // catalogNamespaceGroups returns per-cluster namespace listings for catalog snapshots.

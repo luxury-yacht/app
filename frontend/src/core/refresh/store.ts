@@ -20,13 +20,6 @@ export interface DomainSnapshotState<TPayload> {
   version?: number;
   sourceVersion?: string;
   sourceVersions?: Partial<Record<RefreshSourceClock, string>>;
-  // Doorbell clock values, written ONLY by the stream manager
-  // (bumpSourceVersionOnly) and never by payload applies — the structural
-  // guarantee that signal-driven refetch keys move exactly when a doorbell
-  // delivers them. Payload applies own sourceVersions (the backend back-fills
-  // an object clock into every snapshot, so sourceVersions churn on every
-  // fetch and CANNOT be a signal key — that was the echo-refetch bug).
-  signalVersions?: Partial<Record<RefreshSourceClock, string>>;
   // The backend refused this scope for lack of RBAC permission (typed 403).
   // Background refetches skip denied scopes until manual refresh or the owning
   // cluster's auth/scope/permission recovery starts a new permission epoch.
@@ -34,19 +27,6 @@ export interface DomainSnapshotState<TPayload> {
   permissionDenied?: boolean;
   checksum?: string;
   etag?: string;
-  // Retained for stream diagnostics/backward-compatible tests only. Query-backed
-  // table identity no longer reads it; sourceVersion is the live-data token.
-  streamRevision?: number;
-  // Increments once when a live subscription becomes trusted on a connection
-  // (ACK, initial RESET, or delivery). Query-backed tables include this in
-  // their lifecycle identity so the post-ack page closes the subscribe/query
-  // race without retaining the bounded base-scope snapshot.
-  streamAcknowledgedVersion?: number;
-  // Increments when the refresh scheduler needs a query-only consumer to
-  // re-read its current page. This keeps fallback polling and manual global
-  // refreshes from materializing a bounded base-scope snapshot that no
-  // mounted consumer retains.
-  queryReconcileVersion?: number;
   lastUpdated?: number;
   lastManualRefresh?: number;
   lastAutoRefresh?: number;
@@ -224,23 +204,35 @@ export const resetAllScopedDomainStates = <K extends RefreshDomain>(domain: K): 
   publishScopedDomainStates(domain, {});
 };
 
-/** Resets denied snapshots only for the cluster whose permission epoch changed. */
-export const resetPermissionDeniedScopedDomainStates = (clusterId: string): void => {
-  if (!clusterId.trim()) {
-    return;
-  }
-  const denied: Array<{ domain: RefreshDomain; scope: string }> = [];
-  for (const [domain, scopes] of Object.entries(state.scopedDomains)) {
-    for (const [scope, snapshot] of Object.entries(
-      scopes as Record<string, DomainSnapshotState<unknown>>
-    )) {
-      if (snapshot.permissionDenied && parseClusterScope(scope).clusterId === clusterId) {
-        denied.push({ domain: domain as RefreshDomain, scope });
-      }
+// Evict retained and active pages in a single publication. A subscriber
+// must never be able to reattach to another page from the revoked scope.
+export const resetClusterSnapshots = (remove: (clusterId: string) => boolean): void => {
+  const scopedDomains = { ...state.scopedDomains };
+  const scopedDomainEntries = { ...state.scopedDomainEntries };
+  let changed = false;
+  for (const domain of Object.keys(scopedDomainEntries) as RefreshDomain[]) {
+    const entries = scopedDomainEntries[domain];
+    if (!entries) {
+      continue;
+    }
+    const retained = entries.filter(([scope]) => {
+      const { clusterId } = parseClusterScope(scope);
+      return !clusterId || !remove(clusterId);
+    });
+    if (retained.length === entries.length) {
+      continue;
+    }
+    changed = true;
+    if (retained.length) {
+      Object.assign(scopedDomains, { [domain]: Object.fromEntries(retained) });
+      Object.assign(scopedDomainEntries, { [domain]: retained });
+    } else {
+      delete scopedDomains[domain];
+      delete scopedDomainEntries[domain];
     }
   }
-  for (const entry of denied) {
-    resetScopedDomainState(entry.domain, entry.scope);
+  if (changed) {
+    publishState({ ...state, scopedDomains, scopedDomainEntries });
   }
 };
 

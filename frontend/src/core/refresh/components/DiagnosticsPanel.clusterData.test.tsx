@@ -4,7 +4,7 @@
  * The Diagnostics panel's Cluster Data tab lists every refresh scope the app
  * holds, grouped under its cluster: whether the cluster is the visible one,
  * the scope's count, its joined metrics freshness, the backend's snapshot
- * telemetry for that exact scope, its stream health and fallback polls, and
+ * telemetry for that exact scope, its exact result subscription, and
  * only the table scopes still in use. Runs in the full app over a faked
  * backend (test-utils/appState) with the real refresh orchestrator, store, and
  * streams; the panel opens from the native menu's toggle-diagnostics event.
@@ -16,6 +16,7 @@
 
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { refreshOrchestrator } from '@/core/refresh/orchestrator';
 import {
   makeCatalogSnapshotPayload,
   makeClusterConfigSnapshotPayload,
@@ -185,7 +186,7 @@ afterEach(() => {
 
 describe('DiagnosticsPanel Cluster Data', () => {
   // Usage is joined onto the base payloads at serve, so each base row reports
-  // the poller freshness its own payload carries; pod rows point at the join.
+  // the poller freshness its own payload carries.
   it('reports each base domain’s joined metrics freshness on its own row', async () => {
     const nodesScope = buildClusterRefreshScope('nodes', dev.clusterId);
     const workloadsScope = buildRefreshScope('namespace-workloads', {
@@ -222,7 +223,14 @@ describe('DiagnosticsPanel Cluster Data', () => {
         },
       })
     );
-    app.snapshots.serve('pods', podsScope, makePodSnapshotPayload(identity(dev)));
+    app.snapshots.serve(
+      'pods',
+      podsScope,
+      makePodSnapshotPayload({
+        ...identity(dev),
+        metrics: { stale: false, successCount: 9, failureCount: 0 },
+      })
+    );
     await start();
     await view.lease(
       { domain: 'nodes', scope: nodesScope },
@@ -235,7 +243,7 @@ describe('DiagnosticsPanel Cluster Data', () => {
     expect((await detailsOf(rowOf('Cluster Overview'))).Metrics).toBe('OK (5 polls)');
     expect((await detailsOf(rowOf('Nodes'))).Metrics).toBe('Unavailable (2 fails)');
     expect((await detailsOf(rowOf('Workloads'))).Metrics).toBe('Error (1 fails)');
-    expect((await detailsOf(rowOf('ObjPanel - Pods - team-a'))).Metrics).toBe('N/A');
+    expect((await detailsOf(rowOf('ObjPanel - Pods - team-a'))).Metrics).toBe('OK (9 polls)');
     // A cluster-wide scope names its cluster; a namespace scope names only the
     // namespace, under its cluster's group.
     expect(rowOf('Nodes')).toMatchObject({
@@ -340,7 +348,7 @@ describe('DiagnosticsPanel Cluster Data', () => {
     );
   });
 
-  // The backend reports telemetry per (domain, cluster, scope); Browse's live
+  // The backend reports telemetry per (domain, cluster, scope); Browse's page
   // catalog scope and its metadata query share a domain, so each row must
   // carry its own scope's figures.
   it('joins the backend’s snapshot telemetry onto the row of exactly that scope', async () => {
@@ -363,7 +371,10 @@ describe('DiagnosticsPanel Cluster Data', () => {
       browseScopes.find((scope) => scope.startsWith(`${dev.clusterId}|limit=1&`)),
       'expected Browse’s metadata query'
     );
-    const liveScope = buildClusterRefreshScope('catalog', dev.clusterId);
+    const liveScope = requireValue(
+      browseScopes.find((scope) => scope !== metadataScope),
+      'expected Browse’s page query'
+    );
     const namespacesScope = buildClusterRefreshScope('namespaces', dev.clusterId);
     app.snapshots.telemetry(
       makeTelemetrySummary({
@@ -413,16 +424,12 @@ describe('DiagnosticsPanel Cluster Data', () => {
     expect(live.error).toContain('catalog read failed');
     expect(metadata.activity).toBe('7✓ 0✗ 20 ms');
     expect(metadata.error).not.toContain('catalog read failed');
-    expect((await detailsOf(live)).Role).toBe('Live Scope');
+    expect((await detailsOf(live)).Role).toBe('Page Query');
     expect((await detailsOf(metadata)).Role).toBe('Metadata');
     expect((await detailsOf(rowOf('Namespaces', namespacesScope)))['Sync wait']).toBe('1500 ms');
   });
 
-  // A query-backed table never reads its live scope's snapshot, so that scope
-  // stays idle while its stream serves the table; it is in use and listed.
-  // The table's page queries are transient and never listed, and once the
-  // user leaves, the idle scope with no stream is no longer in use.
-  it('lists a table’s live scope while its stream serves it, never its page queries', async () => {
+  it('lists a table’s exact page subscription until the user leaves the table', async () => {
     vi.useFakeTimers();
     app.serveTable(dev, 'nodes');
     app.serveTable(dev, 'pods');
@@ -446,22 +453,23 @@ describe('DiagnosticsPanel Cluster Data', () => {
 
     await view.goTo({ clusterView: 'nodes' });
 
-    expect(
-      app.snapshots.reads('nodes').some((read) => read.scope.startsWith(`${nodesScope}?`))
-    ).toBe(true);
+    const page = requireValue(
+      app.snapshots.reads('nodes').find((read) => read.scope.startsWith(`${nodesScope}?`)),
+      'expected the Nodes page'
+    );
+    await act(async () => releasePage());
+    await app.settle();
     expect(
       scopeRows()
         .filter((row) => row.domain === 'Nodes')
         .map((row) => row.key)
-    ).toEqual([shownScope(nodesScope)]);
-    expect((await detailsOf(rowOf('Nodes'))).Role).toBe('Live Scope');
-
-    await act(async () => releasePage());
+    ).toEqual([shownScope(page.scope)]);
+    expect((await detailsOf(rowOf('Nodes'))).Role).toBe('Table Query');
     await view.goTo({ namespace: 'team-a', view: 'pods' });
     expect(scopeRows().map((row) => row.domain)).toContain('ObjPanel - Pods - team-a');
 
     await view.goTo({ clusterView: 'overview' });
-    // A released stream closes after the unsubscribe debounce (resourceStreamManager.ts).
+    // Let the unmounted table release its query.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
@@ -507,41 +515,53 @@ describe('DiagnosticsPanel Cluster Data', () => {
     });
   });
 
-  // A scope whose stream has not synchronized is not an error: its Health
-  // reads degraded, its polls run as the stream's fallback and are counted,
-  // and it reads healthy once the stream synchronizes.
-  it('shows a stream that is not delivering on its row and counts the polls it falls back to', async () => {
+  it('reports a server schedule only while an exact periodic result is leased', async () => {
+    const domain = 'object-maintenance';
+    const scope = buildClusterRefreshScope(domain, dev.clusterId);
+    app.snapshots.serve(domain, scope, { ...identity(dev), drains: [] });
+    await start();
+    const releaseSelector = await view.lease({ domain, scope, demand: 'query' });
+    expect(refreshOrchestrator.getPollingStatus(domain, scope).state).toBe('off');
+    expect(app.snapshots.reads(domain)).toHaveLength(0);
+    const releaseResult = await view.lease({ domain, scope, demand: 'snapshot' });
+    expect(refreshOrchestrator.getPollingStatus(domain, scope).state).toBe('scheduled');
+    expect(app.snapshots.reads(domain)).toHaveLength(1);
+    await releaseResult();
+    expect(refreshOrchestrator.getPollingStatus(domain, scope).state).toBe('off');
+    await releaseSelector();
+  });
+
+  it('reports an unconfirmed subscription without inventing fallback polls', async () => {
     vi.useFakeTimers();
     const configScope = buildClusterRefreshScope('cluster-config', dev.clusterId);
+    let release: () => void = () => undefined;
     app.snapshots.serve(
       'cluster-config',
       configScope,
       makeClusterConfigSnapshotPayload(identity(dev))
+    );
+    app.snapshots.respond(({ domain }) =>
+      domain === 'cluster-config'
+        ? new Promise<undefined>((resolve) => {
+            release = () => resolve(undefined);
+          })
+        : undefined
     );
     await start();
     await view.lease({ domain: 'cluster-config', scope: configScope });
     await openClusterData();
 
     expect(rowOf('Cluster Config')).toMatchObject({ health: 'degraded', error: '-' });
-    expect(rowOf('Cluster Config').healthTooltip).toContain('awaiting updates');
+    expect(rowOf('Cluster Config').healthTooltip).toContain('awaiting acknowledgement');
+    expect(await detailsOf(rowOf('Cluster Config'))).not.toHaveProperty('Fallbacks');
 
+    await act(async () => release());
+    await app.settle();
+    expect(rowOf('Cluster Config').health).toBe('healthy');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31_000);
     });
-
-    const fallbackPolls = app.snapshots.reads('cluster-config').length - 1;
-    expect(fallbackPolls).toBeGreaterThan(0);
-    expect(await detailsOf(rowOf('Cluster Config'))).toMatchObject({
-      Mode: 'polling (fallback)',
-      Fallbacks: String(fallbackPolls),
-    });
-
-    await act(async () => {
-      app.streams.acknowledge('cluster-config', configScope);
-    });
-    await app.settle();
-
-    expect(rowOf('Cluster Config').health).toBe('healthy');
+    expect(app.snapshots.reads('cluster-config')).toHaveLength(1);
   });
 
   // Each cluster has its own container-logs socket; one cluster's socket

@@ -13,6 +13,7 @@
 package streamspec
 
 import (
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -33,15 +34,9 @@ type Descriptor struct {
 	// manager handles only metav1.Object.
 	StreamRow func(meta streamrows.ClusterMeta, obj metav1.Object) any
 
-	// AggregateRow projects one object into the compact, kind-owned facts used by
-	// cross-object snapshot aggregates. It is retained independently of StreamRow,
-	// whose Table half is normally dropped after sink fan-out for ingest-owned kinds.
-	AggregateRow func(obj metav1.Object) any
-
-	// PracticesRow projects one object into what the Best Practices view reads
-	// from it (a PodDisruptionBudget's pod selector). It is retained and
-	// spilled like AggregateRow.
-	PracticesRow func(obj metav1.Object) any
+	// ProjectFacts supplies the kind's retained observation shared by every
+	// join and aggregate. A kind with no additional facts leaves it nil.
+	ProjectFacts func(obj metav1.Object) observation.Value
 }
 
 // GVR returns the descriptor's GroupVersionResource. It is the single source the

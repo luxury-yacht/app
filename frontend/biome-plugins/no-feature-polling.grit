@@ -1,0 +1,84 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// A feature can rename an imported broker operation or pass a scoped read
+// through its own callback. UI clocks and animation timers are valid.
+pattern readsData() {
+  or {
+    contains or {
+      identifier() as $read,
+      member_expression(property=$read)
+    } where {
+      or {
+        $read <: r"^(?:(?:refresh|refetch|fetch|poll|load)(?:[A-Z].*)?|request(?:Refresh(?:Domain(?:State)?)?|Data|AppState|ContextRefresh)|query(?:(?:Cluster|Namespaces?)?Permissions|PermissionChecks))$",
+        $program <: contains `import { $imports } from $module` where {
+          $module <: r".*/(?:data-access|app-state-access)(?:/(?:index|readers|dataAccess|appStateAccess))?(?:\.[jt]s)?['\"]$",
+          $imports <: contains $read
+        }
+      },
+      // Local clocks update labels without requesting any data.
+      $program <: not contains or {
+        `const $read = Date.now`,
+        `const $read = () => $set(Date.now())`
+      }
+    },
+    or { contains call_expression(function=$reader), r"^read\w+$" as $reader } where {
+      $reader <: r"^(?:(?:dataAccess|appStateAccess)\.)?read(?:App|Catalog|Cluster|Container|Cost|Hydrated|Kind|Kube|Local|Named|Node|Object|Panel|Pod|Port|Query|Revision|Runtime|Shell|Target|Themes|Workload|Zoom).*"
+    },
+    `() => $reader($target, $...)` where { $reader <: r"^read[A-Z].*" }
+  }
+}
+
+pattern pollsData() {
+  or {
+    readsData(),
+    r"^\w+$" as $name where {
+      $program <: contains or {
+        `const $name = $body`,
+        `function $name($...) { $body }`,
+        `async function $name($...) { $body }`
+      },
+      $body <: readsData()
+    }
+  }
+}
+
+or {
+  or {
+    `setInterval($callback, $...)`,
+    `$receiver.setInterval($callback, $...)`,
+    `$receiver['setInterval']($callback, $...)`
+  } where { $callback <: pollsData() },
+  or {
+    `const $bindings = $clock` where {
+      $bindings <: r"(?s)^\{.*",
+      $bindings <: contains r"^setInterval\s*:\s*(\w+)$"($alias)
+    },
+    `const $alias = $clock.setInterval.bind($...)`,
+    `const $alias = $clock.setInterval`,
+    `const $alias = setInterval`
+  } where {
+    $program <: contains `$alias($callback, $...)`,
+    $callback <: pollsData()
+  },
+  // A timeout is a poll only if the callback reschedules itself. Leave
+  // ordinary debounced searches and other one-off reads alone.
+  or {
+    `setTimeout($continuation, $...)`,
+    `$receiver.setTimeout($continuation, $...)`
+  } as $timeout where {
+    $timeout <: within or {
+      `const $next = $body`,
+      `function $next($...) { $body }`,
+      `async function $next($...) { $body }`
+    },
+    $continuation <: or { $next, contains `$next($...)` },
+    $body <: readsData()
+  }
+} as $timer where {
+  register_diagnostic(
+    span = $timer,
+    message = "Use useRefreshDomainHandle or a dataAccess lease. The cluster schedules periodic reads.",
+    severity = "error"
+  )
+}

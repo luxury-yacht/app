@@ -41,6 +41,7 @@ import type {
   ObjectActionPermissionStatuses,
   PermissionStatus,
 } from '@shared/actions/objectActionPolicy';
+import { runningActionKey } from '@shared/actions/runningActionKey';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import ConfirmationModal, {
   type ConfirmationModalTargetDetail,
@@ -61,7 +62,7 @@ import {
 } from '@shared/hooks/useObjectActions';
 import { lookupKindFacets, offersYamlTab } from '@shared/kinds/kindFacets';
 import { buildCanonicalObjectRowKey } from '@shared/utils/objectIdentity';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   type PermissionCheck,
   type PermissionMap,
@@ -70,7 +71,10 @@ import {
 } from '@/core/capabilities';
 import { useClusterNameResolver } from '@/core/cluster-workspace/useClusterWorkspace';
 import { usePanelWindowRole } from '@/core/panel-windows/PanelWindowRoleContext';
-import { usePanelMutationGuard } from '@/core/panel-windows/usePanelMutationGuard';
+import {
+  usePanelMutationGuard,
+  usePendingConfirmation,
+} from '@/core/panel-windows/usePanelMutationGuard';
 import type { KubernetesObjectReference } from '@/types/view-state';
 import { errorHandler } from '@/utils/errorHandler';
 
@@ -513,12 +517,16 @@ const buildNavigationHandlers = ({
 interface ActionExecutionOptions {
   object: ObjectActionData;
   action: string;
-  // null when the panel's mutation guard held the action back.
-  execute: () => Promise<ObjectActionResponse | null>;
+  execute: () => Promise<ObjectActionResponse>;
   onAfterAction: ObjectActionControllerOptions['onAfterAction'];
   onSettled?: () => void;
   resolveClusterName: (clusterId: string) => string | undefined;
 }
+
+const actionContext = (
+  action: string,
+  { clusterId, group, version, kind, namespace, name }: ObjectActionData
+) => ({ action, clusterId, group, version, kind, namespace: namespace ?? '', name });
 
 const executeObjectAction = async ({
   object,
@@ -540,39 +548,14 @@ const executeObjectAction = async ({
       errorHandler.warn(`On cluster ${cluster}: ${response.warning}`, {
         title: 'Completed with warnings',
         autoDismiss: false,
-        context: { action, clusterId: object.clusterId, kind: object.kind, name: object.name },
+        context: actionContext(action, object),
       });
     }
   } catch (error) {
-    errorHandler.handle(error, { action, kind: object.kind, name: object.name });
+    errorHandler.handle(error, actionContext(action, object));
   } finally {
     onSettled?.();
   }
-};
-
-const runningActionKey = (action: ConfirmedAction, object: ObjectActionData): string =>
-  `${action}:${buildCanonicalObjectRowKey(object)}`;
-
-/**
- * Runs confirmed actions and says which are still running. An action can take
- * minutes (a Helm chart hook) and its dialog can be closed and opened again
- * meanwhile, so the running state belongs to the object and not to the dialog.
- */
-const useConfirmedActions = () => {
-  const [running, setRunning] = useState<ReadonlySet<string>>(() => new Set());
-  const runConfirmedAction = useCallback(
-    async (options: ActionExecutionOptions & { action: ConfirmedAction }): Promise<void> => {
-      const key = runningActionKey(options.action, options.object);
-      setRunning((current) => new Set(current).add(key));
-      try {
-        await executeObjectAction(options);
-      } finally {
-        setRunning((current) => new Set([...current].filter((entry) => entry !== key)));
-      }
-    },
-    []
-  );
-  return { running, runConfirmedAction };
 };
 
 /** Closes the dialog of a finished action, unless it now asks about another object. */
@@ -594,7 +577,7 @@ interface DefaultHandlerSetters {
   setPortForwardTarget: (target: PortForwardTarget) => void;
   setFileCopyTarget: (target: FileCopyTarget) => void;
   setTriggerTarget: (object: ObjectActionData) => void;
-  executeMutation: (execute: () => Promise<unknown>) => Promise<unknown>;
+  executeMutation: ReturnType<typeof usePanelMutationGuard>['executeMutation'];
   resolveClusterName: (clusterId: string) => string | undefined;
 }
 
@@ -619,14 +602,16 @@ const buildDefaultActionHandlers = (
       }),
     onScaleToZero: () => setters.setScaleConfirmation({ object, replicas: 0 }),
     onResumeFromZero: () =>
-      setters.executeMutation(() =>
-        executeObjectAction({
-          object,
-          action: 'scale',
-          execute: () => runObjectScale(actionTargetFor(object, 'scale'), 1),
-          onAfterAction,
-          resolveClusterName: setters.resolveClusterName,
-        })
+      setters.executeMutation(
+        () =>
+          executeObjectAction({
+            object,
+            action: 'scale',
+            execute: () => runObjectScale(actionTargetFor(object, 'scale'), 1),
+            onAfterAction,
+            resolveClusterName: setters.resolveClusterName,
+          }),
+        runningActionKey('scale', object)
       ),
     onDelete: () => setters.setDeleteTarget(object),
     onPortForward: () => {
@@ -635,11 +620,7 @@ const buildDefaultActionHandlers = (
           setters.resolveClusterName(object.clusterId) ?? object.clusterName ?? object.clusterId;
         setters.setPortForwardTarget(portForwardTargetFor(object, clusterName));
       } catch (error) {
-        errorHandler.handle(error, {
-          action: 'portForward',
-          kind: object.kind,
-          name: object.name,
-        });
+        errorHandler.handle(error, actionContext('portForward', object));
       }
     },
     onCopyFiles: () => setters.setFileCopyTarget(fileCopyTargetFor(object)),
@@ -657,14 +638,16 @@ const buildDefaultActionHandlers = (
     onSuspendToggle: () => {
       const isSuspended = object.status === 'Suspended';
       const action = isSuspended ? 'resume' : 'suspend';
-      return setters.executeMutation(() =>
-        executeObjectAction({
-          object,
-          action,
-          execute: () => runCronJobSuspend(actionTargetFor(object, action), !isSuspended),
-          onAfterAction,
-          resolveClusterName: setters.resolveClusterName,
-        })
+      return setters.executeMutation(
+        () =>
+          executeObjectAction({
+            object,
+            action,
+            execute: () => runCronJobSuspend(actionTargetFor(object, action), !isSuspended),
+            onAfterAction,
+            resolveClusterName: setters.resolveClusterName,
+          }),
+        runningActionKey(action, object)
       );
     },
   };
@@ -758,12 +741,19 @@ export const useObjectActionController = ({
     loading: false,
     error: null,
   });
-  const { executeMutation, onMutationChange: setNestedMutationInFlight } = usePanelMutationGuard(
-    panelId,
-    actionLoading
+  const mutations = usePanelMutationGuard(panelId, actionLoading);
+  const { executeMutation, beginMutation } = mutations;
+  const scalePending = useSyncExternalStore(mutations.subscribe, () =>
+    Boolean(scaleState.object && mutations.isPending(runningActionKey('scale', scaleState.object)))
   );
-
-  const { running, runConfirmedAction } = useConfirmedActions();
+  const runConfirmedAction = useCallback(
+    (options: ActionExecutionOptions & { action: ConfirmedAction }) =>
+      executeMutation(
+        () => executeObjectAction(options),
+        runningActionKey(options.action, options.object)
+      ),
+    [executeMutation]
+  );
 
   const closeScale = useCallback(() => {
     if (scaleState.loading) {
@@ -846,12 +836,12 @@ export const useObjectActionController = ({
     await runConfirmedAction({
       object,
       action: 'restart',
-      execute: () => executeMutation(() => runObjectRestart(actionTargetFor(object, 'restart'))),
+      execute: () => runObjectRestart(actionTargetFor(object, 'restart')),
       onAfterAction,
       onSettled: () => setRestartTarget(closeDialogFor(object, itself)),
       resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, resolveClusterName, restartTarget, runConfirmedAction]);
+  }, [onAfterAction, resolveClusterName, restartTarget, runConfirmedAction]);
 
   const confirmDelete = useCallback(async () => {
     const object = deleteTarget;
@@ -861,7 +851,7 @@ export const useObjectActionController = ({
     await runConfirmedAction({
       object,
       action: 'delete',
-      execute: () => executeMutation(() => runObjectDelete(actionTargetFor(object, 'delete'))),
+      execute: () => runObjectDelete(actionTargetFor(object, 'delete')),
       onAfterAction: () => {
         onAfterDelete?.(object);
         onAfterAction?.(object, 'delete');
@@ -869,14 +859,7 @@ export const useObjectActionController = ({
       onSettled: () => setDeleteTarget(closeDialogFor(object, itself)),
       resolveClusterName,
     });
-  }, [
-    deleteTarget,
-    executeMutation,
-    onAfterAction,
-    onAfterDelete,
-    resolveClusterName,
-    runConfirmedAction,
-  ]);
+  }, [deleteTarget, onAfterAction, onAfterDelete, resolveClusterName, runConfirmedAction]);
 
   const confirmTrigger = useCallback(async () => {
     const object = triggerTarget;
@@ -886,12 +869,12 @@ export const useObjectActionController = ({
     await runConfirmedAction({
       object,
       action: 'trigger',
-      execute: () => executeMutation(() => runCronJobTrigger(actionTargetFor(object, 'trigger'))),
+      execute: () => runCronJobTrigger(actionTargetFor(object, 'trigger')),
       onAfterAction,
       onSettled: () => setTriggerTarget(closeDialogFor(object, itself)),
       resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, resolveClusterName, runConfirmedAction, triggerTarget]);
+  }, [onAfterAction, resolveClusterName, runConfirmedAction, triggerTarget]);
 
   const applyScaleValue = useCallback(
     async (replicas: number) => {
@@ -899,15 +882,20 @@ export const useObjectActionController = ({
       if (!object) {
         return;
       }
-      setScaleState((previous) => ({ ...previous, loading: true, error: null }));
       try {
-        await executeMutation(() => runObjectScale(actionTargetFor(object, 'scale'), replicas));
-        onAfterAction?.(object, 'scale');
-        setScaleState({ object: null, value: 1, loading: false, error: null });
+        await executeMutation(
+          async () => {
+            setScaleState((previous) => ({ ...previous, loading: true, error: null }));
+            await runObjectScale(actionTargetFor(object, 'scale'), replicas);
+            onAfterAction?.(object, 'scale');
+            setScaleState({ object: null, value: 1, loading: false, error: null });
+          },
+          runningActionKey('scale', object)
+        );
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         setScaleState((previous) => ({ ...previous, loading: false, error: message }));
-        errorHandler.handle(error, { action: 'scale', kind: object.kind, name: object.name });
+        errorHandler.handle(error, actionContext('scale', object));
       }
     },
     [executeMutation, onAfterAction, scaleState.object]
@@ -926,13 +914,12 @@ export const useObjectActionController = ({
     await runConfirmedAction({
       object,
       action: 'scale',
-      execute: () =>
-        executeMutation(() => runObjectScale(actionTargetFor(object, 'scale'), replicas)),
+      execute: () => runObjectScale(actionTargetFor(object, 'scale'), replicas),
       onAfterAction,
       onSettled: () => setScaleConfirmation(closeDialogFor(object, (scale) => scale.object)),
       resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, resolveClusterName, runConfirmedAction, scaleConfirmation]);
+  }, [onAfterAction, resolveClusterName, runConfirmedAction, scaleConfirmation]);
 
   const requestFinalizerRemoval = useCallback(
     (
@@ -956,21 +943,13 @@ export const useObjectActionController = ({
       object,
       action: 'removeFinalizer',
       execute: () =>
-        executeMutation(() =>
-          runObjectFinalizerRemoval(actionTargetFor(object, 'remove finalizer'), finalizer, path)
-        ),
+        runObjectFinalizerRemoval(actionTargetFor(object, 'remove finalizer'), finalizer, path),
       onAfterAction,
       onSettled: () =>
         setFinalizerRemovalTarget(closeDialogFor(object, (removal) => removal.object)),
       resolveClusterName,
     });
-  }, [
-    executeMutation,
-    finalizerRemovalTarget,
-    onAfterAction,
-    resolveClusterName,
-    runConfirmedAction,
-  ]);
+  }, [finalizerRemovalTarget, onAfterAction, resolveClusterName, runConfirmedAction]);
 
   const confirmation = useMemo((): ConfirmationSpec | null => {
     if (finalizerRemovalTarget) {
@@ -1006,9 +985,11 @@ export const useObjectActionController = ({
     triggerTarget,
   ]);
 
-  const confirming =
-    confirmation !== null &&
-    running.has(runningActionKey(confirmation.action, confirmation.target));
+  const confirming = usePendingConfirmation(
+    mutations,
+    confirmation ? runningActionKey(confirmation.action, confirmation.target) : null,
+    confirmation?.onCancel
+  );
 
   const modals = useMemo(
     () => (
@@ -1035,8 +1016,12 @@ export const useObjectActionController = ({
           kind={scaleState.object?.kind ?? ''}
           name={scaleState.object?.name}
           namespace={scaleState.object?.namespace}
+          clusterName={
+            resolveClusterName(scaleState.object?.clusterId) ?? scaleState.object?.clusterId
+          }
           value={scaleState.value}
           loading={scaleState.loading}
+          pending={scalePending}
           error={scaleState.error}
           onCancel={closeScale}
           onApply={confirmScale}
@@ -1054,7 +1039,7 @@ export const useObjectActionController = ({
         <PortForwardModal
           target={portForwardTarget}
           onClose={() => setPortForwardTarget(null)}
-          onMutationChange={setNestedMutationInFlight}
+          beginMutation={beginMutation}
         />
         <FileCopyModal target={fileCopyTarget} onClose={() => setFileCopyTarget(null)} />
         {!!(rollbackTarget?.clusterId && rollbackTarget.namespace && rollbackTarget.version) && (
@@ -1067,7 +1052,7 @@ export const useObjectActionController = ({
             version={rollbackTarget.version}
             name={rollbackTarget.name}
             kind={rollbackTarget.kind}
-            onMutationChange={setNestedMutationInFlight}
+            beginMutation={beginMutation}
           />
         )}
       </>
@@ -1079,12 +1064,14 @@ export const useObjectActionController = ({
       confirmScale,
       fileCopyTarget,
       portForwardTarget,
+      resolveClusterName,
       rollbackTarget,
+      scalePending,
       scaleState.error,
       scaleState.loading,
       scaleState.object,
       scaleState.value,
-      setNestedMutationInFlight,
+      beginMutation,
     ]
   );
 

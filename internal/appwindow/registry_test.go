@@ -1,6 +1,7 @@
 package appwindow
 
 import (
+	"context"
 	"runtime"
 	"slices"
 	"testing"
@@ -17,6 +18,7 @@ type recordingLifecycleBackend struct {
 	releasedPanelReferences    []string
 	directory                  *panelwindow.WorkspaceDirectory
 	windowClusters             map[string][]string
+	seededForeground           map[string]string
 	releasedWindow             string
 	preparedWindow             string
 	savedWindow                string
@@ -57,6 +59,8 @@ func (b *recordingLifecycleBackend) WindowRuntimeReady(windowName string, _ bool
 	b.readyWindows = append(b.readyWindows, windowName)
 	return true
 }
+
+func (*recordingLifecycleBackend) AdmitWorkspaceWindow(string) {}
 
 func (b *recordingLifecycleBackend) ReleaseWorkspaceWindow(windowID string) {
 	b.releasedWindow = windowID
@@ -345,6 +349,7 @@ func TestRegistryCreatesPeersFromTheMostRecentWindowGeometry(t *testing.T) {
 	}
 	var createdOptions application.WebviewWindowOptions
 	registry := &Registry{
+		backend:   &recordingLifecycleBackend{},
 		lifecycle: lifecycle,
 		newWindow: func(options application.WebviewWindowOptions) *application.WebviewWindow {
 			createdOptions = options
@@ -384,6 +389,7 @@ func TestRegistryKeepsCascadedPeersOnTheSourceScreen(t *testing.T) {
 	}
 	var createdOptions application.WebviewWindowOptions
 	registry := &Registry{
+		backend:   &recordingLifecycleBackend{},
 		lifecycle: lifecycle,
 		newWindow: func(options application.WebviewWindowOptions) *application.WebviewWindow {
 			createdOptions = options
@@ -1199,6 +1205,14 @@ func TestApplicationQuitPreflightCancellationLeavesEveryWorkspaceOpen(t *testing
 	require.False(t, registry.PrepareApplicationQuit())
 
 	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(first.Name(), transactionID, false))
+	// A peer may already have sent its reply when the veto settles.
+	previous := transactionID
+	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(second.Name(), previous, true))
+	require.False(t, registry.PrepareApplicationQuit())
+	require.NotEqual(t, previous, transactionID)
+	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(second.Name(), previous, false))
+	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(first.Name(), transactionID, true))
+	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(second.Name(), transactionID, false))
 	require.Empty(t, closeRequests)
 	require.Equal(t, 2, registry.Count())
 }
@@ -1336,6 +1350,11 @@ func beginTestPanelWindow(t *testing.T, registry *Registry, snapshot PanelGroupS
 }
 
 func (b *recordingLifecycleBackend) StageClusterViewTransfer(source, target, clusterID string) (bool, error) {
+	defer func() {
+		directory := b.PanelWorkspaceDirectory()
+		directory.SetWindowClusters(source, b.WindowClusterIDs(source))
+		directory.SetWindowClusters(target, b.WindowClusterIDs(target))
+	}()
 	if b.windowClusters == nil {
 		return true, nil
 	}
@@ -1352,7 +1371,7 @@ func (b *recordingLifecycleBackend) CommitClusterViewTransfer(source, target, cl
 	if b.commitClusterTransferError != nil {
 		return b.commitClusterTransferError
 	}
-	if err := b.PanelWorkspaceDirectory().CommitGroupTransfer(transferID); err != nil {
+	if err := b.PanelWorkspaceDirectory().CommitViewTransfer(transferID, source, target, clusterID); err != nil {
 		return err
 	}
 	if b.windowClusters != nil {
@@ -1374,7 +1393,8 @@ func (b *recordingLifecycleBackend) CancelClusterViewTransfer(target, clusterID 
 	return nil
 }
 
-func (b *recordingLifecycleBackend) CloseClusterView(windowID, clusterID string) error {
+func (b *recordingLifecycleBackend) CloseClusterView(ctx context.Context, request panelwindow.ClusterViewClose) error {
+	windowID, clusterID := request.WindowName, request.ClusterID
 	if b.windowClusters != nil {
 		b.windowClusters[windowID] = slices.DeleteFunc(slices.Clone(b.windowClusters[windowID]), func(value string) bool { return value == clusterID })
 	}
@@ -1411,7 +1431,11 @@ func (b *recordingLifecycleBackend) WriteRestartSelectionOf(windows ...string) {
 }
 
 // A seeded window holds its clusters, as the workspace coordinator records them.
-func (b *recordingLifecycleBackend) SeedNamedWorkspaceWindow(window string, clusters []string, _ string) error {
+func (b *recordingLifecycleBackend) SeedNamedWorkspaceWindow(window string, clusters []string, visible string) error {
+	b.PanelWorkspaceDirectory().SetWindowClusters(window, clusters)
+	if b.seededForeground != nil {
+		b.seededForeground[window] = visible
+	}
 	if b.windowClusters != nil {
 		b.windowClusters[window] = clusters
 	}

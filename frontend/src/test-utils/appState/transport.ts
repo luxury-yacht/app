@@ -10,8 +10,10 @@
 import { Call, Events, Window as WailsWindow } from '@wailsio/runtime';
 import { vi } from 'vitest';
 import type * as BackendApi from '@/core/backend-api';
+import { getRefreshDomainDescriptor } from '@/core/refresh/domainRegistry';
 import { makeTelemetrySummary } from '@/core/refresh/refreshContractTestBuilders';
 import { encodeScopeSelector, parseRefreshScope } from '@/core/refresh/scopeSelector';
+import { isSupportedDomain } from '@/core/refresh/streaming/resourceStreamDomains';
 import type {
   DomainPayloadMap,
   ErrorStatus,
@@ -177,11 +179,24 @@ const createFakeRuntimeEvents = () => {
 // ---------------------------------------------------------------------------
 // Named JSON streams (refresh resource streams)
 
-type StreamFrame = Record<string, unknown>;
+type StreamFrame = Record<string, unknown> & { correlationId?: string };
 
 const RESOURCE_STREAM = 'refresh-resources';
 
+interface FakeWatch {
+  frame: StreamFrame;
+  controller: AbortController;
+  sequence: number;
+  timer?: ReturnType<typeof setInterval>;
+  failed?: boolean;
+  reading?: boolean;
+  dirty?: boolean;
+}
 class FakeStreamSocket {
+  private readonly watches = new Map<unknown, FakeWatch>();
+  private heartbeat?: ReturnType<typeof setTimeout>;
+  silent = false;
+
   readonly OPEN = 1;
   /** When set, the server acknowledges every subscription it receives. */
   autoAcknowledge = false;
@@ -191,23 +206,173 @@ class FakeStreamSocket {
   onerror: (() => void) | null = null;
   onclose: (() => void) | null = null;
   readonly sent: StreamFrame[] = [];
-  readonly close = vi.fn();
+
+  readonly close = vi.fn(() => {
+    clearTimeout(this.heartbeat);
+    for (const watch of this.watches.values()) {
+      this.cancel(watch);
+    }
+    this.readyState = 3;
+  });
   readonly name: string;
-
-  constructor(name: string) {
+  private readonly build: (request: SnapshotRequest) => Promise<Response>;
+  private readonly oversized: Set<string>;
+  constructor(
+    name: string,
+    build: (request: SnapshotRequest) => Promise<Response>,
+    oversized: Set<string>
+  ) {
     this.name = name;
+    this.build = build;
+    this.oversized = oversized;
+    if (name === RESOURCE_STREAM) {
+      this.scheduleHeartbeat();
+    }
   }
-
-  send(frame: StreamFrame): void {
+  // Keep liveness on the same clock as connection deadlines, even when
+  // a test leaves periodic snapshot intervals on real time.
+  private scheduleHeartbeat() {
+    this.heartbeat = setTimeout(() => {
+      this.scheduleHeartbeat();
+      this.deliver({ type: 'HEARTBEAT' });
+    }, 15_000);
+  }
+  private cancel(watch: FakeWatch) {
+    clearInterval(watch.timer);
+    watch.controller.abort();
+    this.watches.delete(watch.frame.queryId);
+  }
+  send(frame: StreamFrame) {
     this.sent.push(frame);
-    if (this.autoAcknowledge && frame.type === 'REQUEST') {
-      const { clusterId, domain, scope } = frame;
-      queueMicrotask(() => this.deliver({ type: 'ACK', clusterId, domain, scope }));
+    const { queryId, type, domain } = frame;
+    if (this.name !== RESOURCE_STREAM) {
+      return;
+    }
+    const old = this.watches.get(queryId);
+    if (old && type === 'CANCEL') {
+      this.cancel(old);
+    }
+    if (type !== 'WATCH' || typeof domain !== 'string' || !isSupportedDomain(domain)) {
+      return;
+    }
+    const watch: FakeWatch = { frame, controller: new AbortController(), sequence: 0 };
+    this.watches.set(queryId, watch);
+    if (this.autoAcknowledge) {
+      queueMicrotask(() => this.deliver({ ...frame, type: 'ACK' }));
+      const { timing } = getRefreshDomainDescriptor(domain);
+      if (timing.periodic) {
+        watch.timer = setInterval(() => void this.read(watch), timing.interval);
+      }
+    }
+    if (!frame.changesOnly) {
+      void this.read(watch);
+    }
+  }
+  private async read(watch: FakeWatch) {
+    if (this.oversized.has(subscriptionKey(watch.frame.domain, watch.frame.scope))) {
+      const sequence = String(++watch.sequence);
+      queueMicrotask(() =>
+        this.deliver({ ...watch.frame, type: 'RESULT', readSnapshot: true, sequence })
+      );
+      return;
+    }
+    if (watch.reading) {
+      watch.dirty = true;
+      return;
+    }
+    watch.reading = true;
+    if (watch.failed) {
+      this.deliver({ ...watch.frame, type: 'PENDING' });
+    }
+    const { signal } = watch.controller;
+    const answer = { ...watch.frame, type: 'RESULT', sequence: String(++watch.sequence) };
+    try {
+      await this.deliverPage(watch, answer, signal);
+    } catch (error) {
+      if (!signal.aborted) {
+        this.deliver({
+          ...answer,
+          errorDetails: {
+            message: String(error),
+            code: 500,
+            reason: 'InternalError',
+            category: 'server',
+          },
+        });
+      }
+    } finally {
+      watch.reading = false;
+      if (watch.dirty && !signal.aborted) {
+        watch.dirty = false;
+        void this.read(watch);
+      }
+    }
+  }
+  private async deliverPage(watch: FakeWatch, answer: StreamFrame, signal: AbortSignal) {
+    const { domain, scope } = watch.frame;
+    const response = await this.build({
+      domain: String(domain),
+      scope: String(scope),
+      headers: new Headers(
+        watch.frame.correlationId ? { 'X-Correlation-ID': watch.frame.correlationId } : {}
+      ),
+      signal,
+    });
+    const data = await response.json().catch(() => null);
+    if (signal.aborted) {
+      return;
+    }
+    watch.failed = !response.ok;
+    if (response.ok && data?.payload?.loading === true && domain === 'catalog') {
+      setTimeout(() => {
+        if (!signal.aborted) {
+          void this.read(watch);
+        }
+      }, 1000);
+    }
+    if (response.ok) {
+      this.deliver({ ...answer, result: data });
+    } else {
+      this.deliver({
+        ...answer,
+        errorDetails: data ?? {
+          message: 'Query failed',
+          code: response.status,
+          reason: 'InternalError',
+          category: 'server',
+        },
+      });
     }
   }
 
+  change(frame: StreamFrame) {
+    for (const watch of this.watches.values()) {
+      const { domain, scope, clusterId } = watch.frame;
+      if (
+        typeof domain !== 'string' ||
+        domain !== frame.domain ||
+        clusterId !== frame.clusterId ||
+        !isSupportedDomain(domain)
+      ) {
+        continue;
+      }
+      const identity = wireIdentity(domain, String(scope));
+      if (identity.scope !== frame.scope) {
+        continue;
+      }
+      if (frame.type === 'ACK' || frame.type === 'COMPLETE') {
+        this.deliver({ ...watch.frame, type: frame.type });
+      } else if (watch.frame.changesOnly) {
+        this.deliver({ ...watch.frame, ...frame, scope: watch.frame.scope });
+      } else {
+        void this.read(watch);
+      }
+    }
+  }
   deliver(frame: StreamFrame): void {
-    this.onmessage?.(new MessageEvent('message', { data: frame }));
+    if (!this.silent) {
+      this.onmessage?.(new MessageEvent('message', { data: frame }));
+    }
   }
 }
 
@@ -237,12 +402,22 @@ export interface FakeStreams {
   requests(): StreamFrame[];
   /** The server acknowledges a subscription, making a quiet stream healthy. */
   acknowledge(domain: RefreshDomain, scope: string): void;
+  retire(domain: RefreshDomain, scope: string): void;
+  disconnect(options?: { stayOffline?: boolean }): void;
+  /** A retrying Wails poll delivers neither frames nor a socket error. */
+  stall(): void;
+  oversized(domain: RefreshDomain, scope: string): void;
+  poll(domain: RefreshDomain, scope: string): void;
   /** The server rings a declared source clock for a subscribed scope. */
   ring(domain: RefreshDomain, scope: string, source: string, version: string): void;
 }
 
-const createFakeStreams = (acknowledge: StreamAcknowledgement) => {
+const createFakeStreams = (
+  acknowledge: StreamAcknowledgement,
+  build: (request: SnapshotRequest) => Promise<Response>
+) => {
   const sockets: FakeStreamSocket[] = [];
+  const oversized = new Set<string>();
   const resourceSockets = () => sockets.filter((socket) => socket.name === RESOURCE_STREAM);
   const frames = () => resourceSockets().flatMap((socket) => socket.sent);
 
@@ -252,11 +427,15 @@ const createFakeStreams = (acknowledge: StreamAcknowledgement) => {
     if (!socket) {
       throw new Error('No resource stream socket is open');
     }
-    socket.deliver(frame);
+    socket.change(frame);
   };
 
+  let offline = false;
   const factory = (name: string) => {
-    const socket = new FakeStreamSocket(name);
+    if (name === RESOURCE_STREAM && offline) {
+      throw new Error('Resource stream unavailable');
+    }
+    const socket = new FakeStreamSocket(name, build, oversized);
     socket.autoAcknowledge = acknowledge === 'auto';
     sockets.push(socket);
     // The real socket opens asynchronously; opening on the next microtask keeps
@@ -270,7 +449,7 @@ const createFakeStreams = (acknowledge: StreamAcknowledgement) => {
       const active = new Set<string>();
       frames().forEach((frame) => {
         const key = subscriptionKey(frame.domain, frame.scope);
-        if (frame.type === 'REQUEST') {
+        if (frame.type === 'WATCH') {
           active.add(key);
         } else if (frame.type === 'CANCEL') {
           active.delete(key);
@@ -278,9 +457,31 @@ const createFakeStreams = (acknowledge: StreamAcknowledgement) => {
       });
       return Array.from(active).sort(compareUtf16Strings);
     },
-    requests: () => frames().filter((frame) => frame.type === 'REQUEST'),
+    requests: () => frames().filter((frame) => frame.type === 'WATCH'),
     acknowledge(domain, scope) {
       deliver({ type: 'ACK', ...wireIdentity(domain, scope) });
+    },
+    retire(domain, scope) {
+      deliver({ type: 'COMPLETE', ...wireIdentity(domain, scope) });
+    },
+    stall() {
+      offline = true;
+      resourceSockets().forEach((socket) => {
+        socket.silent = true;
+      });
+    },
+    oversized(domain, scope) {
+      oversized.add(subscriptionKey(domain, scope));
+    },
+    disconnect(options) {
+      offline = options?.stayOffline ?? false;
+      resourceSockets().forEach((socket) => {
+        socket.close();
+        socket.onclose?.();
+      });
+    },
+    poll(domain, scope) {
+      deliver({ type: 'POLL', ...wireIdentity(domain, scope) });
     },
     ring(domain, scope, source, version) {
       deliver({
@@ -293,7 +494,14 @@ const createFakeStreams = (acknowledge: StreamAcknowledgement) => {
     },
   };
 
-  return { streams, factory };
+  return {
+    streams,
+    factory,
+    dispose: () =>
+      sockets.forEach((socket) => {
+        socket.close();
+      }),
+  };
 };
 
 // ---------------------------------------------------------------------------
@@ -311,6 +519,7 @@ export interface SnapshotRequest {
   scope: string;
   headers: Headers;
   signal: AbortSignal | null;
+  fresh?: boolean;
 }
 
 /**
@@ -481,6 +690,7 @@ const createFakeSnapshotServer = () => {
     return readSnapshot({
       domain: snapshot[1],
       scope: url.searchParams.get('scope') ?? '',
+      fresh: url.searchParams.get('fresh') === 'true',
       headers: new Headers(init?.headers),
       signal: init?.signal ?? null,
     });
@@ -546,7 +756,7 @@ const createFakeSnapshotServer = () => {
     },
   };
 
-  return { server, fetch };
+  return { server, fetch, readSnapshot };
 };
 
 // ---------------------------------------------------------------------------
@@ -635,8 +845,8 @@ export const installTransport = (
 
   const rpc = createFakeBackend();
   const runtimeEvents = createFakeRuntimeEvents();
-  const streams = createFakeStreams(acknowledge);
   const snapshots = createFakeSnapshotServer();
+  const streams = createFakeStreams(acknowledge, snapshots.readSnapshot);
 
   vi.mocked(Call.ByName).mockImplementation(((name: string, ...args: unknown[]) =>
     rpc.dispatch(name, args)) as unknown as typeof Call.ByName);
@@ -693,6 +903,7 @@ export const installTransport = (
     },
     focusedWindows: () => [...focused],
     uninstall() {
+      streams.dispose();
       vi.mocked(Call.ByName).mockReset();
       vi.mocked(Events.On).mockReset();
       vi.mocked(Events.On).mockImplementation(
@@ -704,32 +915,26 @@ export const installTransport = (
       globals.__wailsJSONStreamFactory = previous.streamFactory;
       globals._wails = previous.wails;
       globalThis.fetch = previous.fetch;
-      if (previous.matchMedia) {
-        Object.defineProperty(window, 'matchMedia', previous.matchMedia);
-      } else {
-        Reflect.deleteProperty(window, 'matchMedia');
-      }
+      restoreDescriptor(window, 'matchMedia', previous.matchMedia);
+      restoreDescriptor(document, 'elementsFromPoint', previous.elementsFromPoint);
       for (const method of ['scrollIntoView', 'scrollTo'] as const) {
-        const descriptor = previous[method];
-        if (descriptor) {
-          Object.defineProperty(Element.prototype, method, descriptor);
-        } else {
-          Reflect.deleteProperty(Element.prototype, method);
-        }
-      }
-      if (previous.elementsFromPoint) {
-        Object.defineProperty(document, 'elementsFromPoint', previous.elementsFromPoint);
-      } else {
-        Reflect.deleteProperty(document, 'elementsFromPoint');
+        restoreDescriptor(Element.prototype, method, previous[method]);
       }
       for (const method of ['getClientRects', 'getBoundingClientRect'] as const) {
-        const descriptor = previous[method];
-        if (descriptor) {
-          Object.defineProperty(Range.prototype, method, descriptor);
-        } else {
-          Reflect.deleteProperty(Range.prototype, method);
-        }
+        restoreDescriptor(Range.prototype, method, previous[method]);
       }
     },
   };
 };
+
+function restoreDescriptor(
+  target: object,
+  method: string,
+  descriptor: PropertyDescriptor | undefined
+) {
+  if (descriptor) {
+    Object.defineProperty(target, method, descriptor);
+  } else {
+    Reflect.deleteProperty(target, method);
+  }
+}

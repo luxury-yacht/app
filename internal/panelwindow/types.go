@@ -244,10 +244,11 @@ const (
 )
 
 type WindowDescriptor struct {
-	WindowName string      `json:"windowName"`
-	ClusterID  string      `json:"clusterId"`
-	GroupID    string      `json:"groupId"`
-	State      WindowState `json:"state"`
+	TableRevision uint64      `json:"tableRevision,omitempty"`
+	WindowName    string      `json:"windowName"`
+	ClusterID     string      `json:"clusterId"`
+	GroupID       string      `json:"groupId"`
+	State         WindowState `json:"state"`
 	// TransferID names the window's pending open or dock; empty while live.
 	TransferID string `json:"transferId"`
 	// Group is the directory's placement for the window: the tabs it holds, or
@@ -265,7 +266,9 @@ const (
 )
 
 type WorkspaceDescriptor struct {
-	WindowName string `json:"windowName"`
+	NamedRestore bool               `json:"namedRestore,omitempty"`
+	State        *WorkspaceRevision `json:"state,omitempty"`
+	WindowName   string             `json:"windowName"`
 }
 
 type NativeDescriptor struct {

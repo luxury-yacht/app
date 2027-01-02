@@ -124,6 +124,13 @@ describe('ClusterTabs', () => {
 
       expect(labels()).toEqual(['Global', 'b', 'a']);
       expect(savedOrders()).toEqual([]);
+      // The shared order already matches, but a replacement page recovers
+      // this window's order from the directory by cluster ID.
+      const checkpoint = app.backend
+        .calls('ApplyWorkspaceCommand')
+        .flatMap(([, edit]) => (edit.order ? [edit.order] : []))
+        .pop();
+      expect(checkpoint).toEqual([b.clusterId, a.clusterId]);
     }
   );
 
@@ -160,6 +167,29 @@ describe('ClusterTabs', () => {
     expect(tabNamed('b').getAttribute('aria-selected')).toBe('true');
   });
 
+  it('loads the selected tab on every return from Global while paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    const [a] = openClusters('a', 'b');
+    app.namespaces(a, ['alpha-only']);
+    view = await app.mountApp();
+    await click(tabNamed('Global'));
+    expect(app.snapshots.reads('namespaces')).toEqual([]);
+
+    await click(tabNamed('a'));
+
+    expect(owners().namespace.namespaces.map((item) => item.name)).toContain('alpha-only');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    await click(tabNamed('Global'));
+    app.namespaces(a, ['alpha-only', 'new-namespace']);
+    app.snapshots.clearReads();
+    await click(tabNamed('a'));
+    expect(owners().namespace.namespaces.map((item) => item.name)).toContain('new-namespace');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.snapshots.reads('namespace-metrics')).toHaveLength(1);
+    expect(app.snapshots.reads('catalog')).toHaveLength(1);
+    expect(app.streams.active()).toEqual([]);
+  });
+
   it('closes a cluster from its tab without reloading the saved clusters, and drops Global with it', async () => {
     const [a, b] = openClusters('a', 'b');
     view = await app.mountApp();
@@ -168,7 +198,9 @@ describe('ClusterTabs', () => {
 
     await click(buttonNamed('Close b'));
 
-    expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, b.clusterId]]);
+    expect(app.backend.calls('CloseClusterView')).toEqual([
+      [app.windowName, b.clusterId, expect.any(Number)],
+    ]);
     expect(owners().kubeconfig.selectedClusterIds).toEqual([a.clusterId]);
     expect(labels()).toEqual(['a']);
     expect(app.backend.calls('GetKubeconfigs')).toHaveLength(discoveries);
@@ -186,8 +218,8 @@ describe('ClusterTabs', () => {
     await app.settle();
 
     expect(app.backend.calls('CloseClusterView')).toEqual([
-      [app.windowName, b.clusterId],
-      [app.windowName, c.clusterId],
+      [app.windowName, b.clusterId, expect.any(Number)],
+      [app.windowName, c.clusterId, expect.any(Number)],
     ]);
     await act(async () => release());
     await app.settle();
@@ -243,7 +275,9 @@ describe('ClusterTabs', () => {
 
     await openMenu('staging');
     await choose('Close');
-    expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, staging.clusterId]]);
+    expect(app.backend.calls('CloseClusterView')).toEqual([
+      [app.windowName, staging.clusterId, expect.any(Number)],
+    ]);
     expect(owners().kubeconfig.selectedClusterId).toBe(production.clusterId);
     expect(menu()).toBeNull();
   });

@@ -3,6 +3,7 @@ package snapshot
 import (
 	"testing"
 
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -22,7 +23,7 @@ func TestPodTotalsMatchWhatKubernetesReserves(t *testing.T) {
 		spec.NodeName = "node-1"
 		return projectPodAggregate(&corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "team-a"}, Spec: spec, Status: corev1.PodStatus{Phase: phase},
-		}, PodOwnerSources{})
+		}, nil)
 	}
 	pods := []streamrows.PodAggregate{
 		pod("migrates-first", corev1.PodRunning, corev1.PodSpec{
@@ -43,10 +44,10 @@ func TestPodTotalsMatchWhatKubernetesReserves(t *testing.T) {
 		[4]int64{node.CPURequestsMilli, node.CPULimitsMilli, node.MemoryRequestsBytes, node.MemoryLimitsBytes}, "Nodes")
 
 	overview := clusterOverviewAccumulator{}
-	rows := make([]interface{}, 0, len(pods))
+	rows := make([]observation.Value, 0, len(pods))
 	for _, aggregate := range pods {
 		overview.addPod(aggregate)
-		rows = append(rows, aggregate)
+		rows = append(rows, streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: aggregate}))
 	}
 	require.Equal(t, [4]int64{wantCPU, wantCPU, wantMemory, wantMemory},
 		[4]int64{overview.cpuRequestsMilli, overview.cpuLimitsMilli, overview.memRequestsBytes, overview.memLimitsBytes}, "Overview")

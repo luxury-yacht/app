@@ -3,128 +3,35 @@ package snapshot
 import (
 	"time"
 
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
-	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
-type attentionEndpointState struct {
-	slices          map[string]streamrows.EndpointSliceServiceFact
-	ready           map[string]int
-	knownNamespaces map[string]bool
-	relisting       bool
-	relistNamespace string
-}
-
-func fillServiceAttentionRecord(record *attentionSourceRecord, catalog objectcatalog.Summary, aggregate any) bool {
-	eligible, ok := aggregate.(bool)
+func fillServiceAttentionRecord(record *attentionSourceRecord, catalog objectcatalog.Summary, aggregate observation.Value) bool {
+	selection, ok := streamrows.SelectionObservation.Read(aggregate)
 	if !ok {
 		return false
 	}
-	record.trackServiceEndpoints = eligible
+	record.trackServiceEndpoints = selection.Selector != nil
 	if created, err := time.Parse(time.RFC3339, catalog.CreationTimestamp); err == nil {
 		record.AgeTimestamp = created.UnixMilli()
 	}
 	return true
 }
 
-// The sink consumes the same counts as the namespace network table. It never
-// reads back into either reflector while that reflector holds its store lock.
-type attentionEndpointSink struct {
-	index *clusterAttentionIndex
-}
-
-func (s attentionEndpointSink) UpsertBundle(bundle ingest.Bundle) { s.apply(bundle, false) }
-func (s attentionEndpointSink) DeleteBundle(bundle ingest.Bundle) { s.apply(bundle, true) }
-
-func (s attentionEndpointSink) apply(bundle ingest.Bundle, deleting bool) {
-	i := s.index
-	ref, ok := bundle.Catalog.(objectcatalog.Summary)
-	if !ok || !attentionRefBelongsToCluster(ref.Ref, i.meta.ClusterID) {
-		return
-	}
+// An empty target marks a committed relist. It can establish that a Service
+// has no endpoints even when no EndpointSlice was returned.
+func (i *clusterAttentionIndex) serviceCountsChanged(namespace, name string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	next, _ := bundle.Aggregate.(streamrows.EndpointSliceServiceFact)
-	if deleting {
-		next = streamrows.EndpointSliceServiceFact{}
-	}
-	previous := i.serviceEndpoints.set(attentionRefKey(ref.Ref), next)
-	if i.serviceEndpoints.relisting || previous == next {
+	if name == "" {
+		i.refreshServicesInNamespaceLocked(namespace)
 		return
 	}
-	i.refreshServiceEndpointFindingLocked(previous.Namespace, previous.ServiceName)
-	if previous.Namespace != next.Namespace || previous.ServiceName != next.ServiceName {
-		i.refreshServiceEndpointFindingLocked(next.Namespace, next.ServiceName)
-	}
+	i.refreshServiceEndpointFindingLocked(namespace, name)
 	i.armTimerLocked()
-}
-
-func (s attentionEndpointSink) BeginRelist(namespace string) {
-	i := s.index
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.serviceEndpoints.relisting = true
-	i.serviceEndpoints.relistNamespace = namespace
-}
-
-func (s attentionEndpointSink) EndRelist(namespace string) {
-	i := s.index
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.serviceEndpoints.relisting = false
-	i.serviceEndpoints.markKnown(namespace)
-	i.refreshServicesInNamespaceLocked(namespace)
-}
-
-func (s attentionEndpointSink) SeedBundlesWithScope(bundles []ingest.Bundle, clusterWide bool, namespaces []string) {
-	s.BeginRelist("")
-	for _, bundle := range bundles {
-		s.UpsertBundle(bundle)
-	}
-	i := s.index
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.serviceEndpoints.relisting = false
-	if clusterWide {
-		i.serviceEndpoints.markKnown("")
-	}
-	for _, namespace := range namespaces {
-		i.serviceEndpoints.markKnown(namespace)
-	}
-	i.refreshServicesInNamespaceLocked("")
-}
-
-func (e *attentionEndpointState) markKnown(namespace string) {
-	if e.knownNamespaces == nil {
-		e.knownNamespaces = make(map[string]bool)
-	}
-	e.knownNamespaces[namespace] = true
-}
-
-func (e *attentionEndpointState) set(key string, fact streamrows.EndpointSliceServiceFact) streamrows.EndpointSliceServiceFact {
-	if e.slices == nil {
-		e.slices = make(map[string]streamrows.EndpointSliceServiceFact)
-		e.ready = make(map[string]int)
-	}
-	previous := e.slices[key]
-	e.changeCount(previous, -previous.ReadyEndpointCount)
-	if fact.ServiceName == "" {
-		delete(e.slices, key)
-	} else {
-		e.slices[key] = fact
-		e.changeCount(fact, fact.ReadyEndpointCount)
-	}
-	return previous
-}
-
-func (e *attentionEndpointState) changeCount(fact streamrows.EndpointSliceServiceFact, delta int) {
-	key := serviceSliceKey(fact.Namespace, fact.ServiceName)
-	e.ready[key] += delta
-	if e.ready[key] == 0 {
-		delete(e.ready, key)
-	}
 }
 
 func (i *clusterAttentionIndex) refreshServicesInNamespaceLocked(namespace string) {
@@ -163,9 +70,11 @@ func (i *clusterAttentionIndex) evaluateSourceLocked(record attentionSourceRecor
 }
 
 func (i *clusterAttentionIndex) evaluateServiceAttentionLocked(record attentionSourceRecord, now time.Time) attentionEvaluation {
-	state, ref := &i.serviceEndpoints, record.Ref
-	if !record.trackServiceEndpoints || state.relistingNamespace(ref.Namespace) || (!state.knownNamespaces[""] && !state.knownNamespaces[ref.Namespace]) ||
-		state.ready[serviceSliceKey(ref.Namespace, ref.Name)] > 0 {
+	if !record.trackServiceEndpoints || i.serviceEndpoints == nil {
+		return attentionEvaluation{}
+	}
+	ready, known := i.serviceEndpoints.Lookup(record.Ref.Namespace, record.Ref.Name)
+	if !known || ready > 0 {
 		return attentionEvaluation{}
 	}
 	policy := attentionPolicyForSignal(attentionSignalServiceNoReadyEndpoints)
@@ -174,8 +83,4 @@ func (i *clusterAttentionIndex) evaluateServiceAttentionLocked(record attentionS
 	}
 	cause := signalCause(attentionSignalServiceNoReadyEndpoints, policy, "No ready addresses in EndpointSlices")
 	return findingEvaluation(record, []AttentionCause{cause})
-}
-
-func (e *attentionEndpointState) relistingNamespace(namespace string) bool {
-	return e.relisting && (e.relistNamespace == "" || e.relistNamespace == namespace)
 }

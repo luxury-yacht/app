@@ -22,7 +22,9 @@ same bootstrap as `main.ts`.
   (`app.snapshots.telemetry`, or `failTelemetry` for an unreachable server).
   A read nobody serves answers 503, which the app reports, so the test fails.
   An aborted read rejects, as a real fetch does.
-- Streams: `app.streams` (`active`, `requests`, `acknowledge`, `ring`).
+- `app.streams` exposes active queries and client requests. The fake server
+  uses the same `app.snapshots` responders for finite reads, an exact page's
+  first result and later replacements. Its read log includes all three.
 - Runtime events: `app.events.emit`.
 - Permissions: `app.permissions`, `app.denyPermissions`. A decision of
   `{ error }` is a check the cluster could not evaluate; the backend reports
@@ -33,6 +35,17 @@ same bootstrap as `main.ts`.
 Suites may still stub `@core/backend-api` or `@core/desktop-runtime` when they
 use no harness, external packages, and child components jsdom cannot run, such
 as the object map's canvas renderer.
+
+## Engine integration
+
+[headlessScenario.test.ts](../../frontend/src/core/refresh/headlessScenario.test.ts)
+runs [TestHeadlessWorkspaceScenario](../../backend/headless_scenario_test.go)
+once in suite setup. It requires Go on the path and local HTTP listeners.
+Two disposable Kubernetes API trackers feed the real engine, workspace
+directory and named query stream. The renderer replays their JSON frames over
+an in-memory socket and applies the workspace descriptor after a page reload.
+Holding back one old result tests replacement isolation deterministically.
+No saved kubeconfig, external cluster or native window participates.
 
 ## Mount modes
 
@@ -60,11 +73,16 @@ The composition decides the mode, never speed.
   which leases the way a mounted view does and resolves to its release.
 - State the app hydrates once at startup, such as saved table state or
   favorites, comes from its RPC answer before the mount.
-- Use fake timers for debounces and stream teardown (500 ms).
+- Use fake timers for debounces and connection recovery. Final release cancels a watch immediately.
 - Mount the shell before a surface that takes a refresh lease. A lease taken in the first commit
   is wiped when the shell prunes clusters that are not connected yet.
-- Streams acknowledge by themselves. Use `streams: 'manual'` only to test stream health: a scope
-  that is never acknowledged falls back to polling.
+- By default the server acknowledges each watch and drives periodic results.
+  Use `streams: 'manual'` to control acknowledgements and cadence. The first
+  result still arrives automatically. Call `app.streams.acknowledge`, then
+  `poll` for a backend tick or `ring` for a source change. Both modes send
+  heartbeats. Use `app.streams.stall()` to stop delivery without a socket
+  error and `app.streams.oversized(domain, scope)` to send a finite read
+  notification for that exact page.
 
 ## Driving and asserting
 

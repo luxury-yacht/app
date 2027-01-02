@@ -13,6 +13,7 @@
 import { act, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { beforeEach, expect, it } from 'vitest';
+import { restoreWindowClusterTabOrder } from '@/core/persistence/clusterTabOrder';
 import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
   installAppStateHarness,
@@ -23,6 +24,7 @@ import { requireValue } from '@/test-utils/requireValue';
 import { useDockablePanelContext } from '@/ui/dockable';
 import { getGroupForPanel } from '@/ui/dockable/tabGroupState';
 import { PanelLifecycleClusterSurface, usePanelLifecycleGuard } from './panelLifecycleGuards';
+import { rendererPage } from './useRendererReadiness';
 
 const app = installAppStateHarness();
 let view: MountedApp;
@@ -145,6 +147,59 @@ beforeEach(async () => {
   await app.settle();
 });
 
+it('guards the affected dock when a search path is removed from another window', async () => {
+  app.backend.answer('AcknowledgeClusterPanelClose', () => undefined);
+  const event = {
+    windowName: app.windowName,
+    transactionId: 'path-removal',
+    clusterId: production.clusterId,
+  };
+  await emitToThisWindow('cluster-panel-close:requested', event);
+  await click(editButton());
+  expect(editButton().textContent).toBe('0');
+  await emitToThisWindow('cluster-panel-close:settled', event);
+  await click(editButton());
+  expect(editButton().textContent).toBe('1');
+  await emitToThisWindow('cluster-panel-close:requested', { ...event, transactionId: 'blocked' });
+  await emitToThisWindow('cluster-panel-close:requested', {
+    ...event,
+    transactionId: 'other',
+    clusterId: staging.clusterId,
+  });
+  expect(app.backend.calls('AcknowledgeClusterPanelClose')).toEqual([
+    [app.windowName, 'path-removal', true],
+    [app.windowName, 'blocked', false],
+    [app.windowName, 'other', true],
+  ]);
+  await emitToThisWindow('cluster-panel-close:settled', {
+    ...event,
+    transactionId: 'other',
+    clusterId: staging.clusterId,
+  });
+  expect(app.errors.take((record) => record.kinds.includes('warning'))).toHaveLength(1);
+});
+
+it('releases the dock without reporting a late approval when a peer already blocked removal', async () => {
+  app.backend.answer('AcknowledgeClusterPanelClose', () => {
+    throw new Error('close has already settled');
+  });
+  const finishApproval = app.backend.hold('AcknowledgeClusterPanelClose');
+  const event = {
+    windowName: app.windowName,
+    transactionId: 'peer-denied',
+    clusterId: production.clusterId,
+  };
+  await emitToThisWindow('cluster-panel-close:requested', event);
+  expect(app.backend.calls('AcknowledgeClusterPanelClose')).toEqual([
+    [app.windowName, 'peer-denied', true],
+  ]);
+  await emitToThisWindow('cluster-panel-close:settled', event);
+  await act(async () => finishApproval());
+  await app.settle();
+  await click(editButton());
+  expect(editButton().textContent).toBe('1');
+});
+
 it('guards panels immediately but waits for tab admission before native close', async () => {
   const later = app.cluster({ name: 'dev', context: 'later', open: false });
   app.namespaces(later, ['default']);
@@ -163,7 +218,9 @@ it('guards panels immediately but waits for tab admission before native close', 
   await act(async () => admit());
   await finish(closing);
 
-  expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, production.clusterId]]);
+  expect(app.backend.calls('CloseClusterView')).toEqual([
+    [app.windowName, production.clusterId, rendererPage],
+  ]);
   // The backend kept the cluster open, so its panel accepts input again.
   expect(view.owners().kubeconfig.managedClusterIds).toContain(production.clusterId);
   await click(editButton());
@@ -178,7 +235,7 @@ it('closes a cluster without a full-window overlay or blocking unrelated input',
     unrelatedClicks += 1;
   });
   view.container.append(unrelated);
-  const publish = app.backend.hold('PublishDockedPanels');
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
 
   const closing = closeProductionTab();
   await app.settle();
@@ -192,7 +249,7 @@ it('closes a cluster without a full-window overlay or blocking unrelated input',
 });
 
 it('blocks edits during publication and releases input when cluster close is denied', async () => {
-  const publish = app.backend.hold('PublishDockedPanels');
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
 
   const closing = closeProductionTab();
   await app.settle();
@@ -208,7 +265,9 @@ it('blocks edits during publication and releases input when cluster close is den
   await finish(closing);
 
   expect(editsDuringPublication).toBe('0');
-  expect(app.backend.calls('CloseClusterView')).toEqual([[app.windowName, production.clusterId]]);
+  expect(app.backend.calls('CloseClusterView')).toEqual([
+    [app.windowName, production.clusterId, expect.any(Number)],
+  ]);
   expect(view.owners().kubeconfig.managedClusterIds).toContain(production.clusterId);
   await click(editButton());
   expect(editButton().textContent).toBe('1');
@@ -235,7 +294,10 @@ it('keeps the affected cluster guarded through native approval until the tab clo
 
 it('releases input when publication fails without requesting native closure', async () => {
   await rearrange();
-  app.backend.answer('PublishDockedPanels', () => {
+  app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
+    if (!edit.docked) {
+      return edit.sequence;
+    }
     throw new Error('publication failed');
   });
   await rearrange();
@@ -264,7 +326,7 @@ it.each([
 ] as const)(
   'blocks edits and holds the answer while %s waits for publication',
   async (_request, request, answer) => {
-    const publish = app.backend.hold('PublishDockedPanels');
+    const publish = app.backend.hold('ApplyWorkspaceCommand');
     await rearrange();
 
     await request();
@@ -282,7 +344,10 @@ it.each([
 
 it('denies quit and keeps the window open when publication fails', async () => {
   await rearrange();
-  app.backend.answer('PublishDockedPanels', () => {
+  app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
+    if (!edit.docked) {
+      return edit.sequence;
+    }
     throw new Error('publication failed');
   });
   await rearrange();
@@ -318,11 +383,15 @@ it('keeps quit approval frozen until the backend settles all renderers', async (
 
 it('keeps existing unsaved edits open without publishing or closing', async () => {
   await click(editButton());
-  const publishedBefore = app.backend.calls('PublishDockedPanels').length;
+  const publishedBefore = app.backend
+    .calls('ApplyWorkspaceCommand')
+    .filter(([, edit]) => edit.docked).length;
 
   await finish(closeProductionTab());
 
-  expect(app.backend.calls('PublishDockedPanels')).toHaveLength(publishedBefore);
+  expect(app.backend.calls('ApplyWorkspaceCommand').filter(([, edit]) => edit.docked)).toHaveLength(
+    publishedBefore
+  );
   expect(app.backend.calls('CloseClusterView')).toEqual([]);
   expect(view.owners().kubeconfig.managedClusterIds).toContain(production.clusterId);
   expect(editButton().textContent).toBe('1');
@@ -350,17 +419,21 @@ it('releases input after a rejected quit acknowledgement', async () => {
 });
 
 it('ignores a delayed quit request that already settled', async () => {
-  const publishedBefore = app.backend.calls('PublishDockedPanels').length;
+  const publishedBefore = app.backend
+    .calls('ApplyWorkspaceCommand')
+    .filter(([, edit]) => edit.docked).length;
 
   await settleQuit();
   await requestQuit();
 
   expect(app.backend.calls('AcknowledgeApplicationQuitPreflight')).toEqual([]);
-  expect(app.backend.calls('PublishDockedPanels')).toHaveLength(publishedBefore);
+  expect(app.backend.calls('ApplyWorkspaceCommand').filter(([, edit]) => edit.docked)).toHaveLength(
+    publishedBefore
+  );
 });
 
 it('settles a quit during publication without sending a stale approval', async () => {
-  const publish = app.backend.hold('PublishDockedPanels');
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
   await rearrange();
 
   await requestQuit();
@@ -383,3 +456,36 @@ it('ignores quit requests and settlements addressed to another window', async ()
 
   expect(editButton().textContent).toBe('0');
 });
+
+it.each(['tab', 'window', 'quit'] as const)(
+  'allows %s close after a tab-order checkpoint is rejected',
+  async (action) => {
+    const rejected = new Error('workspace membership changed');
+    app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
+      if (edit.order?.includes(production.clusterId)) {
+        throw rejected;
+      }
+      return edit.sequence;
+    });
+    await act(async () => restoreWindowClusterTabOrder([staging.selection, production.selection]));
+    await app.settle();
+    expect(app.errors.take((record) => record.error === rejected).length).toBeGreaterThan(0);
+    if (action === 'tab') {
+      app.backend.answer('CloseClusterView', () => true);
+      await finish(closeProductionTab());
+      app.errors.take((record) => record.error === rejected);
+      expect(view.owners().kubeconfig.managedClusterIds).toEqual([staging.clusterId]);
+      expect(app.backend.calls('CloseClusterView')).toEqual([
+        [app.windowName, production.clusterId, expect.any(Number)],
+      ]);
+    } else if (action === 'window') {
+      await emitToThisWindow('workspace-window:close-requested', { windowName: app.windowName });
+      expect(app.backend.calls('AcknowledgeWorkspaceWindowClose')).toEqual([[app.windowName]]);
+    } else {
+      await requestQuit();
+      expect(app.backend.calls('AcknowledgeApplicationQuitPreflight')).toEqual([
+        [app.windowName, 'quit-1', true],
+      ]);
+    }
+  }
+);

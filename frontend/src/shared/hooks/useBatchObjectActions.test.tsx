@@ -19,6 +19,8 @@ import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 import { errorHandler } from '@/utils/errorHandler';
 import { type BatchObjectActionId, useBatchObjectActions } from './useBatchObjectActions';
+import { useNodeMaintenanceActions } from './useNodeMaintenanceActions';
+import { useObjectActionController } from './useObjectActionController';
 
 /** A rejection as the backend's typed error contract delivers it. */
 const clusterRefusal = (
@@ -390,6 +392,107 @@ describe('useBatchObjectActions', () => {
         })
       )
     );
+  });
+
+  it('skips only the workload still scaling in an unmounted table and allows retry after it settles', async () => {
+    const { clusterId } = devCluster();
+    const a = makeRow(clusterId, 'Deployment', 'apps', 'a', { hpaManaged: false });
+    const b = makeRow(clusterId, 'Deployment', 'apps', 'b', { hpaManaged: false });
+    const scaleSelection = async (count: number) => {
+      await selectAllRows();
+      await click(batchAction(`Scale ${count}`));
+      await click(
+        requireValue(document.body.querySelector('.scale-modal-footer .warning'), 'Scale')
+      );
+      await click(modalButton(`Scale ${count}`));
+    };
+    app.backend.answer('RunObjectAction', () => ({}));
+    const finish = app.backend.hold('RunObjectAction');
+    await mount(<BatchTable key="original" rows={[a]} />);
+    await scaleSelection(1);
+
+    app.backend.answer('RunObjectAction', () => ({}));
+    await view.show(<BatchTable key="replacement" rows={[a, b]} />);
+    await scaleSelection(2);
+    expect(actionCalls().map((request) => request.target.name)).toEqual(['a', 'b']);
+    expect(selectedRowNames()).toEqual(['a']);
+    await act(async () => finish());
+    await app.settle();
+    await click(modalButton('Retry 1'));
+    expect(actionCalls().map((request) => request.target.name)).toEqual(['a', 'b', 'a']);
+  });
+
+  it.each(['Cordon', 'Uncordon'])(
+    'blocks a batch %s while the panel write is pending',
+    async (action) => {
+      const { clusterId } = devCluster();
+      const node = makeRow(clusterId, 'Node', '', 'worker', {
+        namespace: '',
+        unschedulable: action === 'Uncordon',
+      });
+      function NodePanel() {
+        const maintenance = useNodeMaintenanceActions({ panelId: 'worker-panel' });
+        return (
+          <>
+            <button type="button" onClick={() => maintenance.openCordonFor(node)}>
+              Change scheduling
+            </button>
+            {maintenance.modals}
+          </>
+        );
+      }
+      app.backend.answer('RunObjectAction', () => ({}));
+      const release = app.backend.hold('RunObjectAction');
+      await mount(
+        <>
+          <NodePanel />
+          <BatchTable rows={[node]} />
+        </>
+      );
+      await click(requireValue(view.container.querySelector('button'), 'change scheduling'));
+      await click(modalButton(action));
+      await click(
+        requireValue(document.querySelector('.confirmation-modal .modal-close'), 'dismiss')
+      );
+      await selectAllRows();
+      await click(batchAction(`${action} 1`));
+      await click(modalButton(`${action} 1`));
+      await act(async () => release());
+      await app.settle();
+      expect(actionCalls()).toHaveLength(1);
+      expect(selectedRowNames()).toEqual(['worker']);
+    }
+  );
+
+  it('blocks a batch Resume while a CronJob resume is pending from its menu', async () => {
+    const { clusterId } = devCluster();
+    const job = makeRow(clusterId, 'CronJob', 'batch', 'backup', { status: 'Suspended' });
+    function JobMenu() {
+      const { getMenuItems } = useObjectActionController({ context: 'object-panel' });
+      const resume = getMenuItems(job).find((item) => item.actionId === 'resume');
+      return (
+        <button type="button" disabled={!resume || resume.disabled} onClick={resume?.onClick}>
+          Resume schedule
+        </button>
+      );
+    }
+    app.backend.answer('RunObjectAction', () => ({}));
+    const release = app.backend.hold('RunObjectAction');
+    await mount(
+      <>
+        <JobMenu />
+        <BatchTable rows={[job]} />
+      </>
+    );
+    await click(requireValue(view.container.querySelector('button'), 'resume schedule'));
+    expect(actionCalls()).toHaveLength(1);
+    await selectAllRows();
+    await click(batchAction('Resume 1'));
+    await click(modalButton('Resume 1'));
+    await act(async () => release());
+    await app.settle();
+    expect(actionCalls()).toHaveLength(1);
+    expect(selectedRowNames()).toEqual(['backup']);
   });
 
   it('cannot run twice while a batch is in flight', async () => {

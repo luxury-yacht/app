@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -32,8 +34,8 @@ func (r *sharedWorkspaceRecorder) ClosePanelWorkspaceObject(windowName, clusterI
 func (r *sharedWorkspaceRecorder) RequestPanelView(windowName, clusterID, panelID string, request panelwindow.PanelViewRequest) error {
 	return r.record(windowName, clusterID, panelID, request)
 }
-func (r *sharedWorkspaceRecorder) PublishDockedPanels(windowName string, groups []panelwindow.WorkspaceGroup) error {
-	return r.record(windowName, groups)
+func (r *sharedWorkspaceRecorder) ApplyWorkspaceCommand(windowName string, edit panelwindow.WorkspaceEdit) (uint64, error) {
+	return 42, r.record(windowName, edit)
 }
 func (r *sharedWorkspaceRecorder) OpenClusterWindow(windowName, clusterID string) error {
 	return r.record(windowName, clusterID)
@@ -54,6 +56,7 @@ func (r *sharedWorkspaceRecorder) FailClusterTabTransfer(windowName, id string) 
 func TestSharedPanelWorkspaceBoundaryAuthenticatesAndPreservesEveryCommand(t *testing.T) {
 	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "api", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: "production", Version: "v1", Kind: "Pod", Namespace: "payments", Name: "api"}}
 	groups := []panelwindow.WorkspaceGroup{{ClusterID: "production", GroupID: "right", Tabs: []panelwindow.TabSnapshot{tab}, ActivePanelID: tab.PanelID}}
+	edit := panelwindow.WorkspaceEdit{Page: 1, Sequence: 2, Views: &panelwindow.WorkspaceViews{Revision: 4}, Docked: &groups}
 	viewRequest := panelwindow.PanelViewRequest{View: "yaml", EditYAML: true}
 	request := panelwindow.ClusterTabTransferRequest{TransferID: "transfer-1", SourceWindowName: "workspace-1", TargetWindowName: "workspace-2", ClusterID: "production"}
 	snapshot := panelwindow.ClusterViewSnapshot{SchemaVersion: 1, ViewState: "{}"}
@@ -64,12 +67,12 @@ func TestSharedPanelWorkspaceBoundaryAuthenticatesAndPreservesEveryCommand(t *te
 		want []any
 	}{
 		{"CloseClusterView", func(service *DesktopService, ctx context.Context, caller string) error {
-			allowed, err := service.CloseClusterView(ctx, caller, "production")
+			allowed, err := service.CloseClusterView(ctx, caller, "production", 7)
 			if err == nil {
 				require.True(t, allowed)
 			}
 			return err
-		}, []any{"workspace-1", "production"}},
+		}, []any{"workspace-1", "production", int64(7)}},
 		{"AcknowledgeClusterPanelClose", func(service *DesktopService, ctx context.Context, caller string) error {
 			return service.AcknowledgeClusterPanelClose(ctx, caller, "close-1", false)
 		}, []any{"workspace-1", "close-1", false}},
@@ -97,9 +100,13 @@ func TestSharedPanelWorkspaceBoundaryAuthenticatesAndPreservesEveryCommand(t *te
 		{"RequestPanelView", func(service *DesktopService, ctx context.Context, caller string) error {
 			return service.RequestPanelView(ctx, caller, "production", "api", viewRequest)
 		}, []any{"workspace-1", "production", "api", viewRequest}},
-		{"PublishDockedPanels", func(service *DesktopService, ctx context.Context, caller string) error {
-			return service.PublishDockedPanels(ctx, caller, groups)
-		}, []any{"workspace-1", groups}},
+		{"ApplyWorkspaceCommand", func(service *DesktopService, ctx context.Context, caller string) error {
+			revision, err := service.ApplyWorkspaceCommand(ctx, caller, edit)
+			if err == nil {
+				require.Equal(t, uint64(42), revision)
+			}
+			return err
+		}, []any{"workspace-1", edit}},
 		{"OpenClusterWindow", func(service *DesktopService, ctx context.Context, caller string) error {
 			return service.OpenClusterWindow(ctx, caller, "production")
 		}, []any{"workspace-1", "production"}},
@@ -135,8 +142,8 @@ func TestSharedPanelWorkspaceBoundaryAuthenticatesAndPreservesEveryCommand(t *te
 	}
 }
 
-func (r *sharedWorkspaceRecorder) CloseClusterView(ctx context.Context, windowName, clusterID string) (bool, error) {
-	return true, r.record(windowName, clusterID)
+func (r *sharedWorkspaceRecorder) CloseClusterView(ctx context.Context, windowName, clusterID string, page int64) (bool, error) {
+	return true, r.record(windowName, clusterID, page)
 }
 func (r *sharedWorkspaceRecorder) AcknowledgeClusterPanelClose(windowName, transactionID string, allowed bool) error {
 	return r.record(windowName, transactionID, allowed)

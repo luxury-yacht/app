@@ -62,7 +62,7 @@ func TestFullRecoveryFlow(t *testing.T) {
 
 	// Create an HTTP client with auth-aware transport.
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// First request - server returns 401, should trigger recovery.
@@ -118,7 +118,7 @@ func TestBlockingDuringInvalidState(t *testing.T) {
 	})
 
 	// Force into Invalid state.
-	manager.ReportFailure("token expired")
+	reportTestAuthFailure(manager, "token expired")
 
 	// Verify state is Invalid.
 	state, _ := manager.State()
@@ -126,7 +126,7 @@ func TestBlockingDuringInvalidState(t *testing.T) {
 
 	// Create an HTTP client with auth-aware transport.
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// Make multiple requests - all should be blocked.
@@ -170,7 +170,7 @@ func TestRecoverySuccessViaRecoveryTest(t *testing.T) {
 	defer manager.Shutdown()
 
 	// Force into Recovering state.
-	manager.ReportFailure("token expired")
+	reportTestAuthFailure(manager, "token expired")
 
 	// Wait for recovery to complete.
 	time.Sleep(50 * time.Millisecond)
@@ -217,7 +217,7 @@ func TestManualRetryFromInvalid(t *testing.T) {
 	defer manager.Shutdown()
 
 	// Force failure to start recovery, then wait for it to exhaust attempts.
-	manager.ReportFailure("initial failure")
+	reportTestAuthFailure(manager, "initial failure")
 
 	// Wait for recovery to exhaust attempts and go to Invalid.
 	time.Sleep(50 * time.Millisecond)
@@ -279,14 +279,14 @@ func TestConcurrentRequestsBlockedDuringRecovery(t *testing.T) {
 	defer close(recoveryDone)
 
 	// Start in Recovering state.
-	manager.ReportFailure("initial failure")
+	reportTestAuthFailure(manager, "initial failure")
 
 	state, _ := manager.State()
 	require.Equal(t, StateRecovering, state)
 
 	// Create an HTTP client with auth-aware transport.
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// Launch concurrent requests.

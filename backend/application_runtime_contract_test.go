@@ -1,14 +1,19 @@
+//go:build !headless
+
 package backend
 
 import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"iter"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,84 +23,164 @@ func TestApplicationRuntimeIsReferenceOnly(t *testing.T) {
 	runtime := NewApplicationRuntime(nil)
 	require.NotNil(t, runtime)
 
-	runtimeType := reflect.TypeOf(ApplicationRuntime{})
-	require.Zero(t, runtimeType.NumMethod(), "the composition root must not own behavior")
-	for index := 0; index < runtimeType.NumField(); index++ {
-		field := runtimeType.Field(index)
-		require.Equalf(t, reflect.Pointer, field.Type.Kind(), "composition field %s must be a component reference", field.Name)
-		require.Truef(t, field.IsExported(), "composition field %s must be wired directly without root accessors", field.Name)
+	require.NotNil(t, runtime.engineComponents)
+	// Reflection on a value omits pointer receivers and private methods.
+	files, declarations := backendProductionDeclarations(t)
+	for owner, method := range backendMethods(declarations) {
+		if owner == "ApplicationRuntime" || owner == "engineComponents" {
+			t.Errorf("%s: move %s off the composition root to its owner", files.Position(method.Pos()), method.Name.Name)
+		}
+	}
+	for _, runtimeType := range []reflect.Type{reflect.TypeOf(ApplicationRuntime{}), reflect.TypeOf(engineComponents{})} {
+		require.Zero(t, runtimeType.NumMethod(), "the composition root must not own behavior")
+		for index := 0; index < runtimeType.NumField(); index++ {
+			field := runtimeType.Field(index)
+			require.Equalf(t, reflect.Pointer, field.Type.Kind(), "composition field %s must be a component reference", field.Name)
+			require.Truef(t, field.IsExported() || field.Anonymous && field.Type == reflect.TypeOf((*engineComponents)(nil)), "composition field %s must be wired directly without root accessors", field.Name)
+		}
 	}
 }
 
-func TestBackendOwnersDoNotRetainTheCompositionRoot(t *testing.T) {
+// Include every production source file, including platform-specific wiring.
+func backendProductionDeclarations(t *testing.T) (*token.FileSet, []ast.Decl) {
+	t.Helper()
 	paths, err := filepath.Glob("*.go")
 	require.NoError(t, err)
-	var violations []string
+	files := token.NewFileSet()
+	var declarations []ast.Decl
 	for _, path := range paths {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
 		}
-		parsed, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		parsed, parseErr := parser.ParseFile(files, path, nil, parser.SkipObjectResolution)
 		require.NoError(t, parseErr)
-		for _, declaration := range parsed.Decls {
-			general, ok := declaration.(*ast.GenDecl)
-			if !ok || general.Tok != token.TYPE {
-				continue
-			}
-			for _, specification := range general.Specs {
-				typeSpec, ok := specification.(*ast.TypeSpec)
-				if !ok {
-					continue
-				}
-				structure, ok := typeSpec.Type.(*ast.StructType)
-				if !ok {
-					continue
-				}
-				for _, field := range structure.Fields.List {
-					if !isPointerToIdentifier(field.Type, "ApplicationRuntime") {
-						continue
-					}
-					for _, name := range field.Names {
-						violations = append(violations, filepath.Base(path)+":"+typeSpec.Name.Name+"."+name.Name)
-					}
-				}
+		declarations = append(declarations, parsed.Decls...)
+	}
+	return files, declarations
+}
+
+func TestBackendOwnersDoNotRetainTheCompositionRoot(t *testing.T) {
+	files, declarations := backendProductionDeclarations(t)
+	structures, aliases := backendTypeDeclarations(declarations)
+	for signature, want := range map[string]bool{
+		"func(engineComponents string)":     false,
+		"func(id string) *engineComponents": true,
+	} {
+		expr, err := parser.ParseExpr(signature)
+		require.NoError(t, err)
+		require.Equal(t, want, referencesRoot(expr, aliases, map[string]bool{}), signature)
+	}
+	for _, named := range structures {
+		for _, field := range named.Type.(*ast.StructType).Fields.List {
+			if !compositionField(named.Name.Name, field) && referencesRoot(field.Type, aliases, map[string]bool{}) {
+				t.Errorf("%s: %s must receive focused collaborators, never the composition root", files.Position(field.Pos()), named.Name.Name)
 			}
 		}
 	}
-	sort.Strings(violations)
-	require.Empty(t, violations, "backend owners must receive focused collaborators, never the composition root")
+}
+
+func backendTypeDeclarations(declarations []ast.Decl) ([]*ast.TypeSpec, map[string]*ast.TypeSpec) {
+	aliases := make(map[string]*ast.TypeSpec)
+	var structures []*ast.TypeSpec
+	for _, declaration := range declarations {
+		general, ok := declaration.(*ast.GenDecl)
+		if !ok || general.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range general.Specs {
+			named := spec.(*ast.TypeSpec)
+			if _, ok := named.Type.(*ast.StructType); ok {
+				structures = append(structures, named)
+			} else {
+				aliases[named.Name.Name] = named
+			}
+		}
+	}
+	return structures, aliases
+}
+
+func compositionField(name string, field *ast.Field) bool {
+	if !isPointerToIdentifier(field.Type, "engineComponents") {
+		return false
+	}
+	return name == "ApplicationRuntime" && len(field.Names) == 0 ||
+		name == "HeadlessEngine" && len(field.Names) == 1 && field.Names[0].Name == "core"
+}
+
+// Inspect containers and package-local aliases; a field referencing an
+// unrelated package's same-named type is not a reference to this root.
+func referencesRoot(expr ast.Expr, aliases map[string]*ast.TypeSpec, visited map[string]bool) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.SelectorExpr:
+			return false
+		case *ast.Field:
+			// A parameter label is not a dependency, even if it matches a type.
+			found = referencesRoot(node.Type, aliases, visited)
+			return false
+		case *ast.Ident:
+			name := node.Name
+			if name == "ApplicationRuntime" || name == "engineComponents" || name == "HeadlessEngine" {
+				found = true
+			} else if aliases[name] != nil && !visited[name] {
+				visited[name] = true
+				found = found || referencesRoot(aliases[name].Type, aliases, visited)
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func backendOwnerTypes() []reflect.Type {
+	owners := []reflect.Type{
+		reflect.TypeFor[ApplicationLifecycle](),
+		reflect.TypeFor[AppLogService](),
+		reflect.TypeFor[ClusterAttentionService](),
+		reflect.TypeFor[ClusterRuntimeManager](),
+		reflect.TypeFor[ClusterWorkspaceProjection](),
+		reflect.TypeFor[DataManagementCoordinator](),
+		reflect.TypeFor[DesktopService](),
+		reflect.TypeFor[DesktopShell](),
+		reflect.TypeFor[ErrorReportingService](),
+		reflect.TypeFor[FavoritesService](),
+		reflect.TypeFor[NamedWorkspaceService](),
+		reflect.TypeFor[NodeCostService](),
+		reflect.TypeFor[OperationsCoordinator](),
+		reflect.TypeFor[PanelMetricsService](),
+		reflect.TypeFor[PreferencesService](),
+		reflect.TypeFor[RefreshCoordinator](),
+		reflect.TypeFor[ResourceGateway](),
+		reflect.TypeFor[UIStateStore](),
+		reflect.TypeFor[UpdateCoordinator](),
+		reflect.TypeFor[WorkspaceCoordinator](),
+	}
+	// A new component must not evade the dependency and placement checks
+	// just because nobody remembered to add its type to this list. The two
+	// shared policy values and the external node-maintenance store are data
+	// dependencies, not command owners.
+	fields := slices.Collect(reflect.TypeFor[ApplicationRuntime]().Fields())
+	for _, field := range slices.AppendSeq(fields, reflect.TypeFor[engineComponents]().Fields()) {
+		if field.Type.Kind() != reflect.Pointer {
+			continue // TestApplicationRuntimeIsReferenceOnly reports this
+		}
+		component := field.Type.Elem()
+		switch component {
+		case reflect.TypeFor[engineComponents](), reflect.TypeFor[ContainerLogsSelectionPolicy](), reflect.TypeFor[PermissionFetchPolicy]():
+			continue
+		}
+		if component.PkgPath() == backendPackage && !slices.Contains(owners, component) {
+			owners = append(owners, component)
+		}
+	}
+	return owners
 }
 
 func TestBackendOwnersDoNotEmbedOtherOwners(t *testing.T) {
-	ownerTypes := []reflect.Type{
-		reflect.TypeOf(ApplicationLifecycle{}),
-		reflect.TypeOf(AppLogService{}),
-		reflect.TypeOf(ClusterAttentionService{}),
-		reflect.TypeOf(ClusterRuntimeManager{}),
-		reflect.TypeOf(ClusterWorkspaceProjection{}),
-		reflect.TypeOf(DataManagementCoordinator{}),
-		reflect.TypeOf(DesktopService{}),
-		reflect.TypeOf(DesktopShell{}),
-		reflect.TypeOf(ErrorReportingService{}),
-		reflect.TypeOf(FavoritesService{}),
-		reflect.TypeOf(OperationsCoordinator{}),
-		reflect.TypeOf(PanelMetricsService{}),
-		reflect.TypeOf(PreferencesService{}),
-		reflect.TypeOf(RefreshCoordinator{}),
-		reflect.TypeOf(ResourceGateway{}),
-		reflect.TypeOf(UIStateStore{}),
-		reflect.TypeOf(UpdateCoordinator{}),
-		reflect.TypeOf(WorkspaceCoordinator{}),
-	}
-	ownersByType := make(map[reflect.Type]struct{}, len(ownerTypes))
-	for _, owner := range ownerTypes {
-		ownersByType[owner] = struct{}{}
-	}
-
-	var violations []string
-	for _, owner := range ownerTypes {
-		for index := 0; index < owner.NumField(); index++ {
-			field := owner.Field(index)
+	owners := backendOwnerTypes()
+	for _, owner := range owners {
+		for field := range owner.Fields() {
 			if !field.Anonymous {
 				continue
 			}
@@ -103,58 +188,79 @@ func TestBackendOwnersDoNotEmbedOtherOwners(t *testing.T) {
 			if fieldType.Kind() == reflect.Pointer {
 				fieldType = fieldType.Elem()
 			}
-			if _, isOwner := ownersByType[fieldType]; isOwner {
-				violations = append(violations, owner.Name()+" embeds "+fieldType.Name())
-			}
+			require.NotContains(t, owners, fieldType, "%s embeds %s", owner.Name(), fieldType.Name())
 		}
 	}
-
-	sort.Strings(violations)
-	require.Empty(t, violations, "owners must depend on narrow capabilities, never embed another owner")
 }
 
 func TestBackendOwnersReferenceOtherOwnersOnlyThroughInterfaces(t *testing.T) {
-	ownerTypes := []reflect.Type{
-		reflect.TypeOf(ApplicationLifecycle{}),
-		reflect.TypeOf(AppLogService{}),
-		reflect.TypeOf(ClusterAttentionService{}),
-		reflect.TypeOf(ClusterRuntimeManager{}),
-		reflect.TypeOf(ClusterWorkspaceProjection{}),
-		reflect.TypeOf(DataManagementCoordinator{}),
-		reflect.TypeOf(DesktopService{}),
-		reflect.TypeOf(DesktopShell{}),
-		reflect.TypeOf(ErrorReportingService{}),
-		reflect.TypeOf(FavoritesService{}),
-		reflect.TypeOf(OperationsCoordinator{}),
-		reflect.TypeOf(PanelMetricsService{}),
-		reflect.TypeOf(PreferencesService{}),
-		reflect.TypeOf(RefreshCoordinator{}),
-		reflect.TypeOf(ResourceGateway{}),
-		reflect.TypeOf(UIStateStore{}),
-		reflect.TypeOf(UpdateCoordinator{}),
-		reflect.TypeOf(WorkspaceCoordinator{}),
-	}
-	ownersByType := make(map[reflect.Type]struct{}, len(ownerTypes))
-	for _, owner := range ownerTypes {
-		ownersByType[owner] = struct{}{}
-	}
-
-	var violations []string
-	for _, owner := range ownerTypes {
-		for index := 0; index < owner.NumField(); index++ {
-			field := owner.Field(index)
-			fieldType := field.Type
-			if fieldType.Kind() != reflect.Pointer {
-				continue
-			}
-			if _, isOwner := ownersByType[fieldType.Elem()]; isOwner {
-				violations = append(violations, owner.Name()+"."+field.Name+" references "+fieldType.Elem().Name())
+	owners := backendOwnerTypes()
+	protected := append(owners, reflect.TypeFor[ApplicationRuntime](), reflect.TypeFor[HeadlessEngine](), reflect.TypeFor[engineComponents]())
+	for _, owner := range owners {
+		for field := range owner.Fields() {
+			if target := concreteOwner(field.Type, protected, map[reflect.Type]bool{}); target != nil {
+				t.Errorf("%s.%s references %s; owner dependencies must be consumer-defined interfaces", owner.Name(), field.Name, target.Name())
 			}
 		}
 	}
+}
 
-	sort.Strings(violations)
-	require.Empty(t, violations, "owner dependencies must be consumer-defined interfaces")
+func TestOwnerDependenciesRejectConcreteServicesBehindContainers(t *testing.T) {
+	owners := backendOwnerTypes()
+	resolve := func(field reflect.Type) reflect.Type { return concreteOwner(field, owners, map[reflect.Type]bool{}) }
+	require.Equal(t, reflect.TypeFor[ResourceGateway](), resolve(reflect.TypeFor[map[string]*ResourceGateway]()))
+	require.Equal(t, reflect.TypeFor[NamedWorkspaceService](), resolve(reflect.TypeFor[func() *NamedWorkspaceService]()))
+	require.Equal(t, reflect.TypeFor[ResourceGateway](), resolve(reflect.TypeFor[atomic.Pointer[ResourceGateway]]()))
+	require.Equal(t, reflect.TypeFor[ResourceGateway](), resolve(reflect.TypeFor[interface{ Resolve() *ResourceGateway }]()))
+	require.Nil(t, resolve(reflect.TypeFor[map[string]ResourceCommands]()))
+	require.Nil(t, resolve(reflect.TypeFor[interface{ Resolve() ResourceCommands }]()))
+}
+
+func concreteOwner(field reflect.Type, owners []reflect.Type, visited map[reflect.Type]bool) reflect.Type {
+	if visited[field] {
+		return nil
+	}
+	visited[field] = true
+	if slices.Contains(owners, field) {
+		return field
+	}
+	for _, nested := range dependencyTypes(field) {
+		if owner := concreteOwner(nested, owners, visited); owner != nil {
+			return owner
+		}
+	}
+	return nil
+}
+
+// A provider interface must not leak a concrete service through a method
+// signature. Its implementing service still stays behind the interface.
+func dependencyTypes(field reflect.Type) []reflect.Type {
+	switch field.Kind() {
+	case reflect.Map:
+		return []reflect.Type{field.Key(), field.Elem()}
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Chan:
+		return []reflect.Type{field.Elem()}
+	case reflect.Func:
+		return slices.AppendSeq(slices.Collect(field.Ins()), field.Outs())
+	case reflect.Interface:
+		var signatures []reflect.Type
+		for method := range field.Methods() {
+			signatures = append(signatures, method.Type)
+		}
+		return signatures
+	case reflect.Struct:
+		// An external wrapper such as atomic.Pointer[T] can contain an
+		// owner supplied as a type argument without importing this package.
+		if field.PkgPath() != "" && field.PkgPath() != backendPackage && !strings.Contains(field.Name(), "[") {
+			return nil
+		}
+		var nested []reflect.Type
+		for member := range field.Fields() {
+			nested = append(nested, member.Type)
+		}
+		return nested
+	}
+	return nil
 }
 
 func TestApplicationRuntimeUsesOwnerConstructorsInsteadOfFieldPoking(t *testing.T) {
@@ -369,51 +475,59 @@ func TestLegacyAppPrefixedProductionFilesRemainAbsent(t *testing.T) {
 }
 
 func TestProductionFilesBelongToOneStateOwner(t *testing.T) {
-	ownerNames := map[string]struct{}{
-		"ApplicationLifecycle": {}, "AppLogService": {}, "ClusterAttentionService": {},
-		"ClusterRuntimeManager": {}, "ClusterWorkspaceProjection": {}, "DataManagementCoordinator": {},
-		"DesktopService": {}, "DesktopShell": {}, "ErrorReportingService": {}, "FavoritesService": {},
-		"OperationsCoordinator": {}, "PreferencesService": {}, "RefreshCoordinator": {},
-		"ResourceGateway": {}, "UIStateStore": {}, "UpdateCoordinator": {}, "WorkspaceCoordinator": {},
+	ownerNames := make(map[string]struct{})
+	for _, owner := range backendOwnerTypes() {
+		ownerNames[owner.Name()] = struct{}{}
 	}
-	paths, err := filepath.Glob("*.go")
-	require.NoError(t, err)
-	var violations []string
-	for _, path := range paths {
-		if strings.HasSuffix(path, "_test.go") {
+	files, declarations := backendProductionDeclarations(t)
+	owners := make(map[string]string)
+	for name, function := range backendMethods(declarations) {
+		if _, tracked := ownerNames[name]; !tracked {
 			continue
 		}
-		parsed, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		require.NoError(t, parseErr)
-		owners := make(map[string]struct{})
-		for _, declaration := range parsed.Decls {
-			function, ok := declaration.(*ast.FuncDecl)
-			if !ok || function.Recv == nil || len(function.Recv.List) != 1 {
-				continue
-			}
-			receiver := function.Recv.List[0].Type
-			if pointer, ok := receiver.(*ast.StarExpr); ok {
-				receiver = pointer.X
-			}
-			identifier, _ := receiver.(*ast.Ident)
-			if identifier == nil {
-				continue
-			}
-			if _, isOwner := ownerNames[identifier.Name]; isOwner {
-				owners[identifier.Name] = struct{}{}
-			}
+		path := files.PositionFor(function.Pos(), false).Filename
+		if previous := owners[path]; previous != "" && previous != name {
+			t.Errorf("%s has methods on %s and %s; each production file must have one state owner", path, previous, name)
 		}
-		if len(owners) > 1 {
-			names := make([]string, 0, len(owners))
-			for owner := range owners {
-				names = append(names, owner)
+		owners[path] = name
+	}
+}
+
+// Type aliases share a method set. A newly defined type with the same
+// underlying fields has its own method set.
+func backendMethods(declarations []ast.Decl) iter.Seq2[string, *ast.FuncDecl] {
+	return func(yield func(string, *ast.FuncDecl) bool) {
+		_, aliases := backendTypeDeclarations(declarations)
+		for _, declaration := range declarations {
+			method, ok := declaration.(*ast.FuncDecl)
+			if !ok || method.Recv == nil {
+				continue
 			}
-			sort.Strings(names)
-			violations = append(violations, filepath.Base(path)+": "+strings.Join(names, ", "))
+			if !yield(backendReceiverName(method.Recv.List[0].Type, aliases), method) {
+				return
+			}
 		}
 	}
-	sort.Strings(violations)
-	require.Empty(t, violations, "each production file must have one state owner")
+}
+
+func backendReceiverName(receiver ast.Expr, aliases map[string]*ast.TypeSpec) string {
+	// Bound traversal even for mutually exclusive platform aliases.
+	for range len(aliases) + 1 {
+		receiver = ast.Unparen(receiver)
+		if pointer, ok := receiver.(*ast.StarExpr); ok {
+			receiver = ast.Unparen(pointer.X)
+		}
+		name, ok := receiver.(*ast.Ident)
+		if !ok {
+			return ""
+		}
+		alias := aliases[name.Name]
+		if alias == nil || !alias.Assign.IsValid() {
+			return name.Name
+		}
+		receiver = alias.Type
+	}
+	return ""
 }
 
 func isPointerToIdentifier(expression ast.Expr, name string) bool {

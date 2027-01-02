@@ -71,19 +71,17 @@ func (s *Service) fetchSinglePodFull(ctx context.Context, namespace, name string
 
 // Helper functions for simplified pod handling
 
-// BuildReplicaSetToDeploymentMap builds a map of ReplicaSet names to Deployment names.
-func (s *Service) BuildReplicaSetToDeploymentMap(ctx context.Context, namespace string) map[string]string {
-	rsToDeployment := make(map[string]string)
+// BuildReplicaSetToDeploymentMap indexes each ReplicaSet by its concrete identity.
+func (s *Service) BuildReplicaSetToDeploymentMap(ctx context.Context, namespace string) ControllerOwners {
+	rsToDeployment := make(ControllerOwners)
 
 	rsList, err := s.deps.KubernetesClient.AppsV1().ReplicaSets(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return rsToDeployment
 	}
 
-	for _, rs := range rsList.Items {
-		if name, ok := deploymentControllerName(rs.OwnerReferences); ok {
-			rsToDeployment[rs.Name] = name
-		}
+	for i := range rsList.Items {
+		rsToDeployment.Add(&rsList.Items[i])
 	}
 
 	return rsToDeployment
@@ -113,7 +111,7 @@ func (s *Service) getNodeIP(ctx context.Context, nodeName string) string {
 }
 
 // buildPodDetailInfo creates comprehensive PodDetailInfo from a pod
-func (s *Service) buildPodDetailInfo(pod corev1.Pod, podMetrics map[string]*metricsv1beta1.PodMetrics, rsToDeployment map[string]string) *types.PodDetailInfo {
+func (s *Service) buildPodDetailInfo(pod corev1.Pod, podMetrics map[string]*metricsv1beta1.PodMetrics, rsToDeployment ControllerOwners) *types.PodDetailInfo {
 	// Calculate resources
 	cpuRequest, cpuLimit, memRequest, memLimit := CalculatePodResources(pod)
 
@@ -572,8 +570,8 @@ func SummarizePod(clusterID string, pod corev1.Pod, metrics map[string]*metricsv
 // apiVersion is "apps/v1" for the ReplicaSet→Deployment collapse and
 // owner.APIVersion verbatim otherwise — required so the panel can open
 // CRD-as-Pod-owner targets correctly.
-func ResolveOwner(pod corev1.Pod, rsToDeployment map[string]string) (string, string, string) {
-	owner := resolvePodOwner(&pod, rsToDeployment, nil)
+func ResolveOwner(pod corev1.Pod, rsToDeployment ControllerOwners) (string, string, string) {
+	owner := resolvePodOwner(&pod, rsToDeployment.Lookup, nil)
 	return owner.kind, owner.name, owner.apiVersion
 }
 

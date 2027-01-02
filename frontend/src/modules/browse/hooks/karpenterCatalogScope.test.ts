@@ -12,7 +12,6 @@ describe('Resource-family catalog scope', () => {
         resourceFamily: family,
         pinnedNamespaces: [],
         filters: { search: '', kinds: [], namespaces: [] },
-        availableNamespaces: [],
         pageLimit: 25,
       };
       const plan = buildBrowseCatalogPlan(input);
