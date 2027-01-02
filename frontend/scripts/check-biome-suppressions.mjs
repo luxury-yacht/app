@@ -1,6 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseSync } from 'vite';
+
+// A help string or example is not an instruction to Biome. Inspect each
+// actual comment, including several directives sharing one source line.
+function suppressionComments(file, content) {
+  if (!content.includes('biome-ignore')) {
+    return [];
+  }
+  if (/\.[cm]?[jt]sx?$/.test(file)) {
+    return parseSync(file, content).comments;
+  }
+  return [{ value: content, start: 0 }];
+}
 
 const validateDirective = (errors, location, directive) => {
   const [ruleText, ...reason] = directive.split(':');
@@ -21,21 +34,24 @@ const validateDirective = (errors, location, directive) => {
 export const collectSuppressionErrors = (sources) => {
   const errors = [];
   for (const { file, content } of sources) {
-    content.split('\n').forEach((line, index) => {
-      const markerMatch = line.match(/biome-ignore(?:-all|-start|-end)?\s/);
-      if (markerMatch?.index === undefined) {
-        return;
-      }
-      const location = `${file}:${index + 1}`;
-      const suppressionForm = markerMatch[0].trim();
-      if (suppressionForm !== 'biome-ignore') {
-        errors.push(
-          `${location} Biome suppression form ${suppressionForm} is prohibited; use an exact inline biome-ignore directive`
-        );
-        return;
-      }
-      validateDirective(errors, location, line.slice(markerMatch.index + markerMatch[0].length));
-    });
+    for (const { value, start } of suppressionComments(file, content)) {
+      const firstLine = content.slice(0, start).split('\n').length;
+      value.split('\n').forEach((line, index) => {
+        const markerMatch = line.match(/biome-ignore(?:-all|-start|-end)?\s/);
+        if (markerMatch?.index === undefined) {
+          return;
+        }
+        const location = `${file}:${firstLine + index}`;
+        const suppressionForm = markerMatch[0].trim();
+        if (suppressionForm !== 'biome-ignore') {
+          errors.push(
+            `${location} Biome suppression form ${suppressionForm} is prohibited; use an exact inline biome-ignore directive`
+          );
+          return;
+        }
+        validateDirective(errors, location, line.slice(markerMatch.index + markerMatch[0].length));
+      });
+    }
   }
   return errors;
 };
@@ -62,8 +78,6 @@ const excludedFiles = new Set([
   'src/shared/kinds/kindFacets.generated.ts',
   'src/core/settings/appPreferences.generated.ts',
   'src/core/settings/appPreferences.parity.generated.json',
-  'scripts/check-biome-suppressions.mjs',
-  'scripts/check-biome-suppressions.test.mjs',
 ]);
 
 export const readSourceFiles = (projectRoot) => {

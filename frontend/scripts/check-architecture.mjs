@@ -3,6 +3,8 @@ import { accessSync, appendFileSync, constants, existsSync, readFileSync, statSy
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { parseSync, Visitor } from 'vite';
+
 const inventory = 'frontend/scripts/architecture-checks.json';
 const frontend = path.resolve('frontend');
 const guide = 'docs/workflows/architecture-checks.md';
@@ -39,6 +41,22 @@ function evidenceKey(id, entry) {
     throw new Error(`Use a canonical package or test path for ${id}`);
   }
   return JSON.stringify(entry);
+}
+
+// JSON.parse silently keeps the last value of a repeated key. Inspect the
+// original declarations too, including IDs spelled with Unicode escapes.
+function parseInventory(text) {
+  const values = JSON.parse(text);
+  const { program } = parseSync('inventory.js', `const checks = ${text}`);
+  const entries = program.body[0].declarations[0].init.properties;
+  const seen = new Set();
+  for (const { key } of entries) {
+    if (seen.has(key.value)) {
+      throw new Error(`Duplicate architecture guarantee "${key.value}"`);
+    }
+    seen.add(key.value);
+  }
+  return values;
 }
 
 export function checkInventory(current, previous) {
@@ -101,6 +119,43 @@ export function verifyViewResults(required, results, directory) {
   }
 }
 
+// An isolated expect(value) increments Vitest's counter even if the
+// comparison is missing. Chai property assertions such as .true are valid.
+function checkAssertions(program, file) {
+  const names = new Set(['expect']);
+  for (const declaration of program.body.filter((node) => node.type === 'ImportDeclaration')) {
+    for (const binding of declaration.specifiers) {
+      if (declaration.source.value === 'vitest' && binding.imported?.name === 'expect') {
+        names.add(binding.local.name);
+      } else {
+        names.delete(binding.local.name);
+      }
+    }
+  }
+  const check = (expression) => {
+    const call = expression.type === 'MemberExpression' ? expression.object : expression;
+    const base =
+      call.type === 'MemberExpression' && call.property.name === 'not' ? call.object : call;
+    if (base.type !== 'CallExpression' || !names.has(base.callee.name)) {
+      return;
+    }
+    if (expression === base || /^to[A-Z]/.test(expression.property?.name)) {
+      throw new Error(`Unfinished assertion in ${file}. Invoke the expected matcher.`);
+    }
+  };
+  new Visitor({
+    ExpressionStatement: ({ expression }) => check(expression),
+    ArrowFunctionExpression: ({ body }) => check(body),
+  }).visit(program);
+}
+
+function suppressesTypeCheck({ type, value }) {
+  // TypeScript considers the final line of a block comment. A line
+  // comment can also follow code on the previous line.
+  const line = type === 'Line' ? value.replace(/^\//, '') : value.split(/\r?\n/).at(-1);
+  return /^\s*\*?\s*@ts-(?:nocheck|ignore|expect-error)\b/i.test(line);
+}
+
 // Vitest transpiles type-only assertions even if tsc never saw the file.
 export function checkTypeCoverage(required, { compilerOptions, files }, source) {
   const relaxed = [
@@ -118,21 +173,24 @@ export function checkTypeCoverage(required, { compilerOptions, files }, source) 
     throw new Error('Architecture tests require strict TypeScript checks.');
   }
   const roots = new Set(files.map((file) => path.resolve(frontend, file)));
+  const checked = new Set();
   for (const [id, [file]] of Object.entries(required)) {
-    if (!/\.[cm]?tsx?$/.test(file)) {
+    if (checked.has(file)) {
       continue;
     }
+    checked.add(file);
     const absolute = path.resolve(frontend, file);
-    if (!roots.has(absolute)) {
+    const typed = /\.[cm]?tsx?$/.test(file);
+    if (typed && !roots.has(absolute)) {
       throw new Error(`TypeScript excludes ${id} from the checked project: ${file}`);
     }
-    if (
-      /^\s*(?:\/{2,}|\/\*+|\*)\s*@ts-(?:nocheck|ignore|expect-error)\b/im.test(source(absolute))
-    ) {
+    const { comments, program } = parseSync(absolute, source(absolute));
+    if (typed && comments.some(suppressesTypeCheck)) {
       throw new Error(
-        `TypeScript suppression in ${id}: ${file}. Use a type assertion for a negative case.`
+        `TypeScript suppression in ${id}: ${file}. Use a negative type assertion instead.`
       );
     }
+    checkAssertions(program, file);
   }
 }
 
@@ -180,13 +238,18 @@ async function runViews(required) {
   const directory = process.cwd();
   try {
     process.chdir(frontend);
-    const run = await startVitest([...files], {
-      run: true,
-      watch: false,
-      silent: 'passed-only',
-      allowOnly: false,
-      expect: { requireAssertions: true },
-    });
+    const setup = fileURLToPath(new URL('./check-architecture-assertions.mjs', import.meta.url));
+    const run = await startVitest(
+      [],
+      {
+        include: [...files],
+        run: true,
+        watch: false,
+        silent: 'passed-only',
+        allowOnly: false,
+      },
+      { test: { setupFiles: [setup] } }
+    );
     const results = run.state.getTestModules().map((module) => ({
       name: module.moduleId,
       assertionResults: Array.from(module.children.allTests(), (test) => ({
@@ -218,6 +281,7 @@ export function protectionPaths(files, required, source) {
     'Taskfile.yml',
     'build/**/Taskfile.yml',
     'backend/testdata/ownership/**',
+    'cmd/project/testdata/evidence/**',
     'docs/architecture/ownership.md',
     guide,
     'biome.jsonc',
@@ -289,7 +353,7 @@ function baseInventory(base, current) {
 }
 
 async function main() {
-  const current = JSON.parse(readFileSync(inventory, 'utf8'));
+  const current = parseInventory(readFileSync(inventory, 'utf8'));
   const previous = baseInventory(process.env.ARCHITECTURE_BASE, current);
   checkInventory(current, previous);
   const { go, views } = Object.groupBy(Object.entries(current), ([, [file]]) =>

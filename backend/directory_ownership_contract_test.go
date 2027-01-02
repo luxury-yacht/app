@@ -33,9 +33,18 @@ func directoryPackages(t *testing.T) []*packages.Package {
 		Overlay: map[string][]byte{asset: []byte("ownership")},
 	}, "../...", ownershipFixture)
 	require.NoError(t, err)
+	// Loading only backend and panelwindow still resolves the test fixture,
+	// but silently exempts command and native-window callers from inspection.
+	var inspected []string
 	for _, pkg := range loaded {
 		require.Empty(t, pkg.Errors, pkg.PkgPath)
+		if len(pkg.Syntax) != 0 {
+			inspected = append(inspected, pkg.PkgPath)
+		}
 	}
+	require.Subset(t, inspected, []string{backendPackage, directoryPackage, windowPackage,
+		"github.com/luxury-yacht/app/cmd/engine-check", "github.com/luxury-yacht/app"},
+		"scan the engine, commands, window owners and app entry point together")
 	return loaded
 }
 
@@ -58,9 +67,11 @@ func TestSessionAndWorkspaceOwnership(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		"bypass.SetWindowClusters", "bypass.NewWorkspaceDirectory",
 		"bypass.ForgetAllWorkspacePages", "bypass.RemoveWindow",
-		"indirect.SetWindowClusters",
+		"indirect.SetWindowClusters", "extraWriter.selectCluster",
 		"unownedWatches.Watch", "unownedWatches.Watch", "unownedWatches.NewListWatchFromClient", "unownedWatches.WatchWithContext",
 		"unownedWatches.WatchFunc", "unownedWatches.WatchFuncWithContext",
+		"allocateDirectories.WorkspaceDirectory", "allocateDirectories.WorkspaceDirectory",
+		"startExtraFeed.ListAndWatch", "startExtraFeed.ListAndWatchWithContext", "startExtraFeed.RunWithContext", "startExtraFeed.RunWithContext",
 		"secondDirectory.WorkspaceDirectory", "secondDirectory.WorkspaceDirectory", "secondDirectory.WorkspaceDirectory",
 	}, caught, "detect the extra writers and directories in testdata/ownership, while allowing the reader")
 }
@@ -74,10 +85,15 @@ func directoryRules(t *testing.T, packages []*packages.Package) map[types.Object
 	for _, pkg := range packages {
 		protectClusterWatches(pkg.TypesInfo, rules)
 		switch pkg.PkgPath {
+		case ownershipFixture:
+			protectDirectoryState(t, rules, pkg.Types, "sampleDirectory", "selection")
 		case backendPackage:
 			protectSessions(t, rules, pkg.Types)
 		case directoryPackage:
-			protectDirectoryState(t, rules, pkg.Types, "WorkspaceDirectory")
+			protectDirectoryState(t, rules, pkg.Types, "WorkspaceDirectory",
+				"HasClusterReference", "HasPanel", "Panel", "PanelClusters", "DockedGroups", "WindowGroup",
+				"Snapshot", "SnapshotForPreviousWorkspace", "LogicalCaptureRevision", "WorkspaceCaptureRevision",
+				"IsWorkspacePage", "TransferTarget", "MovesInto", "TableRevision", "WorkspaceCursor", "WorkspaceWindow")
 			protectDirectory(t, rules, pkg.Types, "WorkspaceDirectory", []string{directory}, "RetainWindowCluster")
 			protectDirectory(t, rules, pkg.Types, "WorkspaceDirectory", []string{directory, directoryPackage + ".WorkspaceReservation"},
 				"mu", "reservations")
@@ -106,7 +122,10 @@ func directoryRules(t *testing.T, packages []*packages.Package) map[types.Object
 func protectSessions(t *testing.T, rules map[types.Object][]string, pkg *types.Package) {
 	t.Helper()
 	const sessions = backendPackage + ".clusterSessions"
-	protectDirectoryState(t, rules, pkg, "clusterSessions")
+	protectDirectoryState(t, rules, pkg, "clusterSessions",
+		"client", "clientIDs", "clients", "clientsAreOutdated", "clientsForAction", "clusterWorkspaceRuntimeState",
+		"compareKubeconfig", "currentCatalog", "currentRefresh", "lifecycleState", "lifecycleStates",
+		"ownsAuthentication", "ownsTransportRebuild", "refreshSnapshot", "revision", "snapshotMetrics", "timeSource")
 	// The engine supplies the shared directory. The standalone gateway's
 	// constructor creates a private projection when no engine is supplied.
 	rules[pkg.Scope().Lookup("clusterSessions")] = []string{backendPackage + ".newEngine", backendPackage + ".newResourceGateway"}
@@ -128,9 +147,9 @@ func protectSessions(t *testing.T, rules map[types.Object][]string, pkg *types.P
 	protectDirectory(t, rules, pkg, "clusterSessions", []string{sessions, backendPackage + ".RefreshCoordinator", backendPackage + ".refreshResourceProjection"}, "replaceCatalog", "catalogs")
 }
 
-// Fields and lock-requiring helpers stay private to the directory by
-// default. Explicit collaborators are registered after this step.
-func protectDirectoryState(t *testing.T, rules map[types.Object][]string, pkg *types.Package, name string) {
+// Classify new directory methods before letting other packages use them.
+// Reads are shared. A writer needs an explicit owner in the rules above.
+func protectDirectoryState(t *testing.T, rules map[types.Object][]string, pkg *types.Package, name string, reads ...string) {
 	t.Helper()
 	decl := pkg.Scope().Lookup(name)
 	require.NotNil(t, decl)
@@ -140,7 +159,7 @@ func protectDirectoryState(t *testing.T, rules map[types.Object][]string, pkg *t
 		rules[field] = owner
 	}
 	for method := range directory.Methods() {
-		if strings.HasSuffix(method.Name(), "Locked") {
+		if !slices.Contains(reads, method.Name()) {
 			rules[method] = owner
 		}
 	}
@@ -213,25 +232,32 @@ func directoryAccess(info *types.Info, node ast.Node, rules map[types.Object][]s
 	return nil
 }
 
+// Follow named collection types as well as aliases. A recursive slice or
+// map eventually revisits a container. Pointers share the original directory.
 func allocatedDirectory(typ types.Type) types.Object {
-	switch value := types.Unalias(typ).(type) {
-	case *types.Named:
-		return value.Obj()
-	case *types.Array:
-		return allocatedDirectory(value.Elem())
-	case *types.Slice:
-		return allocatedDirectory(value.Elem())
-	case *types.Map:
-		return allocatedDirectory(value.Elem())
+	var seen []types.Type
+	for typ != nil && !slices.Contains(seen, typ) {
+		seen = append(seen, typ)
+		if container, ok := typ.Underlying().(interface{ Elem() types.Type }); ok {
+			if _, shared := typ.Underlying().(*types.Pointer); shared {
+				return nil
+			}
+			typ = container.Elem()
+			continue
+		}
+		if named, ok := types.Unalias(typ).(*types.Named); ok {
+			return named.Obj()
+		}
+		return nil
 	}
-	return nil // A pointer or collection of pointers shares the directory.
+	return nil
 }
 
 // Match interface methods only when the protected receiver implements the
 // entire interface. An unrelated struct's same-named method remains legal.
 func directoryMethod(method *types.Func, rules map[types.Object][]string) types.Object {
 	receiver := method.Signature().Recv()
-	if receiver == nil {
+	if receiver == nil || rules[method] != nil {
 		return method
 	}
 	contract, ok := receiver.Type().Underlying().(*types.Interface)
@@ -240,12 +266,18 @@ func directoryMethod(method *types.Func, rules map[types.Object][]string) types.
 	}
 	for obj := range rules {
 		candidate, ok := obj.(*types.Func)
-		if ok && candidate.Name() == method.Name() && candidate.Signature().Recv() != nil &&
+		if ok && candidate.Name() == method.Name() && candidate.Signature().Recv() != nil && directoryMember(candidate) &&
 			types.Implements(candidate.Signature().Recv().Type(), contract) {
 			return candidate
 		}
 	}
 	return method
+}
+
+// Do not infer ownership from structural matches to common signatures such
+// as Run(context.Context) on unrelated local interfaces.
+func directoryMember(method *types.Func) bool {
+	return method.Pkg() != nil && (method.Pkg().Path() == directoryPackage || method.Pkg().Path() == backendPackage)
 }
 
 func directoryCaller(pkg *packages.Package, decl ast.Decl) string {
@@ -260,5 +292,8 @@ func directoryCaller(pkg *packages.Package, decl ast.Decl) string {
 		return pkg.PkgPath + "." + fn.Name.Name
 	}
 	receiver := pkg.TypesInfo.TypeOf(fn.Recv.List[0].Type)
-	return strings.TrimPrefix(types.TypeString(receiver, (*types.Package).Path), "*")
+	if pointer, ok := types.Unalias(receiver).(*types.Pointer); ok {
+		receiver = pointer.Elem()
+	}
+	return types.TypeString(types.Unalias(receiver), (*types.Package).Path)
 }

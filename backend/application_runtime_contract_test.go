@@ -62,6 +62,14 @@ func backendProductionDeclarations(t *testing.T) (*token.FileSet, []ast.Decl) {
 func TestBackendOwnersDoNotRetainTheCompositionRoot(t *testing.T) {
 	files, declarations := backendProductionDeclarations(t)
 	structures, aliases := backendTypeDeclarations(declarations)
+	for signature, want := range map[string]bool{
+		"func(engineComponents string)":     false,
+		"func(id string) *engineComponents": true,
+	} {
+		expr, err := parser.ParseExpr(signature)
+		require.NoError(t, err)
+		require.Equal(t, want, referencesRoot(expr, aliases, map[string]bool{}), signature)
+	}
 	for _, named := range structures {
 		for _, field := range named.Type.(*ast.StructType).Fields.List {
 			if !compositionField(named.Name.Name, field) && referencesRoot(field.Type, aliases, map[string]bool{}) {
@@ -106,6 +114,10 @@ func referencesRoot(expr ast.Expr, aliases map[string]*ast.TypeSpec, visited map
 	ast.Inspect(expr, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.SelectorExpr:
+			return false
+		case *ast.Field:
+			// A parameter label is not a dependency, even if it matches a type.
+			found = referencesRoot(node.Type, aliases, visited)
 			return false
 		case *ast.Ident:
 			name := node.Name

@@ -80,6 +80,20 @@ describe('architectural protections', () => {
     expect(() => check(options, files, '// @ts-ignore\ncheck()')).toThrow(/panel/);
     expect(() => check(options, files, '/* @ts-expect-error */\ncheck()')).toThrow(/panel/);
     expect(() => check(options, files, 'const message = "@ts-ignore";')).not.toThrow();
+    expect(() => check(options, files, 'const a = 1; // @ts-ignore\ncheck()')).toThrow(/panel/);
+    expect(() => check(options, files, 'const source = `\n// @ts-ignore\n`;')).not.toThrow();
+    expect(() => check(options, files, '/**\n * @ts-ignore disables checking.\n */')).not.toThrow();
+  });
+
+  it('checks unfinished matchers in concise tests without flagging a Chai property assertion', () => {
+    const config = { compilerOptions: { strict: true }, files: [view[0]] };
+    const check = (source) => checkTypeCoverage({ selection: view }, config, () => source);
+    expect(() => check("it('checks',()=>expect(active).to.be.true)")).not.toThrow();
+    expect(() => check("it('checks',()=>expect(active).toBeTruthy)")).toThrow(/assertion/);
+    expect(() => check("import {expect as verify} from 'vitest'; verify(active).not.toBe")).toThrow(
+      /assertion/
+    );
+    expect(() => check("import {expect} from 'some-parser'; expect(token);")).not.toThrow();
   });
 
   it('rejects an empty inventory even on the first run', () => {

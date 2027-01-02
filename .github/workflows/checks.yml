@@ -30,6 +30,13 @@ jobs:
         with:
           install-linux-deps: "true"
 
+      # Check the runner before relying on it. A global Taskfile option
+      # can let every Wails command exit successfully without doing any work.
+      - name: Check the required commands independently
+        env:
+          GOFLAGS: ""
+        run: go test ./cmd/project -run '^Test(Architecture|DarwinGoChecks)' -count=1
+
       - name: Check file names
         run: wails3 task qc:file-names
 

@@ -46,7 +46,7 @@ afterAll(() => {
 function check(source, goTest = inventory.ownership[1], entries = inventory) {
   writeFileSync(
     path.join(root, 'frontend/scripts/architecture-checks.json'),
-    JSON.stringify(entries)
+    typeof entries === 'string' ? entries : JSON.stringify(entries)
   );
   writeFileSync(path.join(root, 'frontend', suite), source);
   const env = { ...process.env, ARCHITECTURE_BASE: '', GIT_DIR: '' };
@@ -113,3 +113,40 @@ it('fails when a registered proof disables type checking inside the file', () =>
   expect(status, output).toBe(1);
   expect(output).toContain('selection');
 }, 30000);
+
+it('does not let a second declaration replace an existing guarantee', () => {
+  const duplicate = `{"selection":["src/recovery.test.ts","restores the old page"],${JSON.stringify(inventory).slice(1)}`;
+  const { status, output } = check(proof, inventory.ownership[1], duplicate);
+  expect(status, output).toBe(1);
+  expect(output).toContain('selection');
+}, 30000);
+
+it('does not run a different suite with the same path suffix', () => {
+  const sibling = path.join(root, 'frontend', 'src', 'other', suite);
+  mkdirSync(path.dirname(sibling), { recursive: true });
+  writeFileSync(sibling, "import { it } from 'vitest'; it('unrelated', () => {});");
+  try {
+    const { status, output } = check(proof);
+    expect(status, output).toBe(0);
+  } finally {
+    rmSync(sibling);
+  }
+}, 30000);
+
+it('counts executed Vitest assert checks as well as expect matchers', () => {
+  const { status, output } = check(`import { assert, it } from 'vitest';
+it('${title}', () => assert.notEqual('west','east'));`);
+  expect(status, output).toBe(0);
+}, 30000);
+
+it.each(['expect(value)', 'expect(value).not.toEqual'])(
+  'rejects an unfinished assertion %s',
+  (fragment) => {
+    const { status, output } = check(
+      proof.replace("expect(['west']).not.toContain('east')", fragment.replace('value', "'west'"))
+    );
+    expect(status, output).toBe(1);
+    expect(output).toMatch(/assertion/i);
+  },
+  30000
+);

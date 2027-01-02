@@ -7,19 +7,46 @@ language js(typescript, jsx)
 pattern networkFetch() {
   or {
     `fetch`,
-    member_expression(property=$name) where { $name <: r"^fetch$" },
-    `$receiver['fetch']`
+    member_expression(object=$owner, property=$name) where {
+      $name <: r"^fetch$",
+      $program <: not contains `const $owner = { fetch: $callback }` where {
+        $callback <: r"^(?:async )?\(.*?\)\s*=>.*"
+      }
+    },
+    subscript_expression(index=$key) where { $key <: r"^['\"`]fetch['\"`]$" }
   }
 }
 
 or {
+  identifier() as $fetch where {
+    $fetch <: r"^fetch$",
+    $program <: not contains `const fetch = $local`
+  },
+  member_expression(object=$global, property=$field) as $access where {
+    $field <: r"^fetch$",
+    $global <: r"^(?:window|self|globalThis)$",
+    or {
+      $access <: within call_expression(),
+      and {
+        $access <: within `{ $items }`,
+        // The transport harness saves the original globals before it installs
+        // its stubs and restores them to the same targets during cleanup.
+        $access <: not within `const $saved = { $items }` where {
+          $program <: contains `$global.fetch = $saved.fetch`
+        }
+      }
+    }
+  },
+  `$consumer($value, $...)` where { $value <: networkFetch() },
   `export default fetch`,
   `export default window.fetch`,
   `export default globalThis.fetch`,
   // Fetch can be handed to another API as a callback. A test restoring
   // window.fetch after a stub only assigns the saved value.
   or {
-    `$consumer($value, $...)`,
+    `() => $value`,
+    `[$value]`,
+    `{ $value }`,
     `return $value`,
     `{ $name: $value }`
   } where { $value <: networkFetch() },
@@ -34,13 +61,17 @@ or {
     }
   },
   or {
+    `const $binding: $type = $source`,
     `const $binding = $source`,
     `let $binding = $source`
   } where {
     or {
       $source <: networkFetch(),
       $binding <: r"(?s)^\{.*" where {
-        $binding <: contains $name where { $name <: r"^['\"]?fetch['\"]?$" }
+        $binding <: contains $name where { $name <: r"^['\"]?fetch['\"]?$" },
+        $program <: not contains `const $source = { fetch: $callback }` where {
+          $callback <: r"^(?:async )?\(.*?\)\s*=>.*"
+        }
       }
     }
   }

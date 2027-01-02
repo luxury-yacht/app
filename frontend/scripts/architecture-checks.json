@@ -7,6 +7,12 @@
   "owner-containers": ["backend", "TestOwnerDependenciesRejectConcreteServicesBehindContainers"],
   "desktop-delegation": ["backend", "TestDesktopServiceCommandsDelegateToTheirDeclaredOwners"],
   "desktop-writes": ["backend", "TestDesktopCommandCannotHideAnotherOwnersWriteBeforeReturning"],
+  "desktop-page": ["backend", "TestDesktopWorkspaceCommandsRequireTheCurrentSenderAndPage"],
+  "missing-menu-sender": [
+    "backend",
+    "TestDesktopServiceRejectsApplicationMenuCommandsWithoutAWailsSender"
+  ],
+  "menu-sender": ["backend", "TestDesktopServiceUsesTheWailsSenderForRoleAwareMenuCommands"],
   "session-and-workspace-writes": ["backend", "TestSessionAndWorkspaceOwnership"],
   "cluster-isolation": ["backend", "TestIsolation_AuthFailureDoesNotAffectOtherClusters"],
   "retired-login": ["backend", "TestDelayedAuthFailureCannotTearDownReopenedCluster"],
@@ -25,6 +31,9 @@
   "required-checks": ["cmd/project", "TestArchitectureChecksCannotDisappearFromBothGates"],
   "pr-checkout": ["cmd/project", "TestArchitectureCIRequiresTheProposedChangesForEveryPR"],
   "task-scope": ["cmd/project", "TestArchitectureChecksRejectReducedExecutionScope"],
+  "task-execution": ["cmd/project", "TestArchitectureGuardsRequireExecutedChecks"],
+  "go-command": ["cmd/project", "TestDarwinGoChecksUseProductionDeploymentTarget"],
+  "go-evidence-controls": ["cmd/project", "TestGoEvidenceDistinguishesChecksFromSetup"],
   "go-evidence": ["cmd/project", "TestRegisteredGoChecksCanFail"],
   "table-queries": ["backend/refresh/system", "TestRegisteredTypedTablesUseSharedQuery"],
   "shared-work": ["backend/refresh/livequery", "TestNewViewerSharesTheRebuildAlreadyInProgress"],

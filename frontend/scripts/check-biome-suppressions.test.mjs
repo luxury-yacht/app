@@ -58,6 +58,16 @@ describe('Biome inline suppression policy', () => {
     expect(errors[0]).toContain('noRestrictedImports');
   });
 
+  it('checks comment directives independently of strings, examples and preceding comments', () => {
+    const file = 'src/help.tsx';
+    const example = 'const help = "biome-ignore-all lint: an example";';
+    expect(collectSuppressionErrors([{ file, content: example }])).toEqual([]);
+    const content = `${example}\n/* biome-ignore lint/a11y/noAutofocus: input */ // biome-ignore lint/style/noRestrictedImports: bypass`;
+    const errors = collectSuppressionErrors([{ file, content }]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('noRestrictedImports');
+  });
+
   it('accepts exact rules with a rationale', () => {
     const errors = collectSuppressionErrors([
       {
@@ -95,6 +105,8 @@ describe('Biome source inventory', () => {
     expect(files).toEqual(
       expect.arrayContaining(['index.html', 'vite.config.ts', 'vitest.setup.ts', 'biome.jsonc'])
     );
+    expect(files).toContain('scripts/check-biome-suppressions.mjs');
+    expect(files).toContain('scripts/check-biome-suppressions.test.mjs');
     expect(files).not.toContain('package-lock.json');
     expect(files).not.toContain('src/core/refresh/types.generated.ts');
     expect(files.some((file) => file.startsWith('node_modules/'))).toBe(false);

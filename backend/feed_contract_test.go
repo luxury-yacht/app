@@ -20,36 +20,56 @@ import (
 func protectClusterWatches(info *types.Info, rules map[types.Object][]string) {
 	for _, obj := range info.Uses {
 		if owner := clusterWatchOwner(obj); owner != "" {
-			rules[obj] = []string{backendPackage + "/refresh/ingest." + owner}
+			rules[obj] = []string{owner}
 		}
 	}
 }
 
 func clusterWatchOwner(obj types.Object) string {
+	const ingest = backendPackage + "/refresh/ingest."
 	switch obj.Name() {
+	case "Run", "RunWithContext", "ListAndWatch", "ListAndWatchWithContext":
+		return feedRunner(obj)
+
 	case "Watch", "WatchWithContext":
 		if !returnsKubernetesWatch(obj) {
 			return ""
 		}
 		if obj.Name() == "WatchWithContext" {
-			return "resumeFromResourceVersion"
+			return ingest + "resumeFromResourceVersion"
 		}
-		return "dynamicListWatch"
+		return ingest + "dynamicListWatch"
 	case "NewListWatchFromClient", "NewFilteredListWatchFromClient":
 		if obj.Pkg() != nil && obj.Pkg().Path() == "k8s.io/client-go/tools/cache" {
-			return "IngestManager"
+			return ingest + "IngestManager"
 		}
 	case "WatchFunc", "WatchFuncWithContext":
 		if field, ok := obj.(*types.Var); ok && field.IsField() && field.Pkg().Path() == "k8s.io/client-go/tools/cache" {
-			return "dynamicListWatch"
+			return ingest + "dynamicListWatch"
 		}
+	}
+	return ""
+}
+
+// Starting another run on an existing source also opens another watch.
+func feedRunner(obj types.Object) string {
+	fn, ok := obj.(*types.Func)
+	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != "k8s.io/client-go/tools/cache" || fn.Signature().Recv() == nil {
+		return ""
+	}
+	switch types.TypeString(fn.Signature().Recv().Type(), nil) {
+	case "*k8s.io/client-go/tools/cache.Reflector":
+		return backendPackage + "/refresh/ingest.runIngestPartition"
+	case "k8s.io/client-go/tools/cache.SharedInformer", "k8s.io/client-go/tools/cache.Controller":
+		return backendPackage + "/refresh/containerlogsstream.containerLogRun"
 	}
 	return ""
 }
 
 func returnsKubernetesWatch(obj types.Object) bool {
 	fn, ok := obj.(*types.Func)
-	if !ok {
+	if !ok || fn.Pkg() != nil && fn.Pkg().Path() == "k8s.io/apimachinery/pkg/watch" && fn.Signature().Params().Len() == 0 {
+		// watch.Broadcaster.Watch() subscribes locally, without an API call.
 		return false
 	}
 	results := fn.Signature().Results()
@@ -72,11 +92,12 @@ func TestProductionCodeHasOneFeedTechnology(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		parsed, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		files := token.NewFileSet()
+		parsed, parseErr := parser.ParseFile(files, path, nil, parser.SkipObjectResolution)
 		if parseErr != nil {
 			return parseErr
 		}
-		for _, violation := range extraFeedSources(strings.TrimPrefix(filepath.ToSlash(path), "../backend/"), parsed) {
+		for _, violation := range extraFeedSources(strings.TrimPrefix(filepath.ToSlash(path), "../backend/"), files, parsed) {
 			violations = append(violations, path+": "+violation)
 		}
 		return nil
@@ -85,15 +106,24 @@ func TestProductionCodeHasOneFeedTechnology(t *testing.T) {
 	require.Empty(t, violations)
 }
 
-func extraFeedSources(path string, parsed *ast.File) []string {
+func extraFeedSources(path string, files *token.FileSet, parsed *ast.File) []string {
 	imports, violations := feedImports(parsed.Imports)
+	var info types.Info
+	if len(imports) > 0 {
+		// Resolve local shadows even on platform files not built on this host.
+		// Unresolved package names still go through the import rules.
+		info.Uses = make(map[*ast.Ident]types.Object)
+		config := types.Config{Error: func(error) { /* checked in the normal build */ }}
+		_, _ = config.Check(parsed.Name.Name, files, []*ast.File{parsed}, &info)
+	}
+
 	for _, declaration := range parsed.Decls {
 		var function string
 		if fn, ok := declaration.(*ast.FuncDecl); ok {
 			function = fn.Name.Name
 		}
 		ast.Inspect(declaration, func(node ast.Node) bool {
-			if name := feedReference(node, imports); extraFeedSource(path, function, name) {
+			if name := feedReference(node, imports, info.Uses); extraFeedSource(path, function, name) {
 				violations = append(violations, name)
 			}
 			return true
@@ -111,7 +141,8 @@ func feedImports(specs []*ast.ImportSpec) (map[string]bool, []string) {
 		case "k8s.io/client-go/informers", "k8s.io/client-go/dynamic/dynamicinformer", "k8s.io/client-go/metadata/metadatainformer":
 			violations = append(violations, "imports "+source)
 		}
-		if source == "k8s.io/client-go/tools/cache" || source == "k8s.io/client-go/tools/watch" || strings.HasPrefix(source, "k8s.io/client-go/informers/") {
+		if source == "k8s.io/client-go/tools/cache" || source == "k8s.io/client-go/tools/watch" || strings.HasPrefix(source, "k8s.io/client-go/informers/") ||
+			strings.HasPrefix(source, "k8s.io/apiextensions-apiserver/pkg/client/informers/") {
 			name := filepath.Base(source)
 			if spec.Name != nil {
 				name = spec.Name.Name
@@ -122,10 +153,13 @@ func feedImports(specs []*ast.ImportSpec) (map[string]bool, []string) {
 	return imports, violations
 }
 
-func feedReference(node ast.Node, imports map[string]bool) string {
+func feedReference(node ast.Node, imports map[string]bool, uses map[*ast.Ident]types.Object) string {
 	switch n := node.(type) {
 	case *ast.SelectorExpr:
 		if pkg, ok := n.X.(*ast.Ident); ok && imports[pkg.Name] {
+			if _, local := uses[pkg].(*types.Var); local {
+				return ""
+			}
 			return n.Sel.Name
 		}
 	case *ast.Ident:
@@ -152,6 +186,11 @@ func extraFeedSource(path, function, name string) bool {
 		return false
 	}
 	switch name {
+	case "NewSharedInformerFactory", "NewSharedInformerFactoryWithOptions", "NewFilteredSharedInformerFactory":
+		return true
+	case "NewTypedSharedIndexInformer":
+		// This adapter wraps the supplied informer and creates no source.
+		return false
 	case "NewFilteredPodInformer":
 		return path != "refresh/containerlogsstream/streamer.go" || function != "startPodInformer"
 	case "NewNamedReflector":
@@ -162,13 +201,20 @@ func extraFeedSource(path, function, name string) bool {
 }
 
 func TestSingleFeedRejectsIndependentWatchesWithoutBlockingCacheReads(t *testing.T) {
-	parsed, err := parser.ParseFile(token.NewFileSet(), "feature.go", `package feature
+	files := token.NewFileSet()
+	parsed, err := parser.ParseFile(files, "feature.go", `package feature
 import (
 	dynamic "k8s.io/client-go/dynamic/dynamicinformer"
 	pods "k8s.io/client-go/informers/core/v1"
 	kc "k8s.io/client-go/tools/cache"
     wt "k8s.io/client-go/tools/watch"
+    crd "k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
+    api "k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions/apiextensions/v1"
 )
+var extension = crd.NewSharedInformerFactory
+var definitions = api.NewCustomResourceDefinitionInformer
+var typedReader = kc.NewTypedSharedIndexInformer
+func local(kc struct{ New func() }) { kc.New() }
 var factory = dynamic.NewDynamicSharedInformerFactory
 var watch = pods.NewFilteredPodInformer
 var other = kc.NewSharedIndexInformerWithOptions
@@ -182,6 +228,6 @@ var wait = wt.UntilWithoutRetry
 func NewDateInformer() {}`, parser.SkipObjectResolution)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{
-		"imports k8s.io/client-go/dynamic/dynamicinformer", "NewFilteredPodInformer", "NewSharedIndexInformerWithOptions", "NewNamedReflector", "New", "NewRetryWatcherWithContext", "NewIndexerInformerWatcher", "UntilWithSync",
-	}, extraFeedSources("feature.go", parsed))
+		"NewSharedInformerFactory", "NewCustomResourceDefinitionInformer", "imports k8s.io/client-go/dynamic/dynamicinformer", "NewFilteredPodInformer", "NewSharedIndexInformerWithOptions", "NewNamedReflector", "New", "NewRetryWatcherWithContext", "NewIndexerInformerWatcher", "UntilWithSync",
+	}, extraFeedSources("feature.go", files, parsed))
 }

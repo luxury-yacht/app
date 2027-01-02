@@ -3,6 +3,7 @@ package ownership
 
 import (
 	views "github.com/luxury-yacht/app/internal/panelwindow"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	core "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/cache"
@@ -50,4 +51,32 @@ type preview struct {
 func display(directory *views.WorkspaceDirectory, local preview) {
 	window := directory.WorkspaceWindow("peer")
 	local.SetWindowClusters(window.ClusterIDs)
+}
+
+type history []views.WorkspaceDirectory
+
+func allocateDirectories() {
+	_ = make(history, 2)
+	_ = make(chan views.WorkspaceDirectory, 1)
+	_ = make(chan *views.WorkspaceDirectory, 1)
+}
+
+func startExtraFeed(reflector *cache.Reflector, informer cache.SharedIndexInformer, local *watch.Broadcaster) {
+	_ = reflector.ListAndWatch
+	_ = reflector.ListAndWatchWithContext
+	_ = reflector.RunWithContext
+	_ = informer.RunWithContext
+	_ = local.Watch // subscribes to a local queue without opening a Kubernetes watch
+}
+
+// Access by an alias of the directory owner stays with that owner. A new
+// write method has no external callers until it gets an explicit contract.
+type sampleDirectory struct{ selected string }
+type sampleOwner = sampleDirectory
+
+func (d *sampleOwner) selectCluster(id string) { d.selected = id }
+func (d *sampleDirectory) selection() string   { return d.selected }
+
+func extraWriter(d *sampleDirectory) {
+	d.selectCluster(d.selection())
 }

@@ -118,6 +118,12 @@ const probeScopes = (directory, files) => {
     throw result.error ?? new Error(result.stderr || 'Expected Biome to reject feature probes.');
   }
   const { diagnostics } = JSON.parse(result.stdout);
+  // A plugin can emit an error instead of checking a file. Other rules may
+  // still report the expected diagnostic, so require a healthy plugin run.
+  const broken = diagnostics.find((issue) => issue.message.includes(' errored:'));
+  if (broken) {
+    throw new Error(broken.message);
+  }
   return Object.groupBy(
     diagnostics.filter(({ severity }) => severity === 'error'),
     ({ location }) => location.path.replaceAll('\\', '/')
@@ -128,7 +134,14 @@ it('enforces the broker rules at every feature source path', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'luxury-yacht-biome-scopes-'));
   temporaryDirectories.push(root);
   const files = globSync('src/{modules,ui,shared}/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}', {
-    exclude: ['**/*.test.*', '**/*.generated.ts'],
+    // Mirror the named Go outputs excluded from lint. A suffix alone
+    // must not let a feature disappear from the scope check.
+    exclude: [
+      '**/*.test.*',
+      'src/shared/actions/objectActions.generated.ts',
+      'src/shared/bestPractices/bestPracticeChecks.generated.ts',
+      'src/shared/kinds/kindFacets.generated.ts',
+    ],
   }).map((file) => file.replaceAll('\\', '/'));
   expect(files.length).toBeGreaterThan(0);
   const errors = probeScopes(copyProject(root), files);
@@ -236,6 +249,52 @@ describe('Biome architectural boundary plugins', () => {
 
   it.each([
     ['void (fetch as typeof window.fetch)(url);', 'direct fetch calls'],
+    ['register(url, window.fetch);', 'direct fetch calls'],
+    ['export const client = {fetch};', 'direct fetch calls'],
+    ['export const client = { read: fetch, id: "api" };', 'direct fetch calls'],
+    ['export const get = () => window.fetch;', 'direct fetch calls'],
+    ['export const transports = [window.fetch];', 'direct fetch calls'],
+    ['const request: typeof fetch = window.fetch; void request;', 'direct fetch calls'],
+    ['promise.then(runtime.GetKubeconfigs);', 'appStateAccess'],
+    ['const remote = runtime.GetAppLogs; promise.then(remote);', 'appStateAccess'],
+    ['const cache = { fetch: () => fetch(url) }; cache.fetch();', 'direct fetch calls'],
+    [
+      'const refreshClock = () => setNow(Date.now()); window.setInterval(() => {refreshClock(); refreshPods();}, 1000);',
+      'useRefreshDomainHandle',
+    ],
+    [
+      'const readQuery = () => refreshOrchestrator.readQuery(domain, scope); void readQuery();',
+      'dataAccess',
+    ],
+    ['export const readers = { load: runtime.GetAppLogs };', 'appStateAccess'],
+    ['const { On } = Events; On("cluster:lifecycle", handler);', 'clusterWorkspaceStore'],
+    ['Events["On"]("cluster:lifecycle", handler);', 'clusterWorkspaceStore'],
+    [
+      'const event: string = "cluster:lifecycle"; runtime.onEvent(event, handler);',
+      'clusterWorkspaceStore',
+    ],
+    [
+      'const { onEvent: listen, isAvailable } = runtime; listen("cluster:lifecycle", handler); void isAvailable;',
+      'clusterWorkspaceStore',
+    ],
+    ['window["setInterval"](refreshPods, 3000);', 'useRefreshDomainHandle'],
+    [
+      'const every = window.setInterval.bind(window); every(refreshPods, 1000);',
+      'useRefreshDomainHandle',
+    ],
+    [
+      'const { setInterval: every, setTimeout: delay } = window; every(refreshPods, 1000); void delay;',
+      'useRefreshDomainHandle',
+    ],
+    [
+      'const tick = () => { void requestData(req); setTimeout(() => void tick(), 2000); }; tick();',
+      'useRefreshDomainHandle',
+    ],
+    [
+      'const tick = () => { void requestData(req); setTimeout(() => { tick(); }, 2000); }; tick();',
+      'useRefreshDomainHandle',
+    ],
+    ['setInterval(readPodContainers, 1000, target);', 'useRefreshDomainHandle'],
     ['promise.then(window.fetch);', 'direct fetch calls'],
     ['export default globalThis.fetch;', 'direct fetch calls'],
     ['export const client = { read: fetch };', 'direct fetch calls'],
@@ -406,6 +465,43 @@ describe('Biome architectural boundary plugins', () => {
   ])('allows the owning implementation in %s', (file, source) => {
     const result = lintWithProjectConfig(source, file);
     expect(result.status, result.stderr).toBe(0);
+  });
+
+  it.each([
+    'const cache = { fetch: () => 3 }; void cache.fetch();',
+    'const cache = { fetch: () => 3 }; const { fetch: get } = cache; void get();',
+    'const refreshClock = () => setNow(Date.now()); window.setInterval(refreshClock, 1000);',
+    'const refreshClock = () => setNow(Date.now()); window.setInterval(() => refreshClock(), 1000);',
+    'const refresh = Date.now; window.setInterval(() => setNow(refresh()), 1000);',
+    'const readQuery = (q: string) => q.trim(); void readQuery(input);',
+    'const readQuery = new URLSearchParams(location.search); void readQuery.get("view");',
+    'const fields = { refreshCluster: false }; void fields.refreshCluster;',
+    'const view = { readQuery: () => "a" }; void view.readQuery();',
+    'const events = { onEvent: log }; events.onEvent("cluster:pause:changed", record);',
+  ])('allows a local UI operation without a backend read in %s', (source) => {
+    const result = lintFeature(source);
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it.each([
+    "import { vi as mocker } from 'vitest'; mocker.mock('@core/data-access', () => ({}));",
+    "const { mock } = vi; mock('@core/data-access', () => ({}));",
+    'vi.mock(`@core/refresh`, () => ({}));',
+    "vi.mock('@core/data-access/', () => ({}));",
+  ])('detects owner mocks through %s', (source) => {
+    const result = lintWithProjectConfig(source, 'src/modules/feature/View.test.ts');
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain('installAppStateHarness');
+  });
+
+  it('allows restoring an RPC override while still rejecting calls to it', () => {
+    const save =
+      'const overrides = window.__storybookBackendOverrides; const previous = overrides.GetZoomLevel;';
+    const file = 'src/modules/feature/Dialog.stories.tsx';
+    const restore = lintWithProjectConfig(`${save} overrides.GetZoomLevel = previous;`, file);
+    expect(restore.status, restore.stderr).toBe(0);
+    const invoke = lintWithProjectConfig(`${save} void previous();`, file);
+    expect(invoke.stderr).toContain('appStateAccess');
   });
 
   it('allows UI clocks, user refreshes, shared selectors and application events', () => {

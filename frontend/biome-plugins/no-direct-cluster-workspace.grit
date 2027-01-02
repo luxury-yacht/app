@@ -10,8 +10,14 @@ pattern workspaceEvent() {
 pattern nativeSubscription() {
   or {
     r"^(?:onEvent|onBroadcastEvent)$",
-    member_expression(property=$name) where {
-      $name <: r"^(?:onEvent|onBroadcastEvent|On|Once|OnMultiple)$"
+    subscript_expression(index=$key) where {
+      $key <: r"^['\"`](?:onEvent|onBroadcastEvent|On|Once|OnMultiple)['\"`]$"
+    },
+    member_expression(object=$receiver, property=$name) where {
+      $name <: r"^(?:onEvent|onBroadcastEvent|On|Once|OnMultiple)$",
+      $program <: not contains `const $receiver = { $name: $local }` where {
+        $local <: not contains r"^(?:onEvent|onBroadcastEvent|On|Once|OnMultiple)$"
+      }
     }
   }
 }
@@ -45,7 +51,7 @@ or {
     } as $call where { $event <: workspaceEvent() },
     // Search for consumers only after finding a workspace topic. Looking up
     // every identifier passed to every call would rescan whole source files.
-    `const $event = $topic` where {
+    or { `const $event = $topic`, `const $event: $type = $topic` } where {
       $topic <: or { workspaceEvent(), `$literal as const` where { $literal <: workspaceEvent() } },
       $program <: contains or {
         `$subscribe($event, $...)`,
@@ -59,12 +65,12 @@ or {
       $program <: contains `const $subscribe = $subscription` where {
         $subscription <: nativeSubscription()
       },
-      $program <: contains or {
-        `const { On: $subscribe } = $runtime`,
-        `const { Once: $subscribe } = $runtime`,
-        `const { OnMultiple: $subscribe } = $runtime`,
-        `const { onEvent: $subscribe } = $runtime`,
-        `const { onBroadcastEvent: $subscribe } = $runtime`
+      $program <: contains `const $bindings = $runtime` where {
+        $bindings <: r"(?s)^\{.*",
+        $bindings <: contains or {
+          r"^(On|Once|OnMultiple)$"($subscribe),
+          r"^(?:onEvent|onBroadcastEvent|On|Once|OnMultiple)\s*:\s*(\w+)$"($subscribe)
+        }
       },
       $program <: contains `import { $imports } from $module` where {
         $module <: r".*/desktop-runtime(?:/index)?(?:\.[jt]s)?['\"]$",

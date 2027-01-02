@@ -18,15 +18,13 @@ or {
     )
   },
   or {
+    member_expression(object=$owner, property=$method),
+    subscript_expression(index=$method),
     or {
       `const $method = $source`,
       `let $method = $source`
     } where { $method <: r"(?s)^\{.*" },
-    or {
-      call_expression(function=$callee),
-      `const $binding = $callee`,
-      `let $binding = $callee`
-    } where {
+    call_expression(function=$callee) where {
       $callee <: or {
         r"^\w+$" as $method,
         `$method.bind`,
@@ -35,7 +33,7 @@ or {
         member_expression(property=$method),
         subscript_expression(index=$method),
         // Preserve calls through a parenthesized or type-asserted expression.
-        $method where { $binding <: undefined }
+        $method where { $callee <: not call_expression() }
       }
     },
     or {
@@ -77,17 +75,12 @@ or {
         $name <: r"^['\"]?(?:Get(?:AppInfo|AppLogs(?:Since)?|AppSettings|ClusterFindingIgnores|CostProviders|Kubeconfigs|PanelWorkspace|ShellSessionBacklog|Themes|ZoomLevel)|List(?:NamedWorkspaces|NodeDrains|PortForwards|RuntimeOperations|ShellSessions))['\"]?$"
       }
     },
-    // A test can inspect a spy or save a mock for restoration without calling it.
-    // An actual backend namespace import also exposes the RPC as a callback.
-    or {
-      $binding <: undefined,
-      $program <: contains call_expression(function=$binding),
-      and {
-        $callee <: member_expression(object=$api),
-        $program <: contains `import * as $api from $facade` where {
-          $facade <: r".*/backend-api(?:/index)?(?:\.[jt]s)?/?['\"]$"
-        }
-      }
+    // Saving an override for restoration does not perform a read. Calling
+    // the saved method still goes through this check.
+    $reference <: not within `const $saved = $reference` where {
+      $program <: contains `const $owner = window.__storybookBackendOverrides`,
+      $program <: contains `$owner.$method = $saved`,
+      $program <: not contains call_expression(function=$saved)
     },
     register_diagnostic(
       span = $reference,

@@ -3,6 +3,7 @@
 package backend
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func TestDesktopServiceCommandsDelegateToTheirDeclaredOwners(t *testing.T) {
@@ -130,19 +132,19 @@ func desktopDelegation(function *ast.FuncDecl) string {
 }
 
 func delegatedMethod(function *ast.FuncDecl, expr ast.Expr, receiver string) string {
-	call, ok := expr.(*ast.CallExpr)
+	call, ok := ast.Unparen(expr).(*ast.CallExpr)
 	if !ok {
 		return ""
 	}
-	method, ok := call.Fun.(*ast.SelectorExpr)
+	method, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return ""
 	}
-	owner, ok := method.X.(*ast.SelectorExpr)
+	owner, ok := ast.Unparen(method.X).(*ast.SelectorExpr)
 	if !ok {
 		return ""
 	}
-	if name, ok := owner.X.(*ast.Ident); !ok || name.Name != receiver {
+	if commandIdentifier(owner.X) != receiver {
 		return ""
 	}
 	if !forwardsCommandArguments(function, owner.Sel.Name, call.Args) {
@@ -200,45 +202,80 @@ func forwardedWindowParams(name string, params []string) []string {
 }
 
 func validatesWindow(name string, before []ast.Stmt, params []string) bool {
-	steps := 1
+	if len(params) < 2 || len(before) == 0 {
+		return false
+	}
+	// The workspace command also checks the page generation. Its real
+	// behavior is exercised by TestDesktopWorkspaceCommandsRequireTheCurrentSenderAndPage.
 	if name == "ApplyClusterWorkspace" {
-		steps++ // also checks the page generation
+		if _, ok := before[len(before)-1].(*ast.IfStmt); !ok {
+			return false
+		}
+		before = before[:len(before)-1]
 	}
-	if len(before) != steps || len(params) < 2 {
-		return false
-	}
-	guard, ok := before[0].(*ast.IfStmt)
-	if !ok || guard.Else != nil || len(guard.Body.List) != 1 {
-		return false
-	}
-	if _, returns := guard.Body.List[0].(*ast.ReturnStmt); !returns {
-		return false
-	}
-	check := windowValidationCall(guard)
+	check := windowValidationCall(before)
 	if check == nil || commandIdentifier(check.Args[0]) != params[0] {
 		return false
 	}
 	if name == "ApplyClusterWorkspace" {
-		selector, ok := check.Args[1].(*ast.SelectorExpr)
+		selector, ok := ast.Unparen(check.Args[1]).(*ast.SelectorExpr)
 		return ok && commandIdentifier(selector.X) == params[1] && selector.Sel.Name == "WindowID"
 	}
 	return commandIdentifier(check.Args[1]) == params[1]
 }
 
-func windowValidationCall(guard *ast.IfStmt) *ast.CallExpr {
-	assignment, ok := guard.Init.(*ast.AssignStmt)
+func windowValidationCall(before []ast.Stmt) *ast.CallExpr {
+	if len(before) < 1 || len(before) > 2 {
+		return nil
+	}
+	guard, ok := before[len(before)-1].(*ast.IfStmt)
+	if !ok || guard.Else != nil || len(guard.Body.List) != 1 {
+		return nil
+	}
+	init := guard.Init
+	if len(before) == 2 {
+		if init != nil {
+			return nil
+		}
+		init = before[0]
+	}
+	assignment, ok := init.(*ast.AssignStmt)
 	if !ok || len(assignment.Rhs) != 1 || len(assignment.Lhs) != 1 {
 		return nil
 	}
-	condition, ok := guard.Cond.(*ast.BinaryExpr)
-	if !ok || condition.Op != token.NEQ || commandIdentifier(condition.X) != commandIdentifier(assignment.Lhs[0]) || commandIdentifier(condition.Y) != "nil" {
+	if !returnsValidationError(guard, commandIdentifier(assignment.Lhs[0])) {
 		return nil
 	}
-	check, ok := assignment.Rhs[0].(*ast.CallExpr)
+	check, ok := ast.Unparen(assignment.Rhs[0]).(*ast.CallExpr)
 	if !ok || commandIdentifier(check.Fun) != "validatePanelCommandCaller" || len(check.Args) != 2 {
 		return nil
 	}
 	return check
+}
+
+// A rejected caller must receive the validation error. A bare return of
+// success is indistinguishable to the renderer from a committed command.
+func returnsValidationError(guard *ast.IfStmt, name string) bool {
+	condition, ok := ast.Unparen(guard.Cond).(*ast.BinaryExpr)
+	if !ok || condition.Op != token.NEQ || name == "" {
+		return false
+	}
+	left, right := commandIdentifier(condition.X), commandIdentifier(condition.Y)
+	if left == "nil" {
+		left, right = right, left
+	}
+	if left != name || right != "nil" {
+		return false
+	}
+	ret, ok := guard.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) == 0 {
+		return false
+	}
+	err := ast.Unparen(ret.Results[len(ret.Results)-1])
+	if result, ok := err.(*ast.CallExpr); ok && commandIdentifier(result.Fun) == "clusterWorkspaceResult" && len(result.Args) == 2 {
+		err = result.Args[1]
+	}
+	return commandIdentifier(err) == name
 }
 
 func TestDesktopCommandCannotHideAnotherOwnersWriteBeforeReturning(t *testing.T) {
@@ -265,12 +302,53 @@ func (s *DesktopService) ClosePanelWorkspaceObject(ctx context.Context, windowNa
     if err := validatePanelCommandCaller(ctx, windowName); err != nil { return err }
     return s.panelWindows.ClosePanelWorkspaceObject(windowName, clusterID, panelID)
 }
+func (s *DesktopService) AcknowledgeClusterPanelClose(ctx context.Context, window,id string, allowed bool) error {
+    if err := validatePanelCommandCaller(ctx, window); err != nil { return nil }
+    return s.panelWindows.AcknowledgeClusterPanelClose(window,id,allowed)
+}
+func (s *DesktopService) AcknowledgePanelWorkspaceReady(ctx context.Context, window string, page int64) error {
+    err := validatePanelCommandCaller(ctx, window)
+    if nil != err { return err }
+    return (s.panelWindows.AcknowledgePanelWorkspaceReady(window,page))
+}
 func (service *DesktopService) DeleteFavorite(id string) error {
 	return service.favorites.DeleteFavorite(id)
 }`, 0)
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{
 		"GetFavorites": "", "GetFavoriteClusters": "", "GetClusterFindingIgnores": "", "GetClusterAllowedNamespaces": "", "OpenClusterWindow": "",
+		"AcknowledgeClusterPanelClose": "", "AcknowledgePanelWorkspaceReady": "panelWindows.AcknowledgePanelWorkspaceReady",
 		"DeleteFavorite": "favorites.DeleteFavorite", "ClosePanelWorkspaceObject": "panelWindows.ClosePanelWorkspaceObject",
 	}, desktopCommandDelegations(parsed.Decls))
+}
+
+type workspaceCommandRecorder struct {
+	WorkspaceCommands
+	received []ClusterWorkspaceCommand
+}
+
+func (r *workspaceCommandRecorder) ApplyClusterWorkspace(command ClusterWorkspaceCommand) ClusterWorkspaceResult {
+	r.received = append(r.received, command)
+	return ClusterWorkspaceResult{}
+}
+
+// The desktop has a page generation and a trusted sender. A rejected command
+// must report an error and never reach the shared workspace owner.
+func TestDesktopWorkspaceCommandsRequireTheCurrentSenderAndPage(t *testing.T) {
+	ctx := context.WithValue(t.Context(), application.WindowKey, panelCommandCaller("origin"))
+	for _, command := range []ClusterWorkspaceCommand{
+		{WindowID: "peer", Page: 1}, {WindowID: "origin"}, {WindowID: "origin", Page: -1},
+	} {
+		recorder := &workspaceCommandRecorder{}
+		service := NewDesktopService(DesktopServiceDependencies{Workspace: recorder})
+		result := service.ApplyClusterWorkspace(ctx, command)
+		if result.Error == nil || len(recorder.received) > 0 {
+			t.Errorf("invalid command %+v reported %+v and forwarded %v", command, result, recorder.received)
+		}
+	}
+	recorder := &workspaceCommandRecorder{}
+	service := NewDesktopService(DesktopServiceDependencies{Workspace: recorder})
+	command := ClusterWorkspaceCommand{WindowID: "origin", Page: 1, VisibleClusterID: "east"}
+	require.Nil(t, service.ApplyClusterWorkspace(ctx, command).Error)
+	require.Equal(t, []ClusterWorkspaceCommand{command}, recorder.received)
 }

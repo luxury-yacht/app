@@ -5,7 +5,7 @@ language js(typescript, jsx)
 // Feature code may subscribe to the store but must not publish snapshots.
 or {
   identifier() as $method,
-  member_expression(property=$method),
+  member_expression(object=$receiver, property=$method),
   subscript_expression(index=$method),
   or {
     `const $method = $source`,
@@ -16,6 +16,24 @@ or {
 } as $reference where {
   $method <: contains $name where {
     $name <: r"^['\"]?(?:fetchScopedDomain|readQuery|refreshCluster|waitForManualRefresh|(?:acquire|release)ScopedDomainLease|resetScopedDomain|(?:set|reset)ScopedDomainState|resetAllScopedDomainStates|resetClusterSnapshots|markPendingRequest|RefreshOrchestrator|ClusterRefreshRuntime|(?:Resource|ContainerLogs)StreamManager|ResourceStreamConnection)['\"]?$"
+  },
+  // A view can own query-string parsing or a display flag with the same
+  // name. Calls inside a local function still pass through these rules.
+  or {
+    and {
+      $receiver <: undefined,
+      $program <: not contains or {
+        `import type { $types } from $source` where { $types <: contains $method },
+        `const $method = new URLSearchParams($...)`,
+        `const $method = $fn` where { $fn <: r"^(?:async )?\(.*?\)\s*=>.*" }
+      }
+    },
+    and {
+      $receiver <: not undefined,
+      $program <: not contains `const $receiver = { $method: $local }` where {
+        $local <: r"^(?:(?:async )?\(.*?\)\s*=>.*|true|false|['\"].*['\"])$"
+      }
+    }
   },
   register_diagnostic(
     span = $reference,
